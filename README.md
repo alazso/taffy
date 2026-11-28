@@ -31,7 +31,7 @@ pluginManagement {
 }
 
 plugins {
-    id("so.alaz.taffy.settings") version "0.4.16"
+    id("so.alaz.taffy.settings") version "0.4.17"
 }
 
 rootProject.name = "myplugin"
