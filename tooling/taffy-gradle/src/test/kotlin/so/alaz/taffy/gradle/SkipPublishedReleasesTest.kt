@@ -158,6 +158,18 @@ class SkipPublishedReleasesTest {
     }
 
     @Test
+    fun aSnapshotInLowerCaseIsUploadedEvenWhenTheRepositoryHasIt() {
+        repository.putRelease("so/alaz/demo", "demo", "1.2.3-snapshot")
+        demo("1.2.3-snapshot")
+
+        val result = run(publishToAlazso)
+
+        assertThat(result.task(publishToAlazso)?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        assertThat(result.output).doesNotContain("is already complete in the alazso repository")
+        assertThat(repository.uploadedFiles()).contains("$module/1.2.3-snapshot/demo-1.2.3-snapshot.jar")
+    }
+
+    @Test
     fun aRepositoryWithAnotherNameIsUploadedToEvenWhenItHasTheRelease() {
         repository.putRelease("so/alaz/demo", "demo", "1.2.3")
         demo("1.2.3", repositoryName = "mirror")

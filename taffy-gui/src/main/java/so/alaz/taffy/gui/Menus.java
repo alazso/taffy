@@ -825,9 +825,9 @@ public final class Menus {
      *
      * @return the same listener on every call
      * @deprecated the menus register their own listener when they are built, see {@link #Menus(Parts)}; remove the
-     *     {@code registerEvents} call that took this listener
+     *     {@code registerEvents} call that took this listener. This method is removed no earlier than 0.5.0.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public Listener listener() {
         return INERT;
     }

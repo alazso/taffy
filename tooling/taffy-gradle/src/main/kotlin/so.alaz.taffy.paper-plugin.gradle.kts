@@ -2,6 +2,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import so.alaz.taffy.gradle.CoverageExtension
 import so.alaz.taffy.gradle.CollectDependencyLicenses
 import so.alaz.taffy.gradle.GenerateRuntimeLibraries
+import so.alaz.taffy.gradle.MinimumGradle
 import so.alaz.taffy.gradle.PaperPluginExtension
 import so.alaz.taffy.gradle.PluginGroup
 import so.alaz.taffy.gradle.TaffyBuild
@@ -9,8 +10,12 @@ import so.alaz.taffy.gradle.VerifyPluginLoader
 
 plugins {
     id("so.alaz.taffy.coverage")
-    id("com.gradleup.shadow")
 }
+
+MinimumGradle.require("so.alaz.taffy.paper-plugin")
+
+// Shadow fails with a NoSuchMethodError when it is applied on a Gradle older than the minimum.
+apply(plugin = "com.gradleup.shadow")
 
 val paperPlugin = extensions.create<PaperPluginExtension>("paperPlugin")
 

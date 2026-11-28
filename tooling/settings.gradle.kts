@@ -1,3 +1,20 @@
+// The plugin marker of an id has the id as its group. The Kotlin plugins that kotlin-dsl brings resolve from Maven
+// Central.
+pluginManagement {
+    repositories {
+        mavenCentral()
+        exclusiveContent {
+            forRepository { gradlePluginPortal() }
+            filter {
+                includeGroup("org.gradle.toolchains")
+                includeGroup("org.gradle.toolchains.foojay-resolver-convention")
+                includeGroup("org.gradle.kotlin")
+                includeGroup("org.gradle.kotlin.kotlin-dsl")
+            }
+        }
+    }
+}
+
 rootProject.name = "taffy-tooling"
 
 plugins {

@@ -1,11 +1,15 @@
-plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention")
-}
+import so.alaz.taffy.gradle.MinimumGradle
+
+MinimumGradle.require("so.alaz.taffy.repositories")
+
+apply(plugin = "org.gradle.toolchains.foojay-resolver-convention")
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
-        mavenCentral()
+        mavenCentral {
+            mavenContent { releasesOnly() }
+        }
         maven("https://repo.papermc.io/repository/maven-public/") {
             name = "papermc"
             content {

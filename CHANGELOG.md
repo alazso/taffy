@@ -3,6 +3,54 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Deprecated
+- `Menus.listener()`, `Prompts.listener()` and
+  `EconomyProvider.vault(Plugin, ErrorReports, boolean, Scheduler.Mode, Integer)` are marked
+  `@Deprecated(forRemoval = true)` and are removed no earlier than `0.5.0`. They were deprecated before, with no
+  release named for the removal. What each does is unchanged.
+  - `Menus.listener()` and `Prompts.listener()`: delete the `registerEvents` call that takes the listener. The
+    menus and the prompts register their own listener when they are built.
+  - `EconomyProvider.vault(Plugin, ErrorReports, boolean, Scheduler.Mode, Integer)`: call
+    `EconomyProvider.vault(Plugin, ErrorReports, boolean, boolean, Integer)` with
+    `scheduler.mode() == Scheduler.Mode.FOLIA` in place of the mode.
+
+  A plugin that calls one of them now gets javac's `[removal]` warning (`listener() in Menus has been deprecated
+  and marked for removal`) in place of the `[deprecation]` warning. javac gives the removal warning with no
+  `-Xlint` option, and `@SuppressWarnings("deprecation")` does not silence it: `@SuppressWarnings("removal")`
+  does. A build that compiles with `-Werror` therefore fails on such a call, also where it passed before because
+  the deprecation lint was off or the call was under `@SuppressWarnings("deprecation")`. The conventions of
+  `so.alaz.taffy.paper-plugin` do not set `-Werror`.
+
+### Fixed
+- `so.alaz.taffy.paper-api` and `so.alaz.taffy.library`: the `alazso` repository is
+  `https://repo.alaz.so/snapshots` for a version that ends in `-SNAPSHOT` in any letter case, such as
+  `1.2.3-snapshot` or `1.2.3-Snapshot`. Before, only the upper case `-SNAPSHOT` was read as a snapshot, and
+  `publishLibraryPublicationToAlazsoRepository` of a version with the suffix in another case uploaded to
+  `https://repo.alaz.so/releases`. Gradle reads only the upper case `-SNAPSHOT` as a snapshot when it resolves a
+  module, and so does the `alazsoSnapshots` repository of `so.alaz.taffy.repositories`: a version with the suffix
+  in another case is uploaded to `https://repo.alaz.so/snapshots` and is not resolved from it. Write the suffix
+  in upper case.
+- `so.alaz.taffy.repositories`: Maven Central (`MavenRepo`) is declared with `mavenContent { releasesOnly() }`, so
+  it is not asked for a snapshot version on any supported Gradle. Before, the limit to releases was Gradle's own
+  and held on Gradle 9.5.1 and newer: on Gradle 9.4.1 and older, Maven Central was also asked for a snapshot
+  version of every group except `so.alaz` and its subgroups.
+- `so.alaz.taffy.repositories` and `so.alaz.taffy.paper-plugin` check the Gradle version themselves and fail on a
+  Gradle older than 9.2.0 with the message `so.alaz.taffy.settings` gives, under their own name:
+  `so.alaz.taffy.paper-plugin needs Gradle 9.2.0 or newer, and this build runs on Gradle 9.1.0. Set a newer version
+  in distributionUrl in gradle/wrapper/gradle-wrapper.properties.` `so.alaz.taffy.repositories` checks before it
+  applies the toolchain resolver, and `so.alaz.taffy.paper-plugin` after `so.alaz.taffy.coverage` and before
+  Shadow. Before, only `so.alaz.taffy.settings` checked: a build on Gradle 9.1.0 that applied
+  `so.alaz.taffy.paper-plugin` without it failed with Shadow's `NoSuchMethodError` for
+  `AdhocComponentWithVariants.addVariantsFromConfiguration`, and one that applied `so.alaz.taffy.repositories`
+  alone ran.
+- `so.alaz.taffy.paper-plugin`: `generateRuntimeLibraries` fails, writing nothing, when the project group is
+  `so.alaz.taffy` or a package inside it, such as `so.alaz.taffy.shop`, with the message `shadowJar` gives for
+  such a group. `compileJava` depends on the task, so `compileJava`, `test` and `build` of such a project fail
+  there. Before, the task ran on such a group: the project compiled and ran its tests, and only `shadowJar`, and
+  with it `assemble` and `build`, failed.
+
 ## [0.4.16] - 2026-11-25
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.

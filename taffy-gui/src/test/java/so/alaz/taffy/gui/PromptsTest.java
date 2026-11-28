@@ -1724,10 +1724,15 @@ final class PromptsTest {
     }
 
     @Test
+    void theDeprecatedListenerIsMarkedForRemoval() throws Exception {
+        assertThat(Prompts.class.getMethod("listener").getAnnotation(Deprecated.class).forRemoval()).isTrue();
+    }
+
+    @Test
     void theDeprecatedListenerHasNoHandlerSoRegisteringItCannotRegisterThePromptsTwice() {
         start(PromptMode.ANVIL);
 
-        @SuppressWarnings("deprecation")
+        @SuppressWarnings("removal")
         Listener given = prompts.listener();
 
         assertThat(given).isNotInstanceOf(PaperPromptListener.class).isNotSameAs(chat);

@@ -306,9 +306,9 @@ public final class Prompts {
      *
      * @return the same listener on every call
      * @deprecated the prompts register their own listener when they are built; remove the {@code registerEvents}
-     *     call that took this listener
+     *     call that took this listener. This method is removed no earlier than 0.5.0.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public Listener listener() {
         return Menus.INERT;
     }

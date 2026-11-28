@@ -2,15 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "release/**" ]
   pull_request:
     branches: [ main ]
 
 permissions:
   contents: read
 
-# A newer pull request run cancels the one before it. A running main build or snapshot upload is never cancelled;
-# a main run still waiting in the group is replaced when a newer one queues.
+# A newer pull request run cancels the one before it. A running build of a pushed branch or snapshot upload is
+# never cancelled; a push run still waiting in the group is replaced when a newer one of its branch queues.
+# A push to a release branch with an open pull request into main starts a run in each of the two groups.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,6 +36,10 @@ jobs:
 
       - name: Build & test
         run: ./gradlew build --no-configuration-cache --stacktrace
+
+      # Without Docker the MySQL, MariaDB and PostgreSQL suites skip every test and the build passes.
+      - name: Require the database container suites
+        run: bash .github/scripts/require-container-suites.sh
 
       - name: Upload test reports
         if: always()
@@ -77,6 +82,7 @@ jobs:
           fi
           ./gradlew compileJava "-Ptaffy.paperApi=$FLOOR" --no-configuration-cache --stacktrace
 
+  # A push to a release branch builds and tests, and never reaches this job.
   snapshot:
     name: Publish snapshot
     needs: [build, paper-floor]
@@ -97,18 +103,7 @@ jobs:
         env:
           ALAZSO_REPO_USER: ${{ secrets.ALAZSO_REPO_USER }}
           ALAZSO_REPO_TOKEN: ${{ secrets.ALAZSO_REPO_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION="$(sed -n 's/^version=//p' gradle.properties | tr -d '[:space:]')"
-          if [[ "$VERSION" != *-SNAPSHOT ]]; then
-            echo "::notice::$VERSION is not a snapshot; the Release workflow publishes it from its tag."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          elif [ -z "$ALAZSO_REPO_USER" ] || [ -z "$ALAZSO_REPO_TOKEN" ]; then
-            echo "::notice::ALAZSO_REPO_USER or ALAZSO_REPO_TOKEN is not set; $VERSION is not published."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash .github/scripts/snapshot-gate.sh
 
       - name: Set up JDK 25
         if: steps.gate.outputs.publish == 'true'

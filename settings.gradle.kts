@@ -1,5 +1,14 @@
+// The classpath of the plugins the tooling build provides resolves here. Shadow and its dependencies are on Maven
+// Central, and the toolchain resolver is on the Gradle Plugin Portal only.
 pluginManagement {
     includeBuild("tooling")
+    repositories {
+        mavenCentral()
+        exclusiveContent {
+            forRepository { gradlePluginPortal() }
+            filter { includeGroup("org.gradle.toolchains") }
+        }
+    }
 }
 
 plugins {

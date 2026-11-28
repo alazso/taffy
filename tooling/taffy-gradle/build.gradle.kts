@@ -105,14 +105,19 @@ tasks.withType<Test>().configureEach {
     // A test applies this script of Taffy's own build to a build in its own directory.
     inputs.file(taffyRoot.file("gradle/skip-published-releases.gradle.kts"))
         .withPropertyName("skipPublishedReleases").withPathSensitivity(PathSensitivity.NONE)
-    // A test runs this script and reads the workflow that calls it.
-    inputs.file(taffyRoot.file(".github/scripts/resolve-release-version.sh"))
-        .withPropertyName("resolveReleaseVersion").withPathSensitivity(PathSensitivity.NONE)
-    inputs.file(taffyRoot.file(".github/workflows/release.yml"))
-        .withPropertyName("releaseWorkflow").withPathSensitivity(PathSensitivity.NONE)
-    // A test reads the repositories of this build.
+    // A test runs these scripts and reads the workflows that call them.
+    inputs.dir(taffyRoot.dir(".github/scripts"))
+        .withPropertyName("workflowScripts").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(taffyRoot.dir(".github/workflows"))
+        .withPropertyName("workflows").withPathSensitivity(PathSensitivity.RELATIVE)
+    // A test reads the plugin repositories of this build and of the root build, and the publish repository of this
+    // build's script.
     inputs.file(rootProject.layout.projectDirectory.file("settings.gradle.kts"))
         .withPropertyName("toolingSettings").withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(rootProject.layout.projectDirectory.file("build.gradle.kts"))
+        .withPropertyName("toolingBuildScript").withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(taffyRoot.file("settings.gradle.kts"))
+        .withPropertyName("rootSettings").withPathSensitivity(PathSensitivity.NONE)
     val taffyRootPath = taffyRoot.asFile.canonicalPath
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dtaffy.sourceRoot=$taffyRootPath") })
 }

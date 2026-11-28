@@ -216,14 +216,62 @@ class ConventionPluginsTest {
     }
 
     @Test
-    fun theToolingBuildTakesOnlyTheToolchainsGroupFromThePluginPortal() {
-        val script = File(System.getProperty("taffy.sourceRoot")).resolve("tooling/settings.gradle.kts").readText()
-        val filtered = Regex(
-            "exclusiveContent\\s*\\{\\s*forRepository\\s*\\{\\s*gradlePluginPortal\\(\\)\\s*}\\s*filter\\s*\\{([^}]*)}\\s*}",
-        ).findAll(script).map { it.groupValues[1].trim() }.toList()
+    fun theToolingBuildPublishesASnapshotInAnyLetterCaseToTheSnapshotsRepository() {
+        val script = File(System.getProperty("taffy.sourceRoot")).resolve("tooling/build.gradle.kts").readText()
 
+        assertThat(script.lines().filter { it.contains("-SNAPSHOT") }.map { it.trim() }).containsExactly(
+            "val isRelease = !project.version.toString().endsWith(\"-SNAPSHOT\", ignoreCase = true)",
+        )
+    }
+
+    @Test
+    fun theToolingBuildTakesOnlyNamedGroupsFromThePluginPortal() {
+        val script = File(System.getProperty("taffy.sourceRoot")).resolve("tooling/settings.gradle.kts").readText()
+        val filter = Regex(
+            "exclusiveContent\\s*\\{\\s*forRepository\\s*\\{\\s*gradlePluginPortal\\(\\)\\s*}\\s*filter\\s*\\{([^}]*)}\\s*}",
+        )
+        val plugins = script.substringAfter("pluginManagement {").substringBefore("rootProject.name")
+        val dependencies = script.substringAfter("dependencyResolutionManagement {")
+        val groups = listOf(plugins, dependencies).map { block ->
+            filter.findAll(block).single().groupValues[1].lines().map { it.trim() }.filter { it.isNotEmpty() }
+        }
+
+        assertThat(Regex("gradlePluginPortal\\(\\)").findAll(script).count()).isEqualTo(2)
+        assertThat(groups).containsExactly(
+            listOf(
+                "includeGroup(\"org.gradle.toolchains\")",
+                "includeGroup(\"org.gradle.toolchains.foojay-resolver-convention\")",
+                "includeGroup(\"org.gradle.kotlin\")",
+                "includeGroup(\"org.gradle.kotlin.kotlin-dsl\")",
+            ),
+            listOf("includeGroup(\"org.gradle.toolchains\")"),
+        )
+        for (block in listOf(plugins, dependencies)) {
+            val repositories = block.substringAfter("repositories {").lines().map { it.trim() }
+            assertThat(repositories.first { it.isNotEmpty() }).isEqualTo("mavenCentral()")
+            assertThat(repositories.filter { it.startsWith("maven") || it.startsWith("google") })
+                .containsExactly("mavenCentral()")
+        }
+    }
+
+    @Test
+    fun theRootBuildTakesOnlyTheToolchainResolverGroupFromThePluginPortal() {
+        val script = File(System.getProperty("taffy.sourceRoot")).resolve("settings.gradle.kts").readText()
+        val plugins = script.substringAfter("pluginManagement {").substringBefore("plugins {")
+        val repositories =
+            plugins.substringAfter("repositories {").lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+        assertThat(plugins).contains("includeBuild(\"tooling\")")
         assertThat(Regex("gradlePluginPortal\\(\\)").findAll(script).count()).isEqualTo(1)
-        assertThat(filtered).containsExactly("includeGroup(\"org.gradle.toolchains\")")
+        assertThat(repositories.take(5)).containsExactly(
+            "mavenCentral()",
+            "exclusiveContent {",
+            "forRepository { gradlePluginPortal() }",
+            "filter { includeGroup(\"org.gradle.toolchains\") }",
+            "}",
+        )
+        assertThat(repositories.filter { it.startsWith("maven") || it.startsWith("google") })
+            .containsExactly("mavenCentral()")
     }
 
     @Test
@@ -1194,8 +1242,9 @@ class ConventionPluginsTest {
         }
     }
 
-    @Test
-    fun paperApiPublishesSnapshotsToTheSnapshotsRepositoryAndTakesTheUrlFromTheProperty() {
+    @ParameterizedTest
+    @ValueSource(strings = ["1.2.3-SNAPSHOT", "1.2.3-snapshot", "1.2.3-Snapshot"])
+    fun paperApiPublishesSnapshotsToTheSnapshotsRepositoryAndTakesTheUrlFromTheProperty(version: String) {
         project()
         write("gradle.properties", "group=so.alaz.demo\nalaz.repositoryUrl=https://example.org/demo\n")
         write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
@@ -1205,7 +1254,7 @@ class ConventionPluginsTest {
             plugins {
                 id("so.alaz.taffy.paper-api")
             }
-            version = "1.2.3-SNAPSHOT"
+            version = "$version"
             tasks.register("showRepository") {
                 val repository = publishing.repositories.named<MavenArtifactRepository>("alazso")
                 doLast {
@@ -1344,6 +1393,37 @@ class ConventionPluginsTest {
             "so.alaz.taffy.settings needs Gradle 9.2.0 or newer, and this build runs on Gradle 9.1.0. " +
                 "Set a newer version in distributionUrl in gradle/wrapper/gradle-wrapper.properties.",
         )
+    }
+
+    @Test
+    fun repositoriesPluginFailsOnAGradleOlderThanTheMinimumWithAMessageNamingIt() {
+        project()
+        write(
+            "settings.gradle.kts",
+            "plugins {\n    id(\"so.alaz.taffy.repositories\")\n}\nrootProject.name = \"demo\"",
+        )
+
+        val result = runner("help").withGradleVersion("9.1.0").buildAndFail()
+
+        assertThat(result.output).contains(
+            "so.alaz.taffy.repositories needs Gradle 9.2.0 or newer, and this build runs on Gradle 9.1.0. " +
+                "Set a newer version in distributionUrl in gradle/wrapper/gradle-wrapper.properties.",
+        )
+    }
+
+    @Test
+    fun paperPluginFailsOnAGradleOlderThanTheMinimumBeforeShadowIsApplied() {
+        project()
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write("build.gradle.kts", "plugins {\n    id(\"so.alaz.taffy.paper-plugin\")\n}")
+
+        val result = runner("help").withGradleVersion("9.1.0").buildAndFail()
+
+        assertThat(result.output).contains(
+            "so.alaz.taffy.paper-plugin needs Gradle 9.2.0 or newer, and this build runs on Gradle 9.1.0. " +
+                "Set a newer version in distributionUrl in gradle/wrapper/gradle-wrapper.properties.",
+        )
+        assertThat(result.output).doesNotContain("NoSuchMethodError")
     }
 
     @Test
@@ -1730,6 +1810,37 @@ class ConventionPluginsTest {
         assertThat(result.output).contains(
             "the project group \"\" is blank or has an empty segment. Set group in gradle.properties",
         )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["so.alaz.taffy", "so.alaz.taffy.shop"])
+    fun generateRuntimeLibrariesFailsOnAGroupThatIsTaffysPackageOrInsideIt(group: String) {
+        write("gradle.properties", "group=$group\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write("build.gradle.kts", "plugins {\n    id(\"so.alaz.taffy.paper-plugin\")\n}")
+
+        val result = runner("generateRuntimeLibraries").buildAndFail()
+
+        assertThat(result.task(":generateRuntimeLibraries")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(result.output).contains(
+            "so.alaz.taffy.paper-plugin relocates Taffy under <group>.libs, and the project group \"$group\" is " +
+                "so.alaz.taffy or inside it, so the relocated copy would still be inside so.alaz.taffy and Taffy " +
+                "refuses it when the plugin enables. Set group in gradle.properties to a package outside " +
+                "so.alaz.taffy, for example group=com.example.myplugin.",
+        )
+        val generated = projectDirectory.resolve("build/generated/sources/runtimeLibraries")
+        assertThat(generated.walkTopDown().filter { it.isFile }.toList()).isEmpty()
+    }
+
+    @Test
+    fun generateRuntimeLibrariesRunsOnAGroupThatOnlyStartsWithTaffysPackageName() {
+        write("gradle.properties", "group=so.alaz.taffyshop\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write("build.gradle.kts", "plugins {\n    id(\"so.alaz.taffy.paper-plugin\")\n}")
+
+        val result = run("generateRuntimeLibraries")
+
+        assertThat(result.task(":generateRuntimeLibraries")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
     }
 
     @Test
@@ -2714,6 +2825,55 @@ class ConventionPluginsTest {
             "resolved inside 1.0=repositories/alazso/so/alaz/demo/inside/1.0/inside-1.0.jar",
             "resolved inside 1.0-SNAPSHOT=" +
                 "repositories/alazsoSnapshots/so/alaz/demo/inside/1.0-SNAPSHOT/inside-1.0-SNAPSHOT.jar",
+        )
+    }
+
+    @Test
+    fun mavenCentralIsNotAskedForASnapshotVersionOnTheMinimumGradle() {
+        project()
+        write(
+            "settings.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.repositories")
+            }
+            rootProject.name = "demo"
+            val directory = rootDir.resolve("repositories")
+            dependencyResolutionManagement {
+                repositories.withType<MavenArtifactRepository>().configureEach {
+                    url = uri(directory.resolve(name))
+                }
+            }
+            """,
+        )
+        module("MavenRepo", "org.example", "inside", "1.0")
+        module("MavenRepo", "org.example", "inside", "1.0-SNAPSHOT")
+        write(
+            "build.gradle.kts",
+            """
+            import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+
+            val release = dependencies.create("org.example:inside:1.0")
+            val jar = configurations.detachedConfiguration(release).singleFile
+            println("resolved inside 1.0=" + jar.relativeTo(rootDir).invariantSeparatorsPath)
+            for (notation in listOf("org.example:inside:1.0-SNAPSHOT", "org.example:missing:1.0")) {
+                val configuration = configurations.detachedConfiguration(dependencies.create(notation))
+                val failure = configuration.incoming.resolutionResult.allDependencies
+                    .filterIsInstance<UnresolvedDependencyResult>().single().failure
+                val asked = generateSequence<Throwable>(failure) { it.cause }.mapNotNull { it.message }
+                    .flatMap { it.lines() }.filter { it.trim().startsWith("- file:") }
+                    .map { it.substringAfter("/repositories/").substringBefore('/') }.distinct().toList()
+                println("asked " + notation + "=" + asked)
+            }
+            """,
+        )
+
+        val result = runner("help").withGradleVersion(MinimumGradle.VERSION).build()
+
+        assertThat(result.output.lines()).contains(
+            "resolved inside 1.0=repositories/MavenRepo/org/example/inside/1.0/inside-1.0.jar",
+            "asked org.example:inside:1.0-SNAPSHOT=[]",
+            "asked org.example:missing:1.0=[MavenRepo]",
         )
     }
 

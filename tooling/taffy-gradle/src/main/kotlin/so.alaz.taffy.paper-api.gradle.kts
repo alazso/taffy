@@ -33,8 +33,8 @@ publishing {
             name = "alazso"
             setUrl(
                 provider {
-                    if (project.version.toString().endsWith("-SNAPSHOT")) "https://repo.alaz.so/snapshots"
-                    else "https://repo.alaz.so/releases"
+                    val snapshot = project.version.toString().endsWith("-SNAPSHOT", ignoreCase = true)
+                    if (snapshot) "https://repo.alaz.so/snapshots" else "https://repo.alaz.so/releases"
                 },
             )
             credentials {

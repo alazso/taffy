@@ -9,14 +9,15 @@ import java.util.HexFormat
 // maven-metadata.xml, and the version's POM answers 200. Gradle uploads the main artifact, the POM and the other
 // artifacts, each followed by its checksums, then maven-metadata.xml followed by its .sha1, .md5, .sha256 and
 // .sha512, so maven-metadata.xml.sha512 is the last file of a publish and a module interrupted part way is not
-// skipped. Any other answer, or a failure to reach the repository, runs the task. A -SNAPSHOT version is never
-// skipped. Taffy's root and tooling builds apply this script; no convention plugin applies it.
+// skipped. Any other answer, or a failure to reach the repository, runs the task. A version that ends in -SNAPSHOT
+// in any letter case is never skipped. Taffy's root and tooling builds apply this script; no convention plugin
+// applies it.
 tasks.withType<PublishToMavenRepository>().configureEach {
     // The task does not keep its publication and repository in the configuration cache; the cache stores the
     // value of this provider instead, so the spec below reads only that value.
     val release: Provider<List<String>> = providers.provider {
         val coordinates = publication
-        if (repository.name != "alazso" || coordinates.version.endsWith("-SNAPSHOT")) {
+        if (repository.name != "alazso" || coordinates.version.endsWith("-SNAPSHOT", ignoreCase = true)) {
             emptyList()
         } else {
             val version = coordinates.version

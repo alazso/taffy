@@ -16,10 +16,11 @@ import org.gradle.api.tasks.TaskAction
  * hands each coordinate to a `MavenLibraryResolver` over `MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR`. With
  * no [coordinates] listed neither class is written.
  *
- * The task fails, and writes nothing, when [packageName] is blank or has an empty segment. With [coordinates]
- * listed it also fails when [packageName] is not a Java package name, or when an entry is not `group:name:version`,
- * `group:name:extension:version` or `group:name:extension:classifier:version` with segments that are not blank and
- * hold no whitespace, quote or backslash.
+ * The task fails, and writes nothing, when [packageName] is blank or has an empty segment, or is `so.alaz.taffy`
+ * or a package inside it. With [coordinates] listed it also fails when [packageName] is not a Java package name, or
+ * when an entry is not `group:name:version`, `group:name:extension:version` or
+ * `group:name:extension:classifier:version` with segments that are not blank and hold no whitespace, quote or
+ * backslash.
  */
 @CacheableTask
 abstract class GenerateRuntimeLibraries : DefaultTask() {
@@ -43,7 +44,7 @@ abstract class GenerateRuntimeLibraries : DefaultTask() {
 
     @TaskAction
     fun generate() {
-        val group = PluginGroup.requireSegments(packageName.get())
+        val group = PluginGroup.requireOutsideTaffy(PluginGroup.requireSegments(packageName.get()))
         val libraries = coordinates.get()
         if (libraries.isNotEmpty()) {
             PluginGroup.requireJavaPackage(group)

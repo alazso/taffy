@@ -507,9 +507,9 @@ public interface EconomyProvider {
      * @throws IllegalArgumentException if {@code scale} is outside 0 to {@value #MAX_SCALE}
      * @throws NullPointerException if {@code owner}, {@code errors} or {@code mode} is {@code null}
      * @deprecated use {@link #vault(Plugin, ErrorReports, boolean, boolean, Integer)} with
-     *     {@code mode == Scheduler.Mode.FOLIA}
+     *     {@code mode == Scheduler.Mode.FOLIA}. This method is removed no earlier than 0.5.0.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     static Detected<EconomyProvider> vault(Plugin owner, ErrorReports errors, boolean switchedOn, Scheduler.Mode mode,
                                            @Nullable Integer scale) {
         Objects.requireNonNull(owner, "owner");

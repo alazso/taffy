@@ -22,7 +22,7 @@ subprojects {
             repositories {
                 maven {
                     name = "alazso"
-                    val isRelease = !project.version.toString().endsWith("-SNAPSHOT")
+                    val isRelease = !project.version.toString().endsWith("-SNAPSHOT", ignoreCase = true)
                     url = uri(
                         if (isRelease) "https://repo.alaz.so/releases"
                         else "https://repo.alaz.so/snapshots"

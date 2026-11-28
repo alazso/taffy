@@ -498,10 +498,15 @@ final class MenuLifecycleTest {
     }
 
     @Test
+    void theDeprecatedListenerIsMarkedForRemoval() throws Exception {
+        assertThat(Menus.class.getMethod("listener").getAnnotation(Deprecated.class).forRemoval()).isTrue();
+    }
+
+    @Test
     void theDeprecatedListenerHasNoHandlerSoRegisteringItCannotRegisterTheMenusTwice() {
         MenuHarness harness = new MenuHarness(folder);
 
-        @SuppressWarnings("deprecation")
+        @SuppressWarnings("removal")
         Listener given = harness.menus.listener();
 
         assertThat(given).isNotInstanceOf(MenuListener.class).isNotSameAs(harness.listener);
