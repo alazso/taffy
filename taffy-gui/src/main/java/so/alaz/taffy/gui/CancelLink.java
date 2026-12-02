@@ -12,5 +12,6 @@ interface CancelLink {
      * @param action what the click does
      * @return the click event
      */
-    ClickEvent<?> link(Runnable action);
+    @SuppressWarnings("rawtypes")
+    ClickEvent link(Runnable action);
 }

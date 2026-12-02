@@ -939,7 +939,7 @@ class ConventionPluginsTest {
             }
             """,
         )
-        // PersistentDataContainerView.getPrimitiveStorageType is in paper-api 26.3 and not in 26.2.
+        // PersistentDataContainerView.getPrimitiveStorageType is in paper-api 26.3 and not in 26.1.2.
         write(
             "src/main/java/so/alaz/demo/Stored.java",
             """

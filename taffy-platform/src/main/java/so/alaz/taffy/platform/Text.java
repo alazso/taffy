@@ -311,7 +311,8 @@ public final class Text {
         if (insertion != null && !restore(insertion, tokens).equals(insertion)) {
             out = out.insertion(restore(insertion, tokens));
         }
-        ClickEvent<?> click = style.clickEvent();
+        @SuppressWarnings("rawtypes")
+        ClickEvent click = style.clickEvent();
         if (click != null && click.payload() instanceof ClickEvent.Payload.Text payload
             && !restore(payload.value(), tokens).equals(payload.value())) {
             out = out.clickEvent(withValue(click, restore(payload.value(), tokens)));
@@ -346,9 +347,9 @@ public final class Text {
     }
 
     /** A click event of the action of {@code click} whose string value is {@code value}. */
-    @SuppressWarnings("unchecked")
-    private static <T extends ClickEvent.Payload> ClickEvent<T> withValue(ClickEvent<T> click, String value) {
-        return ClickEvent.clickEvent(click.action(), (T) ClickEvent.Payload.string(value));
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static ClickEvent withValue(ClickEvent click, String value) {
+        return ClickEvent.clickEvent(click.action(), ClickEvent.Payload.string(value));
     }
 
     /** Renders each line as {@link #render(String, Player)} does, in order. */
