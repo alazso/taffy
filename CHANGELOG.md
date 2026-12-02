@@ -3,6 +3,33 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.18] - 2026-12-01
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
+
+### Changed
+- The oldest supported Paper server is Paper 26.1.2 build 66, in place of Paper 26.2 build 135. The oldest
+  supported Folia server stays Folia 26.3 build 8. The modules are still compiled against paper-api
+  26.3.build.256-stable (Adventure 5.2.0). Paper 26.1.2 ships Adventure 4.26.1, where `ClickEvent` takes no type
+  parameter: Taffy's main sources now name `ClickEvent` without one, and compile against paper-api
+  26.1.2.build.66-stable, 26.2.build.135-stable and 26.3.build.256-stable. No public signature names `ClickEvent`,
+  so nothing changes for a plugin that compiles against Taffy, and no erasure changed. Every reference from the
+  classes of the eight modules into the compile classpath of paper-api 26.1.2.build.66-stable (Bukkit, Paper,
+  Adventure 4.26.1, Brigadier, Guava, Gson and the rest) resolves there: the owner type exists, a member of that
+  name and descriptor exists on it or a supertype, and static or instance and class or interface match. On a
+  Paper 26.1.2 build 66 server with Java 25.0.2, the unattended checks of the test harness, run with a snapshot
+  build of these sources, read 401 PASS, 0 FAIL, 150 INFO and 49 SKIP, each check that also ran on Paper 26.2
+  build 135 at the level it has there, and no log holds a linkage error. One timing check, a repeating global
+  task of 100 ms that has to run twice in 800 ms, failed in the first of five runs and passed in the other
+  four. The checks that need a player in the game did not run on Paper 26.1.2, the `[Cancel]` link of a chat
+  prompt among them.
+- `taffy.paperFloor` is `26.1.2.build.66-stable`, so `compileAgainstPaperFloor` of `so.alaz.taffy.paper-plugin`
+  compiles a plugin's main Java sources against paper-api 26.1.2.build.66-stable, in place of
+  26.2.build.135-stable. A plugin that runs the task and calls an API newer than Paper 26.1.2 now fails it, also
+  where the call is in 26.2: javac reports `cannot find symbol` for a missing member, and
+  `type ClickEvent does not take parameters` for `ClickEvent<?>`, since the floor classpath holds Adventure
+  4.26.1. No other task depends on `compileAgainstPaperFloor`.
+
 ## [0.4.17] - 2026-11-28
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.

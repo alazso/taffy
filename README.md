@@ -31,7 +31,7 @@ pluginManagement {
 }
 
 plugins {
-    id("so.alaz.taffy.settings") version "0.4.17"
+    id("so.alaz.taffy.settings") version "0.4.18"
 }
 
 rootProject.name = "myplugin"
@@ -151,7 +151,7 @@ and runs javadoc with `-Xdoclint:all,-missing` and `--no-fonts`, so a broken com
   the group is blank, or is `so.alaz.taffy` or a package inside it,
 - `RuntimeLibraries.COORDINATES` in the `<group>` package when `paperPlugin.runtimeLibraries` is not empty, and a
   build failure when `paper-plugin.yml` then has no `loader` key or the key has no value,
-- `compileAgainstPaperFloor`, which compiles the main Java sources against paper-api 26.2.build.135-stable, the
+- `compileAgainstPaperFloor`, which compiles the main Java sources against paper-api 26.1.2.build.66-stable, the
   oldest Paper build Taffy supports. No other task depends on it;
   `tasks.check { dependsOn("compileAgainstPaperFloor") }` makes it part of `check`.
 
