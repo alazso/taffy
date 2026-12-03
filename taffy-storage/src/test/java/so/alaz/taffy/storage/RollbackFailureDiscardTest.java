@@ -284,7 +284,7 @@ final class RollbackFailureDiscardTest {
         assertThat(reported).isEmpty();
         assertThat(log.records).isEmpty();
         assertThat(failedRollbacks).hasValue(0);
-        assertThat(opened.getFirst().isClosed()).isTrue();
+        awaitClosed(opened.getFirst());
         assertThat(over.async(tx -> insert(tx, 3)).get(10, TimeUnit.SECONDS)).isEqualTo(1);
         assertThat(outside()).containsExactly(3L);
         assertThat(opened).hasSize(2);
@@ -375,6 +375,15 @@ final class RollbackFailureDiscardTest {
                 assertThat(record.getThrown()).isSameAs(rollback);
             });
         });
+    }
+
+    // HikariCP closes a connection it dropped as broken on a thread of its own, after the failed call returned.
+    private static void awaitClosed(Connection connection) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!connection.isClosed()) {
+            assertThat(System.nanoTime()).isLessThan(deadline);
+            Thread.sleep(20);
+        }
     }
 
     private Storage open(Layer layer) throws Exception {
