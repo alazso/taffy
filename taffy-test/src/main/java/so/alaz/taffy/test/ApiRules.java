@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
@@ -29,11 +30,17 @@ import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 /**
- * Checks a Taffy module's design rules against every class and file of its compiled main output.
+ * Checks a module's design rules against every class and file of its compiled main output.
  *
- * <p>The checks serve Taffy modules only: an anchor whose package is not a subpackage of {@code so.alaz.taffy}, such
- * as {@code so.alaz.taffy.platform}, fails each check with an {@link IllegalArgumentException}, so a scan of other
- * code cannot pass by finding nothing. A class in {@code so.alaz.taffy} itself is not in a module and fails too.
+ * <p>The static checks serve Taffy modules only: an anchor whose package is not a subpackage of
+ * {@code so.alaz.taffy}, such as {@code so.alaz.taffy.platform}, fails each check with an
+ * {@link IllegalArgumentException}, so a scan of other code cannot pass by finding nothing. A class in
+ * {@code so.alaz.taffy} itself is not in a module and fails too.
+ *
+ * <p>An instance from {@link #of(String, List)} runs the same checks on a module in another root package, such as
+ * the API module a plugin publishes, with the allowed packages the caller lists. Where the static checks read
+ * {@code so.alaz.taffy}, an instance reads its root package, and the module's classes are the class files below
+ * the directory of that package.
  *
  * <p>Each check takes an anchor, which is any class of the module's main source set. The output is found through
  * the anchor's code source: the jar the anchor was loaded from, or its classes directory. Beside a classes
@@ -69,7 +76,107 @@ public final class ApiRules {
     private static final List<Class<?>> NEVER_STATIC =
         List.of(Plugin.class, Logger.class, Executor.class, Thread.class);
 
-    private ApiRules() {
+    private final String rootPackage;
+    private final String modulePackage;
+    private final String moduleDirectory;
+    private final List<String> allowedPrefixes;
+
+    private ApiRules(String rootPackage, List<String> allowedPrefixes) {
+        this.rootPackage = rootPackage;
+        this.modulePackage = rootPackage + ".";
+        this.moduleDirectory = rootPackage.replace('.', '/');
+        this.allowedPrefixes = allowedPrefixes;
+    }
+
+    /**
+     * Rules for the module whose classes are in {@code rootPackage} and its subpackages.
+     *
+     * <p>A public or protected signature may name a type whose binary name starts with one of
+     * {@code allowedPackagePrefixes}, so a prefix that ends with a dot, as {@code "java."} does, allows a package
+     * with its subpackages. Primitive types are always allowed. No other type is: not the types of
+     * {@code so.alaz.taffy}, and not the module's own types unless a prefix covers {@code rootPackage}. An empty
+     * list allows primitive types only.
+     *
+     * @param rootPackage the name of the module's root package, such as {@code "com.example.shop.api"}
+     * @param allowedPackagePrefixes the prefixes of the type names a signature may name
+     * @throws NullPointerException if an argument or a prefix is {@code null}
+     * @throws IllegalArgumentException if {@code rootPackage} is blank or starts or ends with a dot, or if a prefix
+     *                                  is empty
+     */
+    public static ApiRules of(String rootPackage, List<String> allowedPackagePrefixes) {
+        Objects.requireNonNull(rootPackage, "rootPackage");
+        List<String> allowed = List.copyOf(allowedPackagePrefixes);
+        if (rootPackage.isBlank() || rootPackage.startsWith(".") || rootPackage.endsWith(".")) {
+            throw new IllegalArgumentException("Not the name of a package: \"" + rootPackage + "\"");
+        }
+        if (allowed.contains("")) {
+            throw new IllegalArgumentException("An empty prefix allows every type");
+        }
+        return new ApiRules(rootPackage, allowed);
+    }
+
+    /**
+     * The module's classes, nested and non-public ones included, in the order of their class file paths.
+     *
+     * @throws IllegalArgumentException if the anchor is not in the root package or a subpackage of it
+     * @throws IllegalStateException if the output holds no class file below the root package
+     * @throws IOException if the output cannot be read
+     * @throws ClassNotFoundException if the anchor's class loader does not find a class of the output
+     */
+    public List<Class<?>> classesOf(Class<?> anchor) throws IOException, ClassNotFoundException {
+        return load(anchor, outputOf(anchor), moduleDirectory);
+    }
+
+    /**
+     * One line per type from outside the allowed packages that a public or protected signature of the module
+     * names. An empty set means the rule holds.
+     *
+     * <p>The allowed packages are the prefixes this instance was made with, and nothing else. The classes that are
+     * checked and their signatures are those of {@link #signatureViolations(Class)}, with the root package in the
+     * place of {@code so.alaz.taffy}.
+     *
+     * @throws IllegalArgumentException if the anchor is not in the root package or a subpackage of it
+     * @throws IllegalStateException if the output holds no class file below the root package
+     * @throws IOException if the output cannot be read
+     * @throws ClassNotFoundException if the anchor's class loader does not find a class of the output
+     */
+    public Set<String> signatureViolationsOf(Class<?> anchor) throws IOException, ClassNotFoundException {
+        return violations(classesOf(anchor),
+            type -> exposedSignatureViolations(type, modulePackage, checked -> allowedPrefixes));
+    }
+
+    /**
+     * One line per static field of the module, of any visibility, whose type names a plugin, logger, executor or
+     * thread. An empty set means the rule holds.
+     *
+     * <p>A field names a type, and a static field is followed into the instance fields of the module classes it
+     * names, as {@link #staticHolderViolations(Class)} describes, with the root package in the place of
+     * {@code so.alaz.taffy}.
+     *
+     * @throws IllegalArgumentException if the anchor is not in the root package or a subpackage of it
+     * @throws IllegalStateException if the output holds no class file below the root package
+     * @throws IOException if the output cannot be read
+     * @throws ClassNotFoundException if the anchor's class loader does not find a class of the output
+     */
+    public Set<String> staticHoldersOf(Class<?> anchor) throws IOException, ClassNotFoundException {
+        return violations(classesOf(anchor), type -> staticHolderViolationsOf(type, modulePackage));
+    }
+
+    /**
+     * The files of the output, at any path, that are neither class files nor {@code META-INF/MANIFEST.MF} or
+     * {@code META-INF/LICENSE}, as slash-separated paths from the root of the directory or jar that holds them.
+     * An empty list means the output holds no resource file.
+     *
+     * @throws IllegalArgumentException if the anchor is not in the root package or a subpackage of it
+     * @throws IllegalStateException if the output holds no class file below the root package
+     * @throws IOException if the output cannot be read
+     */
+    public List<String> resourceFilesOf(Class<?> anchor) throws IOException {
+        List<String> files = new ArrayList<>();
+        for (Path output : outputOf(anchor)) {
+            files.addAll(resources(output));
+        }
+        return files;
     }
 
     /**
@@ -80,16 +187,7 @@ public final class ApiRules {
      * @throws ClassNotFoundException if the anchor's class loader does not find a class of the output
      */
     public static List<Class<?>> classes(Class<?> anchor) throws IOException, ClassNotFoundException {
-        List<Class<?>> classes = new ArrayList<>();
-        for (Path output : mainOutput(anchor)) {
-            for (String file : moduleFiles(output)) {
-                if (file.endsWith(".class")) {
-                    String name = file.substring(0, file.length() - ".class".length()).replace('/', '.');
-                    classes.add(Class.forName(name, false, anchor.getClassLoader()));
-                }
-            }
-        }
-        return classes;
+        return load(anchor, mainOutput(anchor), MODULE_DIRECTORY);
     }
 
     /**
@@ -117,7 +215,8 @@ public final class ApiRules {
      * @throws ClassNotFoundException if the anchor's class loader does not find a class of the output
      */
     public static Set<String> signatureViolations(Class<?> anchor) throws IOException, ClassNotFoundException {
-        return violations(anchor, type -> exposedSignatureViolations(anchor, type));
+        return violations(classes(anchor),
+            type -> exposedSignatureViolations(type, MODULE_PACKAGE, checked -> allowedPackages(anchor, checked)));
     }
 
     /**
@@ -137,7 +236,7 @@ public final class ApiRules {
      * @throws ClassNotFoundException if the anchor's class loader does not find a class of the output
      */
     public static Set<String> staticHolderViolations(Class<?> anchor) throws IOException, ClassNotFoundException {
-        return violations(anchor, ApiRules::staticHolderViolationsOf);
+        return violations(classes(anchor), ApiRules::staticHolderViolationsOf);
     }
 
     /**
@@ -158,21 +257,60 @@ public final class ApiRules {
 
     /** The jar holding the anchor's module, or its classes directory and the resources directory beside it. */
     private static List<Path> mainOutput(Class<?> anchor) {
-        Path classes = Path.of(URI.create(anchor.getProtectionDomain().getCodeSource().getLocation().toString()));
+        Path classes = codeSource(anchor);
         if (!anchor.getPackageName().startsWith(MODULE_PACKAGE)) {
             throw new IllegalArgumentException(anchor.getName() + " is not in a Taffy module: ApiRules checks only"
                 + " the classes below " + MODULE_DIRECTORY);
         }
+        return withResources(classes);
+    }
+
+    /** As {@link #mainOutput}, for an anchor in the root package or below it and an output with a module class. */
+    private List<Path> outputOf(Class<?> anchor) throws IOException {
+        Path classes = codeSource(anchor);
+        String anchorPackage = anchor.getPackageName();
+        if (!anchorPackage.equals(rootPackage) && !anchorPackage.startsWith(modulePackage)) {
+            throw new IllegalArgumentException(anchor.getName() + " is not in " + rootPackage + " or a subpackage of"
+                + " it: these rules check only the classes below " + moduleDirectory);
+        }
+        List<Path> outputs = withResources(classes);
+        for (Path output : outputs) {
+            if (files(output, moduleDirectory).stream().anyMatch(file -> file.endsWith(".class"))) {
+                return outputs;
+            }
+        }
+        throw new IllegalStateException("No class file below " + moduleDirectory + " in " + outputs);
+    }
+
+    private static Path codeSource(Class<?> anchor) {
+        return Path.of(URI.create(anchor.getProtectionDomain().getCodeSource().getLocation().toString()));
+    }
+
+    private static List<Path> withResources(Path classes) {
         // Gradle writes build/classes/java/main and build/resources/main.
         Path resources = classes.resolve("../../../resources").resolve(classes.getFileName()).normalize();
         return Files.isDirectory(classes) && Files.isDirectory(resources) ? List.of(classes, resources) : List.of(classes);
     }
 
-    /** Applies {@code rule} to every module class. A class whose members cannot be read is itself a violation. */
-    private static Set<String> violations(Class<?> anchor, Function<Class<?>, Set<String>> rule)
+    /** The classes of the class files below {@code directory} in the outputs, loaded with the anchor's class loader. */
+    private static List<Class<?>> load(Class<?> anchor, List<Path> outputs, String directory)
         throws IOException, ClassNotFoundException {
+        List<Class<?>> classes = new ArrayList<>();
+        for (Path output : outputs) {
+            for (String file : files(output, directory)) {
+                if (file.endsWith(".class")) {
+                    String name = file.substring(0, file.length() - ".class".length()).replace('/', '.');
+                    classes.add(Class.forName(name, false, anchor.getClassLoader()));
+                }
+            }
+        }
+        return classes;
+    }
+
+    /** Applies {@code rule} to every module class. A class whose members cannot be read is itself a violation. */
+    private static Set<String> violations(List<Class<?>> classes, Function<Class<?>, Set<String>> rule) {
         Set<String> violations = new LinkedHashSet<>();
-        for (Class<?> type : classes(anchor)) {
+        for (Class<?> type : classes) {
             try {
                 violations.addAll(rule.apply(type));
             } catch (LinkageError | TypeNotPresentException e) {
@@ -229,13 +367,14 @@ public final class ApiRules {
 
     /**
      * The signature violations of {@code type} and of the module superclasses and superinterfaces it inherits
-     * members from, when it is exported.
+     * members from, when it is exported. {@code allowed} gives the allowed packages of each checked class.
      */
-    private static Set<String> exposedSignatureViolations(Class<?> anchor, Class<?> type) {
+    private static Set<String> exposedSignatureViolations(Class<?> type, String modulePackage,
+                                                          Function<Class<?>, List<String>> allowed) {
         Set<String> violations = new LinkedHashSet<>();
         if (exported(type)) {
-            for (Class<?> inherited : moduleSupertypes(type)) {
-                violations.addAll(signatureViolationsOf(anchor, inherited));
+            for (Class<?> inherited : moduleSupertypes(type, modulePackage)) {
+                violations.addAll(signatureViolationsOf(inherited, allowed.apply(inherited)));
             }
         }
         return violations;
@@ -245,25 +384,25 @@ public final class ApiRules {
      * {@code type} when it is a module class, with its superclasses up to the first one outside the module and
      * every module interface that it, one of those superclasses or one of those interfaces implements or extends.
      */
-    private static Set<Class<?>> moduleSupertypes(Class<?> type) {
+    private static Set<Class<?>> moduleSupertypes(Class<?> type, String modulePackage) {
         Set<Class<?>> supertypes = new LinkedHashSet<>();
-        for (Class<?> c = type; c != null && moduleClass(c); c = c.getSuperclass()) {
+        for (Class<?> c = type; c != null && moduleClass(c, modulePackage); c = c.getSuperclass()) {
             supertypes.add(c);
-            collectModuleInterfaces(c, supertypes);
+            collectModuleInterfaces(c, modulePackage, supertypes);
         }
         return supertypes;
     }
 
-    private static void collectModuleInterfaces(Class<?> type, Set<Class<?>> supertypes) {
+    private static void collectModuleInterfaces(Class<?> type, String modulePackage, Set<Class<?>> supertypes) {
         for (Class<?> implemented : type.getInterfaces()) {
-            if (moduleClass(implemented) && supertypes.add(implemented)) {
-                collectModuleInterfaces(implemented, supertypes);
+            if (moduleClass(implemented, modulePackage) && supertypes.add(implemented)) {
+                collectModuleInterfaces(implemented, modulePackage, supertypes);
             }
         }
     }
 
-    private static boolean moduleClass(Class<?> type) {
-        return type.getName().startsWith(MODULE_PACKAGE);
+    private static boolean moduleClass(Class<?> type, String modulePackage) {
+        return type.getName().startsWith(modulePackage);
     }
 
     /**
@@ -272,8 +411,16 @@ public final class ApiRules {
      * The static methods of an interface that is not exported are not signatures.
      */
     static Set<String> signatureViolationsOf(Class<?> anchor, Class<?> type) {
-        List<String> allowed = anchor.getPackageName().equals(COMFICONF_PACKAGE)
+        return signatureViolationsOf(type, allowedPackages(anchor, type));
+    }
+
+    private static List<String> allowedPackages(Class<?> anchor, Class<?> type) {
+        return anchor.getPackageName().equals(COMFICONF_PACKAGE)
             && type.getPackageName().equals(COMFICONF_PACKAGE) ? COMFICONF_ALLOWED_PACKAGES : ALLOWED_PACKAGES;
+    }
+
+    /** One line per type from outside {@code allowed} that a public or protected signature of {@code type} names. */
+    private static Set<String> signatureViolationsOf(Class<?> type, List<String> allowed) {
         Set<String> violations = new LinkedHashSet<>();
         String owner = type.getName();
         check(violations, allowed, owner + " type parameter", type.getTypeParameters());
@@ -314,6 +461,11 @@ public final class ApiRules {
      * instance fields of module classes.
      */
     static Set<String> staticHolderViolationsOf(Class<?> type) {
+        return staticHolderViolationsOf(type, MODULE_PACKAGE);
+    }
+
+    /** As {@link #staticHolderViolationsOf(Class)}, where the module classes are those below {@code modulePackage}. */
+    private static Set<String> staticHolderViolationsOf(Class<?> type, String modulePackage) {
         Set<String> violations = new LinkedHashSet<>();
         for (Field field : type.getDeclaredFields()) {
             if (!Modifier.isStatic(field.getModifiers())) {
@@ -327,16 +479,16 @@ public final class ApiRules {
                         violations.add(holder + banned.getName());
                     }
                 }
-                collectInstanceHolders(named, holder, violations, followed);
+                collectInstanceHolders(named, modulePackage, holder, violations, followed);
             }
         }
         return violations;
     }
 
     // followed ends the walk of a module class that reaches itself through its instance fields.
-    private static void collectInstanceHolders(Class<?> held, String holder, Set<String> violations,
-                                               Set<Class<?>> followed) {
-        for (Class<?> c = held; c != null && moduleClass(c) && followed.add(c); c = c.getSuperclass()) {
+    private static void collectInstanceHolders(Class<?> held, String modulePackage, String holder,
+                                               Set<String> violations, Set<Class<?>> followed) {
+        for (Class<?> c = held; c != null && moduleClass(c, modulePackage) && followed.add(c); c = c.getSuperclass()) {
             for (Field field : c.getDeclaredFields()) {
                 if (Modifier.isStatic(field.getModifiers())) {
                     continue;
@@ -347,7 +499,7 @@ public final class ApiRules {
                             violations.add(holder + banned.getName() + " in " + c.getName() + "." + field.getName());
                         }
                     }
-                    collectInstanceHolders(named, holder, violations, followed);
+                    collectInstanceHolders(named, modulePackage, holder, violations, followed);
                 }
             }
         }

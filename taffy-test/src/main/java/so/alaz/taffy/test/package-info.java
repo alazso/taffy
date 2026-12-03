@@ -6,8 +6,9 @@
  * uses them needs paper-api on its own test classpath. No class here needs a test framework or an assertion
  * library.
  *
- * <p>{@link so.alaz.taffy.test.ApiRules} checks the design rules of Taffy modules and rejects an anchor from any
- * other package.
+ * <p>The static methods of {@link so.alaz.taffy.test.ApiRules} check the design rules of Taffy modules and reject
+ * an anchor from any other package. An instance from {@link so.alaz.taffy.test.ApiRules#of} checks a module in
+ * the root package it is given.
  *
  * <p>{@link so.alaz.taffy.test.FakeItems} and {@link so.alaz.taffy.test.FakeFolders} return Mockito mocks.
  * {@link so.alaz.taffy.test.JvmDefaults} changes JVM-wide state and is not safe under parallel test execution.
