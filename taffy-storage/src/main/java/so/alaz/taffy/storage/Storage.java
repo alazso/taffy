@@ -95,10 +95,15 @@ public final class Storage {
 
     private static final String HIKARI_CLASS = "com.zaxxer.hikari.HikariDataSource";
 
+    private static final String HIKARI_PACKAGE = "com.zaxxer.hikari.";
+
+    private static final int UNWRAP_DEPTH = 8;
+
     private static final String BACKUPS = "backups";
 
     private static final Pattern BACKUP_LABEL = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
+    private final String name;
     private final Dialect dialect;
     private final String prefix;
     private final Logger logger;
@@ -115,9 +120,10 @@ public final class Storage {
     private volatile boolean stopping;
     private volatile boolean poolsClosing;
 
-    private Storage(Dialect dialect, String prefix, Logger logger, ErrorReports errors,
+    private Storage(String name, Dialect dialect, String prefix, Logger logger, ErrorReports errors,
                     Workers workers, DataSource writer, DataSource reader, List<HikariDataSource> pools,
                     Clock clock, @Nullable Path backups) {
+        this.name = name;
         this.backups = backups;
         this.dialect = dialect;
         this.prefix = prefix;
@@ -162,8 +168,9 @@ public final class Storage {
      *     {@link Plugin#getLogger()} receives the lines for applied migrations and backups and the warnings, and
      *     {@link Plugin#getResource(String)} opens each migration script at a resource path such as
      *     {@code db/migration/sqlite/V1__accounts.sql}. Storage closes each stream it opens
-     * @param errors receives the failures storage catches and handles: an action after a commit that throws, and
-     *     a task handed to the database threads that throws while storage closes
+     * @param errors receives the failures storage catches and handles: an action after a commit that throws, a
+     *     rollback that fails on a connection that is not yet closed, and a task handed to the database threads
+     *     that throws while storage closes
      * @param settings what to connect to, the pool and the number of database threads
      * @param migrations the plugin's migrations, with strictly increasing versions
      * @param clock the clock of {@link Tx#now()} and of the times recorded for migrations and backups
@@ -287,7 +294,14 @@ public final class Storage {
      * writes both take their connection from {@code source}, each piece of work a connection of its own, so on SQLite
      * a read is not made read-only and a write waits for no {@link StorageSettings.Pool#connectionTimeout()}. No
      * migration runs and no connection pool is built. {@link #close} stops the thread and leaves {@code source}
-     * open: work that outlives the drain closes only the connection it took from {@code source}, when it ends.
+     * open: work that outlives the drain closes only the connection it took from {@code source}, when it ends. A
+     * connection whose rollback fails is closed as {@link #async} states, also when {@code source} is a connection
+     * pool. A HikariCP pool drops that connection at once only when {@code source} is the {@code HikariDataSource}
+     * or its {@code isWrapperFor} and {@code unwrap} lead to it, as those of a {@code FaultyDataSource} over the
+     * pool do. Behind any other wrapper the pool keeps the closed connection until it validates it, which it does
+     * for a connection that was idle for half a second: work that gets the connection before then fails before
+     * it runs any statement, and the warning says that the pool was not reached. As {@link #async} states, no
+     * warning is logged and nothing is reported for a connection that was already closed when its rollback failed.
      *
      * <p>A plugin pairs it with {@code FaultyDataSource} from taffy-test to make statements and commits fail on
      * demand. The wiring lives in the plugin's own tests: they bring the schema up to date with {@link #start},
@@ -318,8 +332,8 @@ public final class Storage {
         Objects.requireNonNull(clock, "clock");
         String name = requireName(plugin.getName());
         Logger logger = Objects.requireNonNull(plugin.getLogger(), "logger");
-        return new Storage(dialect, prefix, logger, errors, workers(name, 1, false), source, source, List.of(),
-            clock, null);
+        return new Storage(name, dialect, prefix, logger, errors, workers(name, 1, false), source, source,
+            List.of(), clock, null);
     }
 
     /**
@@ -477,6 +491,21 @@ public final class Storage {
      * exception: nothing was written. Any other failure of the commit statement itself, and one with SQLState
      * {@code 40003} (statement completion unknown), completes the future with a {@link CommitUnknownException}.
      *
+     * <p>When the rollback after work that threw or after a failed commit fails itself, the future still completes
+     * with the failure of the work or of the commit, and the failure of the rollback is one of its suppressed
+     * exceptions. The connection of that transaction is then closed and never used again: it is closed beneath
+     * any connection pool it came from, and a HikariCP pool drops it and opens another for the next work. When the
+     * pool cannot open one, that work fails before it runs any statement. A warning that names the plugin is logged
+     * and the failure of the rollback is reported once to the {@link ErrorReports} of this storage, unless the
+     * connection was already closed when the rollback failed. That is the case for a connection that is already
+     * gone: a HikariCP pool that dropped the connection because a statement or the commit failed with the SQLState
+     * of a broken connection, as during a restart of the database or a network failure, refuses the rollback with
+     * {@code Connection is closed}. The connection is then discarded the same way and the failure of the rollback
+     * is still a suppressed exception, but nothing is logged and nothing is reported.
+     *
+     * <p>Completing or cancelling the returned future, {@code orTimeout} and {@code completeOnTimeout} included,
+     * does not stop the work: work that has not started still runs, and its transaction still commits.
+     *
      * @param <T> the type of the result
      * @param work the work
      * @return a future that completes with the result once the transaction has committed and its
@@ -497,6 +526,8 @@ public final class Storage {
      * <p>The returned future completes on the database thread that ran the work, where a stage chained onto it
      * without an executor then runs and holds that thread: a wait in it for other database work never ends while no
      * other read thread is free, as the class description states.
+     *
+     * <p>Completing or cancelling the returned future does not stop the work, as for {@link #async}.
      *
      * @param <T> the type of the result
      * @param work the work
@@ -530,6 +561,9 @@ public final class Storage {
      * every write queued behind it. When the thread is interrupted during the sleep, the future completes
      * exceptionally with an {@link SQLException} and the thread's interrupt flag is set again.
      *
+     * <p>Completing or cancelling the returned future does not stop the work or its later attempts, as for
+     * {@link #async}.
+     *
      * @param <T> the type of the result
      * @param work the work, which may run more than once
      * @return a future that completes as the one of {@link #async} does, with the failure of the last attempt when
@@ -542,7 +576,8 @@ public final class Storage {
 
     /**
      * Runs work that only reads as {@link #read} does, and runs it again when the database rolled its transaction
-     * back, under the same rules and with the same pause as {@link #asyncRetrying}.
+     * back, under the same rules and with the same pause as {@link #asyncRetrying}. Completing or cancelling the
+     * returned future does not stop the work or its later attempts.
      *
      * @param <T> the type of the result
      * @param work the work, which may run more than once
@@ -572,8 +607,9 @@ public final class Storage {
      * {@link StorageSettings#backupKeep()} does not count these copies.
      *
      * <p>The returned future completes on one of the read threads, as the future of {@link #async} does. Work on
-     * the writer thread must not wait for it, as it must not wait for another write. Restoring a copy is done by
-     * the owner with storage closed, as the package documentation describes.
+     * the writer thread must not wait for it, as it must not wait for another write. Completing or cancelling the
+     * returned future does not stop the copy. Restoring a copy is done by the owner with storage closed, as the
+     * package documentation describes.
      *
      * @param label the middle part of the file name: 1 to 64 ASCII letters, digits, dots, underscores and hyphens
      * @param keep how many of these copies to keep, 1 or more
@@ -902,6 +938,9 @@ public final class Storage {
         T value = null;
         Throwable failure = null;
         boolean committed = false;
+        SQLException unrolled = null;
+        boolean dropped = true;
+        boolean gone = false;
         List<Runnable> actions = List.of();
         try (connection) {
             try {
@@ -911,7 +950,7 @@ public final class Storage {
                 try {
                     value = work.run(tx);
                 } catch (Throwable thrown) {
-                    rollback(connection, thrown);
+                    unrolled = rollback(connection, thrown);
                     throw thrown;
                 } finally {
                     tx.close();
@@ -922,11 +961,14 @@ public final class Storage {
                 } catch (SQLException refused) {
                     SQLException outcome = rolledBack(refused) && !completionUnknown(refused) ? refused
                         : new CommitUnknownException(refused);
-                    rollback(connection, outcome);
+                    unrolled = rollback(connection, outcome);
                     throw outcome;
                 }
             } finally {
-                if (poolsClosing && !pools.isEmpty()) {
+                if (unrolled != null) {
+                    gone = closed(connection);
+                    dropped = discard(source, connection);
+                } else if (poolsClosing && !pools.isEmpty()) {
                     closeBehindPool(connection);
                 }
             }
@@ -934,6 +976,14 @@ public final class Storage {
             if (!committed) {
                 failure = thrown;
             }
+        }
+        if (unrolled != null && !gone) {
+            handled(dropped
+                ? "Storage of " + name + " closed a database connection for good because the rollback of a failed"
+                    + " transaction failed; the next database work opens a new connection."
+                : "Storage of " + name + " closed a database connection because the rollback of a failed"
+                    + " transaction failed, and could not make its connection pool drop it; database work fails"
+                    + " until the pool replaces the connection.", unrolled);
         }
         return committed ? new Attempt<>(value, null, actions) : new Attempt<>(null, failure, List.of());
     }
@@ -1021,7 +1071,7 @@ public final class Storage {
         HikariDataSource reader = pool(name + "-reader", Dialect.SQLITE.driverClassName(), url, pragmas,
             pool.maxSize(), pool.minIdle(), pool.connectionTimeout(), null, null, "PRAGMA query_only = ON");
         pools.add(reader);
-        return new Storage(Dialect.SQLITE, "", logger, errors, workers, writer, reader, List.copyOf(pools),
+        return new Storage(name, Dialect.SQLITE, "", logger, errors, workers, writer, reader, List.copyOf(pools),
             clock, dataFolder.resolve(BACKUPS));
     }
 
@@ -1035,7 +1085,7 @@ public final class Storage {
         HikariDataSource shared = pool(name, dialect.driverClassName(), serverUrl(dialect, server), properties,
             pool.maxSize(), pool.minIdle(), pool.connectionTimeout(), server.user(), server.password(), null);
         pools.add(shared);
-        return new Storage(dialect, server.tablePrefix(), logger, errors, workers, shared, shared,
+        return new Storage(name, dialect, server.tablePrefix(), logger, errors, workers, shared, shared,
             List.copyOf(pools), clock, null);
     }
 
@@ -1077,11 +1127,72 @@ public final class Storage {
         }
     }
 
-    private static void rollback(Connection connection, Throwable failure) {
+    // A transaction whose rollback failed may still be open on its connection, where the commit of later work
+    // would write it. Closing the physical connection ends that transaction, and evicting it makes HikariCP open
+    // another instead of handing the closed one out again. The result is false when the connection is one of a
+    // HikariCP pool that could not be told to drop it. This runs while the failure of the work is in flight, so
+    // nothing is thrown from here.
+    private static boolean discard(DataSource source, Connection connection) {
+        Connection pooled = null;
+        Connection physical = connection;
+        try {
+            for (int depth = 0; depth < UNWRAP_DEPTH; depth++) {
+                if (physical.getClass().getName().startsWith(HIKARI_PACKAGE)) {
+                    pooled = physical;
+                }
+                Connection inner = physical.unwrap(Connection.class);
+                if (inner == null || inner == physical) {
+                    break;
+                }
+                physical = inner;
+            }
+        } catch (SQLException | RuntimeException unwrappable) {
+            // The innermost connection reached is the one closed.
+        }
+        try {
+            physical.close();
+        } catch (SQLException | RuntimeException unclosable) {
+            // A connection that cannot be closed here is still evicted below.
+        }
+        if (pooled == null) {
+            return true;
+        }
+        try {
+            return evict(source, pooled);
+        } catch (SQLException | RuntimeException unevictable) {
+            return false;
+        }
+    }
+
+    // Kept apart from discard() so that storage whose connections come from no HikariCP pool resolves no HikariCP
+    // type there. The result is false when source does not lead to the pool.
+    private static boolean evict(DataSource source, Connection pooled) throws SQLException {
+        HikariDataSource pool = source instanceof HikariDataSource own ? own
+            : source.isWrapperFor(HikariDataSource.class) ? source.unwrap(HikariDataSource.class) : null;
+        if (pool == null) {
+            return false;
+        }
+        pool.evictConnection(pooled);
+        return true;
+    }
+
+    // Whether the handle was closed before storage discarded it, as HikariCP leaves one whose connection it dropped
+    // as broken. This runs while the failure of the work is in flight, so nothing is thrown from here.
+    private static boolean closed(Connection connection) {
+        try {
+            return connection.isClosed();
+        } catch (SQLException | RuntimeException unknown) {
+            return false;
+        }
+    }
+
+    private static @Nullable SQLException rollback(Connection connection, Throwable failure) {
         try {
             connection.rollback();
+            return null;
         } catch (SQLException rollbackFailure) {
             failure.addSuppressed(rollbackFailure);
+            return rollbackFailure;
         }
     }
 

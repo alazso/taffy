@@ -986,4 +986,103 @@ final class SqliteStartTest {
         assertThat(storage.async(insertOrdered(2)).get(10, TimeUnit.SECONDS)).isEqualTo(1);
         assertThat(ordered(storage)).containsExactly(1L, 2L);
     }
+
+    @Test
+    void asOfNowCancellingTheFutureOfQueuedWorkDoesNotStopItAndItsWriteCommits() throws Exception {
+        storage = start(threads(2));
+        Storage running = storage;
+        createOrdered(running);
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch ran = new CountDownLatch(1);
+        CompletableFuture<Boolean> held = running.async(tx -> {
+            inside.countDown();
+            return awaitThroughInterrupts(release);
+        });
+        assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<Integer> queued = running.async(tx -> {
+            ran.countDown();
+            return insertOrdered(7).run(tx);
+        });
+
+        assertThat(queued.cancel(true)).isTrue();
+
+        assertThat(queued).isCancelled();
+        assertThat(ran.getCount()).isEqualTo(1);
+        release.countDown();
+        assertThat(ran.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(held.get(10, TimeUnit.SECONDS)).isFalse();
+        assertThat(running.async(insertOrdered(8)).get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(queued).isCancelled();
+        assertThat(ordered(running)).containsExactly(7L, 8L);
+    }
+
+    @Test
+    void asOfNowCompletingTheFutureOfQueuedWorkOnTimeoutDoesNotStopItAndItsWriteCommits() throws Exception {
+        storage = start(threads(2));
+        Storage running = storage;
+        createOrdered(running);
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch ran = new CountDownLatch(1);
+        CompletableFuture<Boolean> held = running.async(tx -> {
+            inside.countDown();
+            return awaitThroughInterrupts(release);
+        });
+        assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<Integer> queued = running.async(tx -> {
+            ran.countDown();
+            return insertOrdered(7).run(tx);
+        });
+
+        queued.completeOnTimeout(-1, 50, TimeUnit.MILLISECONDS);
+
+        assertThat(queued.get(10, TimeUnit.SECONDS)).isEqualTo(-1);
+        assertThat(ran.getCount()).isEqualTo(1);
+        release.countDown();
+        assertThat(ran.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(held.get(10, TimeUnit.SECONDS)).isFalse();
+        assertThat(running.async(insertOrdered(8)).get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(queued.get()).isEqualTo(-1);
+        assertThat(ordered(running)).containsExactly(7L, 8L);
+    }
+
+    @Test
+    void asOfNowWorkRunningPastTheDrainCommitsAfterCloseReturnedFalseAndItsActionAfterCommitRunsThen()
+        throws Exception {
+        Storage closing = start(threads(2));
+        createOrdered(closing);
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean closeReturned = new AtomicBoolean();
+        AtomicReference<Boolean> actionRanAfterClose = new AtomicReference<>();
+        AtomicBoolean queuedRan = new AtomicBoolean();
+        CompletableFuture<Integer> running = closing.async(tx -> {
+            int written = insertOrdered(1).run(tx);
+            tx.afterCommit(() -> actionRanAfterClose.set(closeReturned.get()));
+            inside.countDown();
+            awaitThroughInterrupts(release);
+            return written;
+        });
+        assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<Integer> queued = closing.async(tx -> {
+            queuedRan.set(true);
+            return insertOrdered(2).run(tx);
+        });
+
+        assertThat(closing.close(Duration.ofMillis(200))).isFalse();
+        closeReturned.set(true);
+
+        assertThat(running).isNotDone();
+        assertThat(actionRanAfterClose).hasValue(null);
+        assertThatThrownBy(() -> queued.get(2, TimeUnit.SECONDS))
+            .hasCauseInstanceOf(RejectedExecutionException.class)
+            .hasRootCauseMessage("storage closed before this work ran");
+        release.countDown();
+        assertThat(running.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(actionRanAfterClose).hasValue(true);
+        assertThat(queuedRan).isFalse();
+        storage = start(threads(2));
+        assertThat(ordered(storage)).containsExactly(1L);
+    }
 }

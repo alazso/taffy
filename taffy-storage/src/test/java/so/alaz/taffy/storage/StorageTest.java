@@ -291,8 +291,42 @@ final class StorageTest {
         verify(connection).rollback();
         verify(connection, never()).commit();
         assertThat(ran).isFalse();
-        assertThat(reported).isEmpty();
+        assertThat(reported).containsExactly(Map.entry("storage", refused));
+        assertThat(log.records).singleElement().satisfies(record -> {
+            assertThat(record.getLevel()).isEqualTo(Level.WARNING);
+            assertThat(record.getMessage()).isEqualTo("Storage of over-probe closed a database connection for good"
+                + " because the rollback of a failed transaction failed; the next database work opens a new"
+                + " connection.");
+            assertThat(record.getThrown()).isSameAs(refused);
+        });
+        verify(connection, times(2)).close();
         storage.close(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void anUncheckedFailureWhileDiscardingAConnectionDoesNotReplaceTheFailureOfTheWork() throws Exception {
+        SQLException refused = new SQLException("rollback refused");
+        IllegalStateException unclosable = new IllegalStateException("close refused");
+        doThrow(refused).when(connection).rollback();
+        when(connection.unwrap(Connection.class)).thenThrow(new UnsupportedOperationException("unwrap refused"));
+        doThrow(unclosable).when(connection).close();
+        Storage storage = over();
+
+        try {
+            CompletableFuture<Object> failed = storage.async(tx -> {
+                throw new SQLException("boom");
+            });
+
+            assertThatThrownBy(failed::join).isInstanceOf(CompletionException.class)
+                .cause().isInstanceOf(SQLException.class).hasMessage("boom")
+                .satisfies(failure -> assertThat(failure.getSuppressed()).containsExactly(refused, unclosable));
+            verify(connection, times(2)).close();
+            assertThat(reported).containsExactly(Map.entry("storage", refused));
+            assertThat(log.records).singleElement()
+                .satisfies(record -> assertThat(record.getThrown()).isSameAs(refused));
+        } finally {
+            storage.close(Duration.ofSeconds(5));
+        }
     }
 
     @Test
