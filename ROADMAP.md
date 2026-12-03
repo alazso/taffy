@@ -40,7 +40,7 @@ listed in `taffy.modules` has no `PublicApiRulesTest`; it does not read the test
 | Part | State |
 |---|---|
 | Build tooling (`tooling/taffy-gradle`, `tooling/taffy-catalog`) | Built and tested. Published in 0.1.0. From 0.4.1 the settings plugin needs Gradle 9.2.0 or newer, and `so.alaz.taffy.paper-plugin` checks the group, the loader key and the runtime library coordinates; from 0.4.3 a loader key with no value fails too, and from 0.4.5 `paperPlugin.generateLoader` generates the loader. |
-| `taffy-platform` | Complete for the planned list: 39 classes, 38 of them public, 959 tests as of 0.4.15. Published in 0.1.0. From 0.4.5 it holds `PlayerCache` and publishes `FakeDispatcher` as test fixtures, from 0.4.6 `AmountFormat`, `Amounts` and an `ItemBuilder` that starts from a stack, and from 0.4.8 `Messages` reads a named folder with bundled languages, appends missing keys, sends by key and takes a chat prefix, and from 0.4.10 it holds `DiagnosticReport`, `Redaction`, `CommandHelpers`, and `UpdateCheck` with `UpdateSource`. From 0.4.14 `Messages.send` delivers a lang entry written as a `delivery` section to chat, the action bar, a title and a sound. From 0.4.15 it holds `Importer`, `ImportReport` and `Importers`, the shape of an import from another plugin. |
+| `taffy-platform` | Complete for the planned list: 39 classes, 38 of them public, 959 tests as of 0.4.15. Published in 0.1.0. From 0.4.5 it holds `PlayerCache` and publishes `FakeDispatcher` as test fixtures, from 0.4.6 `AmountFormat`, `Amounts` and an `ItemBuilder` that starts from a stack, and from 0.4.8 `Messages` reads a named folder with bundled languages, appends missing keys, sends by key and takes a chat prefix, and from 0.4.10 it holds `DiagnosticReport`, `Redaction`, `CommandHelpers`, and `UpdateCheck` with `UpdateSource`. From 0.4.14 `Messages.send` delivers a lang entry written as a `delivery` section to chat, the action bar, a title and a sound. From 0.4.15 it holds `Importer`, `ImportReport` and `Importers`, the shape of an import from another plugin. From 0.4.19 it holds `MinorUnits`, an exact conversion between an amount and whole minor units at a given scale. |
 | `taffy-test` | 8 helpers, 117 tests as of 0.4.10. Published in 0.1.0. From 0.4.5 `FaultyDataSource` also wraps a `DataSource`, and from 0.4.10 `ApiRules` accepts Brigadier types. |
 | `taffy-config` | 14 classes, 12 of them public, 325 tests as of 0.4.14. Published in 0.1.0. From 0.4.8 `ConfigReader` reads a list of sections and gives its problems as `ConfigProblem` records, as `YamlFolder.loadReport` does, and from 0.4.9 it holds `AtomicWriter`, `ConfigUpgrade` steps that move and remove keys, and file versions in `YamlFolder`, and from 0.4.14 `ConfigReader.item` reads an item definition into `ItemSpec` with the plugin's own key names (`ItemKeys`). |
 | `taffy-storage` | 17 classes, 13 of them public, 777 tests as of 0.4.15, 198 of them against MySQL, MariaDB and PostgreSQL in Docker, 31 of those over TLS. Published in 0.1.0. From 0.4.9 it holds `Tx.batch`, `Storage.backup`, and the schema check and same-name takeover of `Baseline`, from 0.4.10 `Storage.diagnostics`, and from 0.4.15 `Tx.insert`, which returns the generated key of a one-row insert. |
@@ -67,7 +67,7 @@ Test helpers for Taffy's modules, published so plugin test suites can use them t
 
 | Helper | What it does |
 |---|---|
-| `ApiRules` | Checks a Taffy module's public signatures, static fields and jar contents. Taffy modules only. `com.comficonf.api` is allowed in `so.alaz.taffy.comficonf` alone. |
+| `ApiRules` | Checks a Taffy module's public signatures, static fields and jar contents. The static methods check Taffy modules only; from 0.4.19 `ApiRules.of(rootPackage, allowedPrefixes)` checks a plugin's own API module against its own allowed list. `com.comficonf.api` is allowed in `so.alaz.taffy.comficonf` alone. |
 | `CapturedLog` | A `java.util.logging.Logger` that records what it is given. |
 | `FakeItems` | Item stand-ins that stack and compare like Paper's. |
 | `FakeFolders` | A folder whose listing fails, to test unreadable directories. |
@@ -100,7 +100,7 @@ The package Javadoc of `taffy-config` walks through loading and reloading a plug
 | `Migration` | One numbered migration whose script the plugin ships at `db/migration/<dialect>/V<n>__<name>.sql`. |
 | `Baseline` | Names the version table of a plugin's own migration runner. On a database with no version table of storage's, `Storage.start` takes it over once: it records the migrations up to that table's highest version as applied without running them, and renames the old table to `<table>_baseline` (or the first free `<table>_baselineN` when that name is taken), never dropping it. |
 | `Tx`, `TxWork`, `Params`, `Row` | A transaction, the work run in it, statement parameters and result rows, including UUID, JSON and money columns. |
-| `MoneyColumn` | Stores an amount as a scaled whole number, with the range it accepts. |
+| `MoneyColumn` | Stores an amount as a scaled whole number, with the range it accepts. It keeps four decimal places and rounds; an amount that must not round goes through `MinorUnits` in `taffy-platform` and is stored with `Params.integer`. |
 | `StorageException`, `CommitUnknownException` | A start or migration that cannot go on, and a commit whose outcome is unknown. |
 
 The migrator is internal: it creates its own version table, checks each applied script's checksum,
@@ -135,6 +135,14 @@ names it. `AbsentIntegrationsTest` runs every entry point on a copy of the modul
 A plugin lists each integration it uses in `paper-plugin.yml` under `dependencies.server` with `load: BEFORE`
 and `required: false`. One that is enabled but not listed is `NOT_VISIBLE`, and its warning names the missing
 entry. The package Javadoc walks through enable, showing the state to the owner, failures and disable.
+
+`EconomyProvider`, `EconomyResult`, `EconomyReceipt` and the backends behind them are a compatibility utility:
+they let a plugin call Vault, VaultUnlocked, PlayerPoints or ExcellentEconomy synchronously, on the thread the
+provider names. They are not an economy standard. The public economy standard of the so.alaz plugins is Conduit
+and the native economy is Ledger. Taffy does not wrap Conduit, has no Conduit backend and names no Conduit or
+Ledger type or artifact, in main, test or catalog. A plugin that wants the standard calls `conduit-api` directly
+and returns to its thread through `Scheduler`. The ecosystem architecture document
+(`ECOSYSTEM_ARCHITECTURE.md`) records the ownership rules.
 
 ## What `taffy-gui` holds
 
@@ -190,7 +198,7 @@ breaking change lands only in 0.2.0, 0.3.0 or 0.4.0.
 | Placeholder order | `{name}` rewrite, then PlaceholderAPI on the template, then MiniMessage with the values. PlaceholderAPI never runs on a supplied value. |
 | Message prefix | Shown only where a template writes `<prefix>`. Never prepended. |
 | Missing message key | Renders as red `missing:key`. Never throws. A menu button whose name key is missing shows the marker of its last key. |
-| Scheduler at disable | It never waits and never runs leftover work. Every method reports refusal: `false`, a failed future, the `retired` callback, or `RejectedExecutionException` from `asyncExecutor()`. Work that must settle is tracked in `PendingSettlements`. `close()` completes no `dispatch` future: one whose task Paper accepted and then dropped stays incomplete, and the caller bounds it or tracks the work in `PendingSettlements`. |
+| Scheduler at disable | It never waits and never runs leftover work. Every method reports refusal: `false`, a failed future, the `retired` callback, or `RejectedExecutionException` from `asyncExecutor()`. Work that must settle is tracked in `PendingSettlements`. `close()` completes the future of every `dispatch` whose task has not started, as a refused call does; a task that has started completes its future with what it returns or throws. |
 | Uncaught exceptions | Taffy leaves the JVM default uncaught exception handler alone: it never installs, replaces or restores it, so several plugins shading Taffy cannot leave one plugin's handler behind. FastStats error tracking receives, among others, the `ErrorReports` reports, a chart supplier that throws and the plugin's own `ServerExceptionEvent` exceptions. Paper's region, async and entity schedulers fire no `ServerExceptionEvent`, so `Scheduler` reports a task Paper runs that throws to `ErrorReports` itself. An uncaught exception on a thread the plugin starts itself is not sent and the JVM prints it as usual; a plugin that wants it tracked catches it and reports it through `ErrorReports`. |
 | Error sink | One `ErrorReports` instance the plugin creates and passes around, with one target. Reports made before the first install or clear are held, the first per source and at most 16, and the first install receives them. `taffy-metrics` installs the FastStats route at `start()`, so a plugin installs no target of its own before it. |
 | Handled failures | Two shapes, by who acts on them. A failure the server owner fixes (a bad webhook URL, Discord or the network down) is a one-line `String` reason for the plugin's log: `DiscordWebhook` passes it to its callback and reports nothing. A failure in code (Taffy, the plugin or an integration) is a source and a `Throwable` for `ErrorReports`, and a class that also logs it uses `ThrowLog`. A third-party pass that can fail on every call, such as a PlaceholderAPI expansion inside `Text` or a placeholder request in `taffy-hooks`, is logged through `ThrowLog` and not reported. |
@@ -267,9 +275,10 @@ It runs in three phases:
 | 0.4.16 | Fixes from the test server cycle: class lookups through a broken plugin, unloaded worlds, LuckPerms group keys, display holograms at a Folia stop, and the HologramLib note | TFY-273 to TFY-277 |
 | 0.4.17 | Release and build guards: a snapshot refused in any letter case, a GitHub API error told from a missing release, filtered tooling repositories, the database suites checked on every push, Maven Central limited to releases, the Gradle minimum in every convention, the `so.alaz.taffy` group check in `generateRuntimeLibraries`, and the three deprecated members marked for removal | TFY-266, TFY-267, TFY-268, TFY-242, TFY-246, TFY-245, TFY-259, TFY-269 |
 | 0.4.18 | Paper 26.1.2 floor: the oldest supported Paper server moves from 26.2 build 135 to 26.1.2 build 66, with the 26.3 compile pin and the Folia floor unchanged | TFY-284 |
-| 0.4.19, planned | Integration charts and diagnostics: an `integrations_active` chart from `HookStatus.active`, drilldown charts, and a diagnostics file with redacted config and recent log lines | TFY-281, TFY-189, TFY-155 |
-| 0.4.20, planned | Item references and menu patterns: a guard that keeps a plugin's items out of vanilla recipes, one `ItemSource` for every item reference with vanilla `/give` syntax, slot pattern strings, and layout buttons that show a custom item, model or head | TFY-280, TFY-279, TFY-278, TFY-184 |
-| 0.4.21, planned | Leaderboards and compact amounts: compact amount formatting, a leaderboard fed after commit with standard placeholders, and weighted random selection with world-name matching | TFY-156, TFY-282, TFY-182 |
+| 0.4.19 | Ecosystem foundation: `MinorUnits`, the `ApiRules` instance form, a guide and mechanism tests for money-safe transactions on `Storage`, what cancelling a work future does, and a connection discarded after a failed rollback | TFY-285, TFY-187, TFY-286, TFY-291, TFY-290 |
+| 0.4.20, planned | Integration charts and diagnostics: an `integrations_active` chart from `HookStatus.active`, drilldown charts, and a diagnostics file with redacted config and recent log lines | TFY-281, TFY-189, TFY-155 |
+| 0.4.21, planned | Item references and menu patterns: a guard that keeps a plugin's items out of vanilla recipes, one `ItemSource` for every item reference with vanilla `/give` syntax, slot pattern strings, and layout buttons that show a custom item, model or head | TFY-280, TFY-279, TFY-278, TFY-184 |
+| 0.4.22, planned | Leaderboards and compact amounts: compact amount formatting, a leaderboard fed after commit with standard placeholders, and weighted random selection with world-name matching | TFY-156, TFY-282, TFY-182 |
 | Post-0.4 Candidates | Decisions for 1.0 planning, and gap items no plugin runs yet | TFY-145, TFY-146, TFY-151 to TFY-154, TFY-157 to TFY-166, TFY-180, TFY-181, TFY-183, TFY-185 to TFY-188, TFY-283 |
 
 ### How each release runs
@@ -300,6 +309,8 @@ It runs in three phases:
 No plugin runs Taffy in production before TFY-102 passes. It ran on the 0.4.1 jars and again on the 0.4.2 jars; a
 failed item is fixed in the next patch before any phase 2 card, and the gate runs again on those jars. Readiness is
 judged for the whole library, not per module (TFY-207), so a plugin that takes one module waits for the gate too.
+The gate covers a plugin jar that carries Taffy at runtime. A test-scope dependency on `taffy-test` and a proof of
+concept that never reaches a production server are outside it.
 
 - 0.1.1 to 0.4.2 are published from `v` tags by `release.yml`, and every card in their cycles is Released.
 - No bug or security card is open outside Post-0.4 Candidates. Every triage card is closed, and no security,
@@ -327,11 +338,12 @@ replace copies a plugin keeps until then.
 | ProVouchers | 0.4.1 for its first step, 0.4.10 for all | Its first step is `taffy-metrics` and one `taffy-platform` `ErrorReports`, once the gate passes and its seven-day run is done. Its platform, metrics and config code and the item building of `CustomItems` are where Taffy came from. Its own player cache (0.4.5), item setters (0.4.6), Vault lookup (0.4.7), sends by key and section lists (0.4.8), YAML writer (0.4.9), and status lines, diagnostics and command helpers (0.4.10) are replaced later. |
 | Tradefloor | 0.4.7 | Bedrock detection (0.4.3), scheduling, `tryStart` and `PdcKey.remove` (0.4.4), the test kit and player cache (0.4.5), `ItemBuilder` and amounts (0.4.6), prefix and cached placeholders and the change-only Vault lookup (0.4.7). |
 | Slate | 0.4.11 | Dialog prompts outside a Taffy menu (0.4.3), scheduling (0.4.4), `ItemBuilder` (0.4.6), placeholders and the item reload callback (0.4.7), the Kotlin answer and language and config readers (0.4.8), the storage and config tools (0.4.9), diagnostics, command helpers and the update notice (0.4.10), and display holograms (0.4.11). |
-| Conduit | 0.4.10 | The task handles (0.4.4), PlayerPoints and cached placeholders (0.4.7), and the update check (0.4.10). |
-| Ledger | 0.4.10 | Its plugin internals only, since `ledger-api` cannot name a relocated Taffy type: amounts (0.4.6), PlayerPoints (0.4.7), language files from a folder and sends by key (0.4.8), batch statements (0.4.9), and command helpers (0.4.10). |
+| Conduit | 0.4.10 for its runtime step, 0.4.19 for the `conduit-api` rules check | Test scope first, outside the production gate: `RaceRunner` and `FaultyDataSource` from `taffy-test`, then the `ApiRules` instance form for `conduit-api` (TFY-187). Runtime modules only after Conduit's contract 1.1 release, private and relocated in `conduit-core`, never in `conduit-api` or `conduit-test-fixtures`: the task handles (0.4.4), cached placeholders (0.4.7), the update check (0.4.10), config and metrics. No PlayerPoints hook: Conduit's bridge owns its adaptation. |
+| Ledger | 0.4.19 | Its plugin internals only; no Taffy type crosses the Conduit boundary. `taffy-storage` on SQLite as the transaction base of its engine (proof of concept on 0.4.18), `MinorUnits` and a connection discarded after a failed rollback (0.4.19), amounts (0.4.6), language files from a folder and sends by key (0.4.8), batch statements (0.4.9), diagnostics and command helpers (0.4.10), and the importer shell as optional command plumbing (0.4.15). No PlayerPoints hook: Ledger's live adapter retires in favour of Conduit's bridge. Its jar must relocate Taffy before its first Taffy build. |
 
 Each plugin's first Taffy build runs on the test server for seven days with FastStats error tracking on before
-it reaches production (TFY-209).
+it reaches production (TFY-209). Each plugin's run is a card on that plugin's own board, linked to TFY-209, which
+closes on its own scope.
 
 ProVouchers' first step takes `taffy-metrics` and one `taffy-platform` `ErrorReports` held behind its own static
 `ErrorReports` facade, with the clear and the metrics shutdown moved to its last disable step. It waits for TFY-102
@@ -560,6 +572,11 @@ Every question is settled.
   read thread at once (always the case with `asyncThreads` 1) keep that write's future from completing. On
   every dialect, work or a stage on a database thread that waits for other database work needs another
   database thread free.
+- Completing or cancelling the future of a piece of storage work does not stop the work: it can still run and
+  commit. A transaction that is running when the drain of `close` runs out can still commit after `close`
+  returned `false`.
+- From 0.4.19 a connection whose rollback failed is closed and replaced instead of being reused. The failure the
+  caller sees is unchanged.
 - `Baseline` records the migrations up to the old table's version as applied on the plugin's word: storage
   checks that a migration with that version exists, not that the database matches the scripts before it.
 - A takeover on MySQL or MariaDB that stops before its rename leaves `<prefix>schema_version_takeover` in the
@@ -641,5 +658,18 @@ plugins on a server.
 - Single-plugin helpers (`InFlightGuard`, `ClaimLedger`, `ConfirmationTracker`, `CallGuard`,
   `CommandAliases`, `Materials`, `Placeholders`): they stay in their plugin until a second plugin runs one or
   writes it into a dated plan or card.
+- A Conduit backend for `EconomyProvider`, a Taffy Conduit module, or a second economy interface: Conduit is the
+  economy standard, and a synchronous wrapper cannot keep the promise that `FAILED` means no money moved.
+- An `INDETERMINATE` status on `EconomyResult.Status`, or a higher `EconomyProvider.MAX_SCALE`: a thrown
+  exception stays the unknown outcome of the compatibility utility.
+- Public economy hook backends (`VaultEconomy`, `PlayerPointsEconomy`, `CoinsEngineEconomy`, `DoubleMoney`,
+  `Detection`) or a module shared with Conduit bridges: a bridge ports a technique, it does not shade
+  `taffy-hooks`.
+- A programmatic (Java) migration step: migrations are SQL scripts with a checksum; a one-time conversion is the
+  plugin's own work after start, behind its own marker.
+- A generic admission, single-flight or bounded cache helper: one caller each. The bounded cache waits on
+  TFY-165.
+- Persistent idempotency, rounding modes, currency arithmetic or exchange helpers: Ledger owns financial
+  semantics. `MinorUnits` converts and refuses, nothing more.
 - A mock server library for tests.
 - Shipping Taffy as a standalone plugin.

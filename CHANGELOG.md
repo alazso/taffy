@@ -3,6 +3,87 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.19] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
+
+### Added
+- `taffy-platform`: `MinorUnits` converts between a `BigDecimal` amount and its whole count of minor units as a
+  `long`, at a scale from 0 to 18 that the caller names, and never rounds: `12.50` at a scale of 2 is `1250`.
+  `MinorUnits.of(BigDecimal amount, int scale)` reads a signed amount and returns a `MinorUnits.Units` with the
+  count or a `MinorUnits.Refused` with a `MinorUnits.Reason`: `OUT_OF_RANGE` when the magnitude is above
+  `MinorUnits.max(scale)`, which is `Long.MAX_VALUE` units, and `TOO_PRECISE` when the amount holds a decimal
+  place beyond the scale that is not zero, so `0.001` at a scale of 2 is refused and is not 0. Trailing zeros are
+  not precision: `1.10` at a scale of 1 is 11 and `1E+3` at a scale of 0 is 1000. The range is checked first and
+  before the amount is rescaled, so `1e999999999` is refused without building its digits. The count is from
+  `-Long.MAX_VALUE` to `Long.MAX_VALUE`, never `Long.MIN_VALUE`, so it can always be negated.
+  `toAmount(Long.MIN_VALUE, scale)` still returns an amount, one below `-max(scale)` that `of`, `ofNonNegative`
+  and `exact` refuse.
+  `ofNonNegative(BigDecimal, int)` does the same and refuses an amount below zero with `NEGATIVE`, before the
+  other two reasons; negative zero is zero. `long exact(BigDecimal, int)` returns the count, or throws
+  `IllegalArgumentException` with the message
+  `amount <amount> is not a count of minor units at scale <scale>: <reason>`, for a stored value that must fit.
+  `BigDecimal toAmount(long units, int scale)` is the way back, at exactly `scale` decimal places. A scale
+  outside 0 to `MinorUnits.MAX_SCALE` throws `IllegalArgumentException` and a `null` amount throws
+  `NullPointerException`. The three reasons are every reason: no release adds one. The count binds with
+  `Params.integer(long)` and reads with `Row.integer`. `MoneyColumn`, the money methods of `Params` and
+  `Row.money` are unchanged and still keep four decimal places and round; the Javadoc of `MoneyColumn` now
+  points at `MinorUnits` for an amount that must not round.
+- `taffy-test`: `ApiRules.of(String rootPackage, List<String> allowedPackagePrefixes)` returns rules for a module
+  outside `so.alaz.taffy`, such as the API module a plugin publishes. The instance has four checks, each taking
+  any class of the module as its anchor: `classesOf` lists the classes below the root package,
+  `signatureViolationsOf` gives one line per type outside the allowed prefixes that a public or protected
+  signature names, `staticHoldersOf` gives one line per static field that holds a plugin, logger, executor or
+  thread, and `resourceFilesOf` lists the files of the output that are not class files. Nothing is allowed by
+  default: a signature may name a primitive type or a type whose name starts with a listed prefix, so the list
+  names the module's own package too, as in
+  `ApiRules.of("com.example.shop.api", List.of("java.", "org.bukkit.", "com.example.shop.api."))`, and a
+  `so.alaz.taffy` type is a violation unless its prefix is listed. An anchor outside the root package throws
+  `IllegalArgumentException`, and an output with no class file below the root package throws
+  `IllegalStateException`, so a scan cannot pass by finding nothing. The static methods of `ApiRules` are
+  unchanged and still reject an anchor outside `so.alaz.taffy`. The caller needs paper-api on its test runtime
+  classpath, as before.
+
+### Changed
+- `taffy-storage`: the Javadoc of `Storage.async`, `read`, `asyncRetrying`, `readRetrying` and `backup` states that
+  completing or cancelling the returned future, `orTimeout` and `completeOnTimeout` included, does not stop the
+  work: work that has not started still runs, and its transaction still commits. Nothing in the behaviour
+  changes. Tests now pin it, together with these: a failure at any statement of a piece of work leaves no row of
+  it, work that returns after a partial write commits that write, a process that dies in the middle of work
+  leaves nothing of it for the next start, no `Tx.afterCommit` action runs for a commit that fails whether or not
+  it was written, and work still running when the drain of `close` runs out commits after `close` returned
+  `false`, with its `Tx.afterCommit` actions.
+
+### Fixed
+- `taffy-storage`: a connection whose rollback fails is closed and never used again. `Storage` rolls a transaction
+  back when its work throws and when its commit fails. When that rollback failed too, the connection went back
+  to its pool with the transaction possibly still open, and the commit of the next work on that connection could
+  write the statements of work whose future had failed, also of a commit reported as
+  `CommitUnknownException`. `Storage` now closes the connection beneath any pool it came from and has a HikariCP
+  pool drop it, so the next work runs on a new connection: on SQLite storage from `Storage.start` the writer
+  pool opens another, and when it cannot, that work fails before it runs any statement. The same holds for
+  storage from `Storage.over` when its source is a HikariCP pool or a `FaultyDataSource` over one; over a source
+  that is no HikariCP pool the connection is closed and the source decides what it hands out next. The future
+  completes as before, with the failure of the work or of the commit and the failure of the rollback as a
+  suppressed exception. New: the plugin's logger receives the warning `Storage of <plugin> closed a database
+  connection for good because the rollback of a failed transaction failed; the next database work opens a new
+  connection.` with the failure of the rollback, which is also reported once to the storage's `ErrorReports`
+  under the source `storage`. A rollback that succeeds changes nothing.
+  - A HikariCP pool behind a wrapper that hides it: `Storage.over` reaches the pool when its source is the
+    `HikariDataSource` or the source's `isWrapperFor` and `unwrap` lead to it. Behind any other wrapper the
+    connection is still closed, so the failed transaction is gone, but the pool keeps the closed connection until
+    it validates it, which it does for a connection that was idle for half a second. Work that gets the
+    connection before then fails before it runs any statement, and the warning reads `Storage of <plugin> closed
+    a database connection because the rollback of a failed transaction failed, and could not make its connection
+    pool drop it; database work fails until the pool replaces the connection.` Storage from `Storage.start` owns
+    its pools and is not affected.
+  - A lost connection is neither warned about nor reported. When a statement or the commit fails with the
+    SQLState of a broken connection, as during a restart of the database or a network failure, HikariCP drops the
+    connection itself and then refuses the rollback with `Connection is closed`. A connection that is already
+    closed when its rollback fails is discarded the same way, and the failure of the rollback stays a suppressed
+    exception as before, but no warning is logged and nothing is reported, so a database restart sends no report
+    for each transaction that was running.
+
 ## [0.4.18] - 2026-12-01
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
