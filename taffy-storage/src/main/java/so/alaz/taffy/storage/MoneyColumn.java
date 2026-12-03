@@ -9,6 +9,9 @@ import java.math.RoundingMode;
  * Encodes an amount of money as a whole number for a {@code BIGINT} column: the amount at {@value #SCALE}
  * decimal places with the decimal point removed, so {@code 12.5} is stored as {@code 125000}. Stored values sort
  * in numeric order on every database.
+ *
+ * <p>An amount that must not round is converted with {@link so.alaz.taffy.platform.MinorUnits} and bound with
+ * {@link Params#integer(long)}.
  */
 public final class MoneyColumn {
 
