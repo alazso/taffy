@@ -40,7 +40,7 @@ listed in `taffy.modules` has no `PublicApiRulesTest`; it does not read the test
 | Part | State |
 |---|---|
 | Build tooling (`tooling/taffy-gradle`, `tooling/taffy-catalog`) | Built and tested. Published in 0.1.0. From 0.4.1 the settings plugin needs Gradle 9.2.0 or newer, and `so.alaz.taffy.paper-plugin` checks the group, the loader key and the runtime library coordinates; from 0.4.3 a loader key with no value fails too, and from 0.4.5 `paperPlugin.generateLoader` generates the loader. |
-| `taffy-platform` | Complete for the planned list: 39 classes, 38 of them public, 959 tests as of 0.4.15. Published in 0.1.0. From 0.4.5 it holds `PlayerCache` and publishes `FakeDispatcher` as test fixtures, from 0.4.6 `AmountFormat`, `Amounts` and an `ItemBuilder` that starts from a stack, and from 0.4.8 `Messages` reads a named folder with bundled languages, appends missing keys, sends by key and takes a chat prefix, and from 0.4.10 it holds `DiagnosticReport`, `Redaction`, `CommandHelpers`, and `UpdateCheck` with `UpdateSource`. From 0.4.14 `Messages.send` delivers a lang entry written as a `delivery` section to chat, the action bar, a title and a sound. From 0.4.15 it holds `Importer`, `ImportReport` and `Importers`, the shape of an import from another plugin. From 0.4.19 it holds `MinorUnits`, an exact conversion between an amount and whole minor units at a given scale. |
+| `taffy-platform` | Complete for the planned list: 40 classes, 39 of them public, 1091 tests as of 0.4.19. Published in 0.1.0. From 0.4.5 it holds `PlayerCache` and publishes `FakeDispatcher` as test fixtures, from 0.4.6 `AmountFormat`, `Amounts` and an `ItemBuilder` that starts from a stack, and from 0.4.8 `Messages` reads a named folder with bundled languages, appends missing keys, sends by key and takes a chat prefix, and from 0.4.10 it holds `DiagnosticReport`, `Redaction`, `CommandHelpers`, and `UpdateCheck` with `UpdateSource`. From 0.4.14 `Messages.send` delivers a lang entry written as a `delivery` section to chat, the action bar, a title and a sound. From 0.4.15 it holds `Importer`, `ImportReport` and `Importers`, the shape of an import from another plugin. From 0.4.19 it holds `MinorUnits`, an exact conversion between an amount and whole minor units at a given scale. |
 | `taffy-test` | 8 helpers, 117 tests as of 0.4.10. Published in 0.1.0. From 0.4.5 `FaultyDataSource` also wraps a `DataSource`, and from 0.4.10 `ApiRules` accepts Brigadier types. |
 | `taffy-config` | 14 classes, 12 of them public, 325 tests as of 0.4.14. Published in 0.1.0. From 0.4.8 `ConfigReader` reads a list of sections and gives its problems as `ConfigProblem` records, as `YamlFolder.loadReport` does, and from 0.4.9 it holds `AtomicWriter`, `ConfigUpgrade` steps that move and remove keys, and file versions in `YamlFolder`, and from 0.4.14 `ConfigReader.item` reads an item definition into `ItemSpec` with the plugin's own key names (`ItemKeys`). |
 | `taffy-storage` | 17 classes, 13 of them public, 777 tests as of 0.4.15, 198 of them against MySQL, MariaDB and PostgreSQL in Docker, 31 of those over TLS. Published in 0.1.0. From 0.4.9 it holds `Tx.batch`, `Storage.backup`, and the schema check and same-name takeover of `Baseline`, from 0.4.10 `Storage.diagnostics`, and from 0.4.15 `Tx.insert`, which returns the generated key of a one-row insert. |
@@ -51,14 +51,23 @@ listed in `taffy.modules` has no `PublicApiRulesTest`; it does not read the test
 
 ## What `taffy-platform` holds
 
+Its public classes, by area. `SemanticVersion`, the version form `UpdateCheck` compares, is not public.
+
 | Area | Classes |
 |---|---|
 | Scheduling | `Scheduler`, `Dispatcher`, `ThreadTag`, `EntityThread`, `EntityUnavailableException` |
 | Shutdown | `TaskGate`, `PendingSettlements`, `Shutdown`, `ErrorReports` |
 | Text | `Text`, `Messages`, `LegacyText` |
 | Items | `ItemBuilder`, `SkullBuilder`, `Items`, `InventoryFit`, `PdcKey`, `Colors`, `Sounds` |
+| Amounts | `AmountFormat`, `Amounts`, `MinorUnits` |
+| Players | `PlayerCache` |
 | Time | `Durations`, `Expiry`, `CooldownManager` |
 | Logging | `ThrowLog`, `Classes` |
+| Diagnostics | `DiagnosticReport`, `Redaction` |
+| Commands | `CommandHelpers` |
+| Updates | `UpdateCheck`, `UpdateSource` |
+| Import | `Importer`, `ImportReport`, `Importers` |
+| Packaging | `Relocation` |
 | Discord | `DiscordWebhook`, `WebhookPayload` |
 
 ## What `taffy-test` holds
@@ -252,7 +261,7 @@ It runs in three phases:
 | 0.2.0, minor | PlaceholderAPI output as inert text, webhook posts that ping nobody unless asked, filtered repositories, a bounded skin cache, the Folia global-thread docs, Scheduler futures completed at disable, a paper-api 26.3 compile target with Paper 26.2 as the oldest supported server and a CI compile against it, and the start of the Upgrading from 0.1 page | TFY-211, TFY-193, TFY-45, TFY-39, TFY-38, TFY-40, TFY-44, TFY-82, TFY-149, TFY-167, TFY-101 |
 | 0.2.1 | No credentials, hostnames, identifiers or paths in FastStats reports, a separate switch for the usage chart, and a bounded final send | TFY-81, TFY-78, TFY-79, TFY-80, TFY-34, TFY-168, TFY-169 |
 | 0.2.2 | A truthful ComfiConf apply with the plugin's own not-loaded message, a bridge API version check, file reads under the file lock, a backups policy, and a guide off `getConfig()` | TFY-77, TFY-196, TFY-195, TFY-217, TFY-219 to TFY-223 |
-| 0.2.3, no release | The test server and the plugin jars the live checks run, the platform, gui, hooks, metrics, ComfiConf and hologram live checks, and the seven-day run of each plugin's first Taffy build | TFY-147 (decision), TFY-97, TFY-23, TFY-15, TFY-14, TFY-26, TFY-28, TFY-36, TFY-209 |
+| 0.2.3, no release | The test server and the plugin jars the live checks run, the platform, gui, hooks, metrics, ComfiConf and hologram live checks, the Dialog prompt mode check on Paper 26.2 and 26.3, and the seven-day run of each plugin's first Taffy build | TFY-147 (decision), TFY-97, TFY-23, TFY-15, TFY-14, TFY-26, TFY-28, TFY-36, TFY-270, TFY-209 |
 | 0.3.0, minor | Menus that cannot give items away, run a purchase twice or charge for the wrong listing, prompt answers that can complete later, no ghost items after a cancelled click, and the settings records that become builders before the last breaking minor | TFY-210 (decision), TFY-76, TFY-70, TFY-71, TFY-74, TFY-72, TFY-73, TFY-75, TFY-170 |
 | 0.3.1 | Items from config or storage that never go missing silently, and custom item plugins that report loading | TFY-64, TFY-43, TFY-63, TFY-98 |
 | 0.3.2 | Payments compared and moved the way the economy does them, on the player's thread as an opt-in and never while the economy plugin is disabled, and LuckPerms writes that do what they say | TFY-61, TFY-205, TFY-203, TFY-206, TFY-60, TFY-62, TFY-58, TFY-59, TFY-55 |
@@ -276,10 +285,10 @@ It runs in three phases:
 | 0.4.17 | Release and build guards: a snapshot refused in any letter case, a GitHub API error told from a missing release, filtered tooling repositories, the database suites checked on every push, Maven Central limited to releases, the Gradle minimum in every convention, the `so.alaz.taffy` group check in `generateRuntimeLibraries`, and the three deprecated members marked for removal | TFY-266, TFY-267, TFY-268, TFY-242, TFY-246, TFY-245, TFY-259, TFY-269 |
 | 0.4.18 | Paper 26.1.2 floor: the oldest supported Paper server moves from 26.2 build 135 to 26.1.2 build 66, with the 26.3 compile pin and the Folia floor unchanged | TFY-284 |
 | 0.4.19 | Ecosystem foundation: `MinorUnits`, the `ApiRules` instance form, a guide and mechanism tests for money-safe transactions on `Storage`, what cancelling a work future does, and a connection discarded after a failed rollback | TFY-285, TFY-187, TFY-286, TFY-291, TFY-290 |
-| 0.4.20, planned | Integration charts and diagnostics: an `integrations_active` chart from `HookStatus.active`, drilldown charts, and a diagnostics file with redacted config and recent log lines | TFY-281, TFY-189, TFY-155 |
+| 0.4.20, planned | Integration charts and diagnostics: an `integrations_active` chart from `HookStatus.active`, drilldown charts, and a diagnostics file with redacted config and recent log lines, and the answers that `Params.decimal` stays unbounded and the relocation check gets no opt-out | TFY-281, TFY-189, TFY-155, TFY-235 (decision), TFY-243 (decision) |
 | 0.4.21, planned | Item references and menu patterns: a guard that keeps a plugin's items out of vanilla recipes, one `ItemSource` for every item reference with vanilla `/give` syntax, slot pattern strings, and layout buttons that show a custom item, model or head | TFY-280, TFY-279, TFY-278, TFY-184 |
 | 0.4.22, planned | Leaderboards and compact amounts: compact amount formatting, a leaderboard fed after commit with standard placeholders, and weighted random selection with world-name matching | TFY-156, TFY-282, TFY-182 |
-| Post-0.4 Candidates | Decisions for 1.0 planning, and gap items no plugin runs yet | TFY-145, TFY-146, TFY-151 to TFY-154, TFY-157 to TFY-166, TFY-180, TFY-181, TFY-183, TFY-185 to TFY-188, TFY-283 |
+| Post-0.4 Candidates | Decisions for 1.0 planning, and gap items no plugin runs yet | TFY-145, TFY-146, TFY-151 to TFY-154, TFY-157 to TFY-166, TFY-180, TFY-181, TFY-183, TFY-185, TFY-186, TFY-188, TFY-283 |
 
 ### How each release runs
 
@@ -306,9 +315,12 @@ It runs in three phases:
 
 ### Production gate
 
-No plugin runs Taffy in production before TFY-102 passes. It ran on the 0.4.1 jars and again on the 0.4.2 jars; a
-failed item is fixed in the next patch before any phase 2 card, and the gate runs again on those jars. Readiness is
-judged for the whole library, not per module (TFY-207), so a plugin that takes one module waits for the gate too.
+No plugin runs Taffy in production before TFY-102 passes. It ran on the 0.4.1 jars and again on the 0.4.2 jars and
+has not passed: on both runs items failed or waited on the owner, and the live checks did not run. Its next run is on
+the 0.4.19 jars. The live checks are owner actions on the owner's test server (TFY-97), scheduled before Ledger's
+first tag. A failed item is fixed in the next patch before any phase 2 card, and the gate runs again on those jars.
+Readiness is judged for the whole library, not per module (TFY-207), so a plugin that takes one module waits for the
+gate too.
 The gate covers a plugin jar that carries Taffy at runtime. A test-scope dependency on `taffy-test` and a proof of
 concept that never reaches a production server are outside it.
 
@@ -360,8 +372,8 @@ stay in ProVouchers.
 ### Decisions
 
 Open decision cards: TFY-147 (which plugin jars run the live checks, 0.2.3), the backlog cards TFY-218, TFY-228,
-TFY-230 to TFY-239, TFY-243, TFY-244, TFY-249, TFY-254, TFY-258, TFY-261 and TFY-262 from the gate runs, of which
-TFY-230 to TFY-233, TFY-235 to TFY-238, TFY-244, TFY-254 and TFY-261 have an option that waits for 0.5.0, and TFY-145 and TFY-146
+TFY-230 to TFY-234, TFY-236 to TFY-239, TFY-244, TFY-249, TFY-254, TFY-258, TFY-261 and TFY-262 from the gate runs,
+of which TFY-230 to TFY-233, TFY-236 to TFY-238, TFY-244, TFY-254 and TFY-261 have an option that waits for 0.5.0, and TFY-145 and TFY-146
 (cross-server coordination and a command module, at 1.0 planning). Each carries a suggested answer. Of the board
 moves proposed in Taffy Gaps for ProVouchers, none that waits on TFY-96 or TFY-207 applies: TFY-35, TFY-104,
 TFY-105, TFY-128 and the 0.4.12 to 0.4.15 cards keep their releases under the TFY-96 answer, and TFY-102, TFY-147,
@@ -398,6 +410,10 @@ Answered: TFY-192. From 0.2.0 Taffy compiles against the newest 26.3 stable pape
 build 135 (the final 26.2 build) or newer and Folia 26.3 build 8 or newer, since Folia 26.2 has no stable build.
 Never below 26.1. The pin and the floor stay fixed within a minor, and Purpur is not named until a live check runs
 on it. 0.1.x is built against 26.1.2 build 66 and untested on a server.
+
+Answered: TFY-235 and TFY-243, both in 0.4.20. `Params.decimal` stays unbounded in 0.4.x and its Javadoc says so;
+a bounded variant would be a card of its own. The relocation check gets no opt-out: a plugin that ships Taffy
+unrelocated fixes its own packaging.
 
 ### Risks
 

@@ -3,6 +3,42 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.20] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
+
+### Changed
+- `taffy-storage`: the Javadoc of `Params.decimal` states that the value is unbounded: the method sets no limit on
+  its precision, its scale or its magnitude and hands it to the driver as it is, so on MySQL, MariaDB and
+  PostgreSQL a value such as `1e999999999` reaches the driver's `setBigDecimal`. A plugin that binds a value it did
+  not compute itself, such as player input, checks its magnitude first. Nothing in the behaviour changes.
+
+### Fixed
+- `taffy-storage`: a migration whose rollback fails is not committed. `Storage.start` runs each migration in a
+  transaction, on MySQL and MariaDB each statement with its progress record, and rolls it back when a statement
+  fails. When that rollback failed too, storage switched the connection back to autocommit mode, which commits a
+  transaction that is still open: the statements of the failed migration that ran before the failure were written,
+  and on MySQL and MariaDB a statement could be written without its progress record, so the next start ran it
+  again. Storage now leaves the transaction as it is, closes the connection beneath its pool at once and has the
+  pool drop it, as for work whose rollback fails, and the start fails with the failure of the migration, which
+  holds the failure of the rollback as a suppressed exception. Nothing is logged or reported for it. On SQLite a
+  failed `ROLLBACK` leaves no transaction open, and PostgreSQL turns the commit of a transaction in which a
+  statement failed into a rollback, so there the earlier behaviour wrote nothing.
+- `taffy-storage`: after a failed rollback the warning no longer says that a connection was closed for good when
+  a HikariCP pool may keep it. `Storage` reaches the connection beneath a pool only by following
+  `unwrap(Connection.class)` while it returns another object, as on the connections of HikariCP and
+  `FaultyDataSource`. A connection whose `unwrap(Connection.class)` returns the connection itself, as the
+  `java.sql.Wrapper` contract allows, can only be closed, which hands it back to its pool, possibly with the
+  transaction still open. For such a connection from a `Storage.over` source that is a `HikariDataSource` or leads
+  to one through `isWrapperFor` and `unwrap`, and for a rollback that fails after the HikariCP pool was closed, as
+  in work that outlives the drain of `Storage.close`, the plugin's logger now receives the warning that storage
+  could not make its connection pool drop the connection. From any other source the connection still counts as
+  closed for good. The Javadoc of `Storage.over` and `Storage.async` states which connections storage reaches.
+- `taffy-storage`: the Javadoc of `Storage.async` and `Storage.over` states when a failed rollback is neither
+  logged nor reported: when the connection is closed once its rollback has failed. That includes a rollback that
+  itself fails with an SQLState or error code that HikariCP reads as a broken connection, after which HikariCP
+  has dropped the connection. Nothing in the behaviour changes.
+
 ## [0.4.19] - 2026-12-03
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
@@ -53,6 +89,11 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   leaves nothing of it for the next start, no `Tx.afterCommit` action runs for a commit that fails whether or not
   it was written, and work still running when the drain of `close` runs out commits after `close` returned
   `false`, with its `Tx.afterCommit` actions.
+- `so.alaz.taffy:taffy-catalog` raises four versions: `alaz.postgresql.jdbc` from 42.7.14 to 42.7.15,
+  `alaz.oraxen` from 1.220.1 to 1.221.0, `alaz.craftengine.bukkit` and `alaz.craftengine.core` from 26.10 to
+  26.11, and `alaz.mockito.core` from 5.24.0 to 5.25.0. `taffy-hooks` is built against Oraxen 1.221.0 and
+  CraftEngine 26.11, and `taffy-test` puts mockito-core 5.25.0 on a plugin's test runtime classpath. Taffy
+  builds with the Gradle wrapper at 9.9.3.
 
 ### Fixed
 - `taffy-storage`: a connection whose rollback fails is closed and never used again. `Storage` rolls a transaction
