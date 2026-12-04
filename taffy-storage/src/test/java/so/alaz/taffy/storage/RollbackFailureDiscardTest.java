@@ -13,8 +13,10 @@ import so.alaz.taffy.platform.ErrorReports;
 import so.alaz.taffy.test.CapturedLog;
 import so.alaz.taffy.test.FaultyDataSource;
 
+import java.io.ByteArrayInputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -25,10 +27,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -40,8 +45,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
- * A rollback that fails. On {@link Storage#over}, the source is a HikariCP pool of one connection configured as the
- * SQLite writer pool of {@link Storage#start} is, or a source of one connection that is no pool, and the failed
+ * A rollback that fails, of work and of a migration. On {@link Storage#over} and for the migrations that
+ * {@link Storage#start} runs, the source is a HikariCP pool of one connection configured as the SQLite writer pool of
+ * {@link Storage#start} is, or a source of one connection that is no pool, and the failed
  * rollback leaves its transaction open: while {@link #failRollbacks} is set, every {@code rollback} of a physical
  * connection throws without rolling back, the one storage runs and the one the pool runs when the connection is
  * returned to it. {@link Storage#start} takes no data source, so there the rollback fails because the work ended
@@ -312,6 +318,118 @@ final class RollbackFailureDiscardTest {
     }
 
     @ParameterizedTest
+    @EnumSource(Layer.class)
+    void aRollbackThatFailsAfterThePoolClosedWarnsThatThePoolWasNotReached(Layer layer) throws Exception {
+        Storage over = open(layer);
+        SQLException boom = new SQLException("boom");
+        CompletableFuture<Void> inserted = new CompletableFuture<>();
+        CompletableFuture<Void> poolClosed = new CompletableFuture<>();
+        failRollbacks.set(true);
+
+        CompletableFuture<Integer> running = over.async(tx -> {
+            insert(tx, 1);
+            inserted.complete(null);
+            poolClosed.join();
+            throw boom;
+        });
+        inserted.get(10, TimeUnit.SECONDS);
+        Objects.requireNonNull(pool).close();
+        poolClosed.complete(null);
+        Throwable failure = catchThrowable(() -> running.get(10, TimeUnit.SECONDS));
+
+        failRollbacks.set(false);
+        assertThat(failure).isInstanceOf(ExecutionException.class).cause().isSameAs(boom);
+        assertThat(opened).hasSize(1);
+        assertThat(opened.getFirst().isClosed()).isTrue();
+        assertThat(outside()).isEmpty();
+        assertWarnedOnce(boom, 2, KEPT_WARNING);
+    }
+
+    @Test
+    void aConnectionThatUnwrapsToItselfFromASourceThatLeadsToAPoolWarnsThatThePoolWasNotReached() throws Exception {
+        Storage over = open(new LeadsToPool(pool()));
+        SQLException boom = new SQLException("boom");
+        failRollbacks.set(true);
+
+        Throwable failure = catchThrowable(() -> over.async(tx -> {
+            insert(tx, 1);
+            throw boom;
+        }).join());
+
+        failRollbacks.set(false);
+        assertThat(failure).cause().isSameAs(boom);
+        assertThat(opened).hasSize(1);
+        assertThat(opened.getFirst().isClosed()).isFalse();
+        assertThat(outside()).isEmpty();
+        assertWarnedOnce(boom, 2, KEPT_WARNING);
+    }
+
+    @Test
+    void aConnectionThatUnwrapsToItselfFromASourceThatIsNoPoolIsClosedForGood() throws Exception {
+        Storage over = open(new ConnectionSource() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                return unwrappingToItself(failing(connect()));
+            }
+        });
+        SQLException boom = new SQLException("boom");
+        failRollbacks.set(true);
+
+        Throwable failure = catchThrowable(() -> over.async(tx -> {
+            insert(tx, 1);
+            throw boom;
+        }).join());
+
+        failRollbacks.set(false);
+        assertThat(failure).cause().isSameAs(boom);
+        assertThat(opened).hasSize(2);
+        assertThat(opened.get(1).isClosed()).isTrue();
+        assertThat(outside()).isEmpty();
+        assertDiscardedOnce(boom, 1);
+        assertThat(over.async(tx -> insert(tx, 2)).get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(outside()).containsExactly(2L);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Layer.class)
+    void aMigrationWhoseRollbackFailsCommitsNothingAndThePoolDropsItsConnection(Layer layer) throws Exception {
+        DataSource source = layer == Layer.POOL ? pool() : new FaultyDataSource(pool());
+        Migration migration = new Migration(1, "entries");
+        Map<String, String> scripts = new ConcurrentHashMap<>();
+        scripts.put(migration.resource(Dialect.SQLITE), """
+            CREATE TABLE entries (id INTEGER PRIMARY KEY);
+            INSERT INTO entries (id) VALUES (1);
+            INSERT INTO missing (id) VALUES (2);
+            """);
+        Migrator migrator = new Migrator(Dialect.SQLITE, "", StorageContract.CLOCK, log.logger, List.of(migration),
+            path -> scripts.containsKey(path)
+                ? new ByteArrayInputStream(scripts.get(path).getBytes(StandardCharsets.UTF_8)) : null);
+        failRollbacks.set(true);
+
+        Throwable failure = catchThrowable(() -> Storage.migrate(migrator, source, null, log.logger));
+
+        failRollbacks.set(false);
+        assertThat(failure).isExactlyInstanceOf(SQLException.class)
+            .hasMessageStartingWith("migration V1__entries failed at statement 3 of 3; it was rolled back: ");
+        assertThat(tablesOutside()).isEmpty();
+        assertThat(failure.getSuppressed()).isNotEmpty();
+        assertThat(failure.getSuppressed()[0]).isExactlyInstanceOf(SQLException.class)
+            .hasMessage("injected rollback failure");
+        assertThat(opened.getFirst().isClosed()).isTrue();
+        assertThat(warnings()).isEmpty();
+        scripts.put(migration.resource(Dialect.SQLITE), """
+            CREATE TABLE entries (id INTEGER PRIMARY KEY);
+            INSERT INTO entries (id) VALUES (1);
+            """);
+
+        Storage.migrate(migrator, source, null, log.logger);
+
+        assertThat(opened).hasSize(2);
+        assertThat(tablesOutside()).containsExactly("entries", "schema_version");
+        assertThat(outside()).containsExactly(1L);
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void storageFromStartReplacesTheWriterConnectionWhoseRollbackTheDatabaseRefuses(boolean throwing)
         throws Exception {
@@ -365,13 +483,17 @@ final class RollbackFailureDiscardTest {
     // connection back, which the pool keeps to itself. The caller sees the first as the one suppressed exception,
     // logged and reported once.
     private void assertDiscardedOnce(Throwable failure, int rollbacks) {
+        assertWarnedOnce(failure, rollbacks, WARNING);
+    }
+
+    private void assertWarnedOnce(Throwable failure, int rollbacks, String warning) {
         assertThat(failedRollbacks).hasValue(rollbacks);
         assertThat(failure.getSuppressed()).singleElement().satisfies(rollback -> {
             assertThat(rollback).isExactlyInstanceOf(SQLException.class).hasMessage("injected rollback failure");
             assertThat(reported).containsExactly(Map.entry("storage", rollback));
             assertThat(log.records).singleElement().satisfies(record -> {
                 assertThat(record.getLevel()).isEqualTo(Level.WARNING);
-                assertThat(record.getMessage()).isEqualTo(WARNING);
+                assertThat(record.getMessage()).isEqualTo(warning);
                 assertThat(record.getThrown()).isSameAs(rollback);
             });
         });
@@ -464,8 +586,41 @@ final class RollbackFailureDiscardTest {
         return ids;
     }
 
+    /** The tables of the database, read on a connection no storage and no pool holds. */
+    private List<String> tablesOutside() throws SQLException {
+        List<String> tables = new ArrayList<>();
+        try (Connection connection = DriverManager.getConnection(url());
+             Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table'"
+                 + " ORDER BY name")) {
+            while (rows.next()) {
+                tables.add(rows.getString(1));
+            }
+        }
+        return tables;
+    }
+
     private String url() {
         return "jdbc:sqlite:" + folder.resolve("data.db").toAbsolutePath();
+    }
+
+    // A wrapper as java.sql.Wrapper describes one: its unwrap(Connection.class) returns the wrapper itself, so
+    // nothing beneath it can be reached.
+    private static Connection unwrappingToItself(Connection wrapped) {
+        return (Connection) Proxy.newProxyInstance(RollbackFailureDiscardTest.class.getClassLoader(),
+            new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                if (method.getName().equals("unwrap") && args[0] == Connection.class) {
+                    return proxy;
+                }
+                if (method.getName().equals("isWrapperFor") && args[0] == Connection.class) {
+                    return true;
+                }
+                try {
+                    return method.invoke(wrapped, args);
+                } catch (InvocationTargetException thrown) {
+                    throw thrown.getCause();
+                }
+            });
     }
 
     // The handle the pool holds. Its unwrap leads to the SQLite connection, which is the one recorded in opened.
@@ -506,6 +661,35 @@ final class RollbackFailureDiscardTest {
         Connection real = DriverManager.getConnection(url(), pragmas);
         opened.add(real);
         return real;
+    }
+
+    // Hands out the connections of a pool behind a wrapper that unwraps to itself, and leads to the pool through
+    // isWrapperFor and unwrap.
+    private static final class LeadsToPool extends ConnectionSource {
+
+        private final HikariDataSource pool;
+
+        LeadsToPool(HikariDataSource pool) {
+            this.pool = pool;
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            return unwrappingToItself(pool.getConnection());
+        }
+
+        @Override
+        public <T> T unwrap(Class<T> type) throws SQLException {
+            if (type.isInstance(pool)) {
+                return type.cast(pool);
+            }
+            throw new SQLException("not a wrapper");
+        }
+
+        @Override
+        public boolean isWrapperFor(Class<?> type) {
+            return type.isInstance(pool);
+        }
     }
 
     private final class Physical extends ConnectionSource {

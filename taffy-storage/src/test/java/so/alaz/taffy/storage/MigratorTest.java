@@ -356,7 +356,8 @@ final class MigratorTest {
         SQLException closed = new SQLException("This connection has been closed.", "08003");
         when(statement.execute("CREATE TABLE p_a (id INT)")).thenThrow(timedOut);
         doThrow(closed).when(server).rollback();
-        doThrow(closed).when(server).setAutoCommit(true);
+        SQLException unlocked = new SQLException("This connection has been closed.", "08003");
+        when(server.prepareStatement("SELECT pg_advisory_unlock(?)")).thenThrow(unlocked);
 
         assertThatThrownBy(() -> migrator(Dialect.POSTGRES, "p_", List.of(probe)).migrate(server, null))
             .isInstanceOf(SQLException.class)
@@ -364,8 +365,47 @@ final class MigratorTest {
             .hasCause(timedOut)
             .satisfies(failure -> {
                 assertThat(((SQLException) failure).getSQLState()).isEqualTo("08006");
-                assertThat(failure.getSuppressed()).containsExactly(closed, closed);
+                assertThat(failure.getSuppressed()).containsExactly(closed, unlocked);
             });
+        verify(server).close();
+        verify(server, never()).setAutoCommit(true);
+    }
+
+    @Test
+    void aMariaDbStatementWhoseRollbackFailsIsNeitherCommittedNorRecordedAndItsConnectionIsDiscarded()
+        throws Exception {
+        Migration probe = new Migration(1, "probe");
+        scripts.put(probe.resource(Dialect.MARIADB), "CREATE TABLE IF NOT EXISTS ${prefix}a (id INT);\n"
+            + "UPDATE ${prefix}a SET id = id * 10;\n");
+        Connection server = mock(Connection.class);
+        Statement statement = mock(Statement.class);
+        PreparedStatement record = mock(PreparedStatement.class);
+        when(server.createStatement()).thenReturn(statement);
+        when(server.prepareStatement(anyString())).thenReturn(record);
+        grantLock(server);
+        when(statement.executeQuery(Dialect.MARIADB.listTables())).thenReturn(mock(ResultSet.class));
+        SQLException waited = new SQLException("Lock wait timeout exceeded", "HY000", 1205);
+        SQLException refused = new SQLException("rollback refused", "HY000");
+        when(record.executeUpdate()).thenReturn(1).thenThrow(waited);
+        doThrow(refused).when(server).rollback();
+        List<Connection> discarded = new ArrayList<>();
+
+        assertThatThrownBy(() -> migrator(Dialect.MARIADB, "p_", List.of(probe))
+            .migrate(server, null, discarded::add))
+            .isSameAs(waited)
+            .satisfies(failure -> assertThat(failure.getSuppressed()).containsExactly(refused));
+
+        assertThat(discarded).containsExactly(server);
+        InOrder order = inOrder(server, statement, record);
+        order.verify(server).commit();
+        order.verify(server).setAutoCommit(true);
+        order.verify(server).setAutoCommit(false);
+        order.verify(statement).execute("UPDATE p_a SET id = id * 10");
+        order.verify(record).executeUpdate();
+        order.verify(server).rollback();
+        verify(server, times(1)).commit();
+        verify(server, times(2)).setAutoCommit(true);
+        verify(server, never()).close();
     }
 
     @Test

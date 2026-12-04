@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -220,9 +221,24 @@ final class Migrator {
         this.lockWait = lockWait;
     }
 
+    /**
+     * Brings the database behind {@code connection} up to date, as {@link #migrate(Connection, Backup, Consumer)}
+     * does with a {@code discard} that closes the connection it receives.
+     */
     void migrate(Connection connection, @Nullable Backup backup) throws SQLException, StorageException {
+        migrate(connection, backup, Migrator::close);
+    }
+
+    /**
+     * Brings the database behind {@code connection} up to date. A transaction that fails is rolled back. When that
+     * rollback fails too, the transaction may still be open, so it is neither committed nor ended by switching
+     * autocommit on: {@code discard} receives the connection at once, must close it without throwing, and the
+     * failure of the transaction is thrown with the failure of the rollback as a suppressed exception.
+     */
+    void migrate(Connection connection, @Nullable Backup backup, Consumer<Connection> discard)
+        throws SQLException, StorageException {
         if (dialect == Dialect.SQLITE) {
-            migrateLocked(connection, backup, tables(connection));
+            migrateLocked(connection, backup, tables(connection), discard);
             return;
         }
         int timeout = connection.getNetworkTimeout();
@@ -238,7 +254,7 @@ final class Migrator {
                 taken.add(lock(connection, lockOf(database, earlier)));
                 tables = tables(connection);
             }
-            migrateLocked(connection, backup, tables);
+            migrateLocked(connection, backup, tables, discard);
         } catch (Throwable failure) {
             failed = failure;
             throw failure;
@@ -251,8 +267,8 @@ final class Migrator {
         }
     }
 
-    private void migrateLocked(Connection connection, @Nullable Backup backup, List<String> tables)
-        throws SQLException, StorageException {
+    private void migrateLocked(Connection connection, @Nullable Backup backup, List<String> tables,
+                               Consumer<Connection> discard) throws SQLException, StorageException {
         boolean existing = tables.contains(versionTable);
         boolean adopted = false;
         if (existing && !layoutMatches(connection, versionTable)) {
@@ -339,15 +355,15 @@ final class Migrator {
         }
         @Nullable String createVersionTable = versionTableDdl(versionTable);
         if (takeover != null) {
-            takeOver(connection, takeover, baselined);
+            takeOver(connection, takeover, baselined, discard);
             createVersionTable = null;
         }
         if (earlier != null) {
-            copy(connection, earlier);
+            copy(connection, earlier, discard);
             createVersionTable = null;
         }
         for (Pending migration : pending) {
-            apply(connection, createVersionTable, migration);
+            apply(connection, createVersionTable, migration, discard);
             createVersionTable = null;
             logger.info("Applied database migration " + migration.migration().id() + ".");
         }
@@ -503,10 +519,11 @@ final class Migrator {
 
     // The rows reach the version table together: in one transaction where DDL is transactional, and otherwise
     // through a staging table that one RENAME TABLE moves into place. Every step before that rename is rerunnable.
-    private void copy(Connection connection, String earlier) throws SQLException, StorageException {
+    private void copy(Connection connection, String earlier, Consumer<Connection> discard)
+        throws SQLException, StorageException {
         String rows = " (" + COLUMNS + ") SELECT " + COLUMNS + " FROM " + earlier;
         if (dialect.transactionalDdl()) {
-            transaction(connection, () -> {
+            transaction(connection, discard, () -> {
                 execute(connection, versionTableDdl(versionTable));
                 execute(connection, "INSERT INTO " + versionTable + rows);
             });
@@ -652,13 +669,13 @@ final class Migrator {
     // transaction where DDL is transactional, and otherwise through a staging table that one RENAME TABLE moves into
     // place with the old table. Every step before that rename is rerunnable. An old table that has the name of the
     // version table is renamed before the version table takes its name.
-    private void takeOver(Connection connection, Takeover takeover, List<Pending> baselined)
-        throws SQLException, StorageException {
+    private void takeOver(Connection connection, Takeover takeover, List<Pending> baselined,
+                          Consumer<Connection> discard) throws SQLException, StorageException {
         long now = clock.millis();
         String renameTo = takeover.renameTo();
         if (dialect.transactionalDdl()) {
             String rename = "ALTER TABLE " + takeover.source() + " RENAME TO " + renameTo;
-            transaction(connection, () -> {
+            transaction(connection, discard, () -> {
                 if (takeover.sameName()) {
                     execute(connection, rename);
                 }
@@ -726,8 +743,8 @@ final class Migrator {
         };
     }
 
-    private void apply(Connection connection, @Nullable String createVersionTable, Pending pending)
-        throws SQLException, StorageException {
+    private void apply(Connection connection, @Nullable String createVersionTable, Pending pending,
+                       Consumer<Connection> discard) throws SQLException, StorageException {
         Migration migration = pending.migration();
         List<String> statements = pending.statements();
         if (dialect.transactionalDdl()) {
@@ -739,7 +756,7 @@ final class Migrator {
             }
             Throwable failed = null;
             try {
-                transaction(connection, () -> {
+                transaction(connection, discard, () -> {
                     if (createVersionTable != null) {
                         execute(connection, createVersionTable);
                     }
@@ -770,7 +787,7 @@ final class Migrator {
             int statement = index;
             String progress = index == 0 ? "" : "; " + statements(index) + " of it applied, and the next start"
                 + " resumes at statement " + (index + 1);
-            transaction(connection, () -> {
+            transaction(connection, discard, () -> {
                 run(connection, migration, statements, statement, progress);
                 record(connection, versionTable, migration, pending.checksum(), statement + 1, null);
             });
@@ -778,20 +795,42 @@ final class Migrator {
         record(connection, versionTable, migration, pending.checksum(), statements.size(), clock.millis());
     }
 
-    // Commits the work, or rolls it back when it throws, and leaves the connection in autocommit mode.
-    private static void transaction(Connection connection, Work work) throws SQLException, StorageException {
+    // Commits the work, or rolls it back when it throws, and leaves the connection in autocommit mode. A failed
+    // rollback may leave the transaction open, and switching autocommit on would commit it, so the connection then
+    // goes to discard instead and its autocommit mode is left as it is.
+    private static void transaction(Connection connection, Consumer<Connection> discard, Work work)
+        throws SQLException, StorageException {
         Throwable failed = null;
+        boolean discarded = false;
         try {
             connection.setAutoCommit(false);
             work.run();
             connection.commit();
         } catch (Throwable failure) {
             failed = failure;
-            cleanUp(failure, connection::rollback);
+            try {
+                connection.rollback();
+            } catch (SQLException unrolled) {
+                failure.addSuppressed(unrolled);
+                discarded = true;
+                discard.accept(connection);
+            }
             throw failure;
         } finally {
-            Throwable rolledBack = failed;
-            cleanUp(rolledBack, () -> connection.setAutoCommit(true));
+            if (!discarded) {
+                Throwable rolledBack = failed;
+                cleanUp(rolledBack, () -> connection.setAutoCommit(true));
+            }
+        }
+    }
+
+    // The discard of a connection whose rollback failed when no other is given. This runs while the failure of the
+    // migration is in flight, so nothing is thrown from here.
+    private static void close(Connection connection) {
+        try {
+            connection.close();
+        } catch (SQLException | RuntimeException unclosable) {
+            // The failure of the migration is thrown as it is.
         }
     }
 

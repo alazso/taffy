@@ -150,6 +150,11 @@ public final class Storage {
      * {@link StorageSettings#backupKeep()} copies. Every pending script is read and split into statements before
      * that copy and before the first migration runs.
      *
+     * <p>A migration transaction that fails is rolled back. When that rollback fails too, the transaction is not
+     * committed: its connection is closed beneath the connection pool at once and the pool drops it, as for work
+     * whose rollback fails (see {@link #async}), and the start fails with the failure of the migration, which holds
+     * the failure of the rollback as a suppressed exception. Nothing is logged or reported for it.
+     *
      * <p>When the start fails, the pools it built and the threads it created are closed. They are also closed when
      * the returned future was already completed when the start finished, for example by {@code cancel},
      * {@code orTimeout} or {@code completeOnTimeout}: the storage built then reaches no one, so a plugin that gives
@@ -169,8 +174,8 @@ public final class Storage {
      *     {@link Plugin#getResource(String)} opens each migration script at a resource path such as
      *     {@code db/migration/sqlite/V1__accounts.sql}. Storage closes each stream it opens
      * @param errors receives the failures storage catches and handles: an action after a commit that throws, a
-     *     rollback that fails on a connection that is not yet closed, and a task handed to the database threads
-     *     that throws while storage closes
+     *     rollback of work that fails on a connection that is still open once the rollback has failed, and a task
+     *     handed to the database threads that throws while storage closes
      * @param settings what to connect to, the pool and the number of database threads
      * @param migrations the plugin's migrations, with strictly increasing versions
      * @param clock the clock of {@link Tx#now()} and of the times recorded for migrations and backups
@@ -258,9 +263,7 @@ public final class Storage {
                 Migrator.Backup backup = settings.dialect() == Dialect.SQLITE
                     ? new SqliteBackup(dataFolder.resolve(BACKUPS), version, settings.backupKeep(), clock, logger)
                     : null;
-                try (Connection connection = storage.writer.getConnection()) {
-                    migrator.migrate(connection, backup);
-                }
+                migrate(migrator, storage.writer, backup, logger);
                 settle(workers.reads(), workers.writes(), () -> {
                     if (!started.complete(storage)) {
                         try {
@@ -286,6 +289,15 @@ public final class Storage {
         return started;
     }
 
+    // Runs the migrations on a connection of source. A connection whose rollback failed is discarded as the
+    // connection of failed work is, and the failure of the migration is thrown.
+    static void migrate(Migrator migrator, DataSource source, Migrator.@Nullable Backup backup, Logger logger)
+        throws SQLException, StorageException {
+        try (Connection connection = source.getConnection()) {
+            migrator.migrate(connection, backup, discarded -> discard(source, discarded, logger));
+        }
+    }
+
     /**
      * Storage over a data source the caller owns, for tests that control the connections.
      *
@@ -294,14 +306,23 @@ public final class Storage {
      * writes both take their connection from {@code source}, each piece of work a connection of its own, so on SQLite
      * a read is not made read-only and a write waits for no {@link StorageSettings.Pool#connectionTimeout()}. No
      * migration runs and no connection pool is built. {@link #close} stops the thread and leaves {@code source}
-     * open: work that outlives the drain closes only the connection it took from {@code source}, when it ends. A
-     * connection whose rollback fails is closed as {@link #async} states, also when {@code source} is a connection
-     * pool. A HikariCP pool drops that connection at once only when {@code source} is the {@code HikariDataSource}
-     * or its {@code isWrapperFor} and {@code unwrap} lead to it, as those of a {@code FaultyDataSource} over the
-     * pool do. Behind any other wrapper the pool keeps the closed connection until it validates it, which it does
-     * for a connection that was idle for half a second: work that gets the connection before then fails before
-     * it runs any statement, and the warning says that the pool was not reached. As {@link #async} states, no
-     * warning is logged and nothing is reported for a connection that was already closed when its rollback failed.
+     * open: work that outlives the drain closes only the connection it took from {@code source}, when it ends.
+     *
+     * <p>A connection whose rollback fails is closed as {@link #async} states. Storage reaches the connection
+     * beneath it only by following {@code unwrap(Connection.class)} while that returns another object, as it does
+     * on a connection of a HikariCP pool and of a {@code FaultyDataSource}, and closes the innermost connection it
+     * reaches. A HikariCP pool drops that connection at once only when {@code source} is the
+     * {@code HikariDataSource} or its {@code isWrapperFor} and {@code unwrap} lead to it, as those of a
+     * {@code FaultyDataSource} over the pool do. When that pool is already closed, the warning says that the pool
+     * was not reached. Behind any other wrapper the pool keeps the closed connection until it validates it, which
+     * it does for a connection that was idle for half a second: work that gets the connection before then fails
+     * before it runs any statement, and the warning says that the pool was not reached. A connection whose
+     * {@code unwrap(Connection.class)} returns the connection itself is only closed. When {@code source} is or
+     * leads to a HikariCP pool, that hands the connection back to the pool, possibly with its transaction still
+     * open, and the warning says that the pool was not reached. From any other {@code source} the warning says
+     * that the connection was closed for good, and {@code source} decides what closing it does. As {@link #async}
+     * states, no warning is logged and nothing is reported for a connection that is closed once its rollback has
+     * failed.
      *
      * <p>A plugin pairs it with {@code FaultyDataSource} from taffy-test to make statements and commits fail on
      * demand. The wiring lives in the plugin's own tests: they bring the schema up to date with {@link #start},
@@ -493,15 +514,18 @@ public final class Storage {
      *
      * <p>When the rollback after work that threw or after a failed commit fails itself, the future still completes
      * with the failure of the work or of the commit, and the failure of the rollback is one of its suppressed
-     * exceptions. The connection of that transaction is then closed and never used again: it is closed beneath
-     * any connection pool it came from, and a HikariCP pool drops it and opens another for the next work. When the
-     * pool cannot open one, that work fails before it runs any statement. A warning that names the plugin is logged
-     * and the failure of the rollback is reported once to the {@link ErrorReports} of this storage, unless the
-     * connection was already closed when the rollback failed. That is the case for a connection that is already
-     * gone: a HikariCP pool that dropped the connection because a statement or the commit failed with the SQLState
-     * of a broken connection, as during a restart of the database or a network failure, refuses the rollback with
-     * {@code Connection is closed}. The connection is then discarded the same way and the failure of the rollback
-     * is still a suppressed exception, but nothing is logged and nothing is reported.
+     * exceptions. The connection of that transaction is then closed. On storage from {@link #start} it is closed
+     * beneath its connection pool and never used again, and the pool drops it and opens another for the next work.
+     * When the pool cannot open one, that work fails before it runs any statement. Storage from {@link #over}
+     * closes it as that method states. A warning that names the plugin is logged and the failure of the rollback is
+     * reported once to the {@link ErrorReports} of this storage; for a rollback that fails after {@link #close}
+     * closed the pools, the warning says that the pool was not reached. Nothing is logged or reported when the
+     * connection is closed once its rollback has failed. That is the case for a connection that is gone: HikariCP
+     * drops a connection when a statement, the commit or the rollback itself fails with an SQLState or error code
+     * that it reads as a broken connection, such as an SQLState of class {@code 08} during a restart of the
+     * database or a network failure, and it refuses a later rollback with {@code Connection is closed}. The
+     * connection is then discarded the same way and the failure of the rollback is still a suppressed exception,
+     * but nothing is logged and nothing is reported.
      *
      * <p>Completing or cancelling the returned future, {@code orTimeout} and {@code completeOnTimeout} included,
      * does not stop the work: work that has not started still runs, and its transaction still commits.
@@ -967,7 +991,7 @@ public final class Storage {
             } finally {
                 if (unrolled != null) {
                     gone = closed(connection);
-                    dropped = discard(source, connection);
+                    dropped = discard(source, connection, logger);
                 } else if (poolsClosing && !pools.isEmpty()) {
                     closeBehindPool(connection);
                 }
@@ -1129,10 +1153,12 @@ public final class Storage {
 
     // A transaction whose rollback failed may still be open on its connection, where the commit of later work
     // would write it. Closing the physical connection ends that transaction, and evicting it makes HikariCP open
-    // another instead of handing the closed one out again. The result is false when the connection is one of a
-    // HikariCP pool that could not be told to drop it. This runs while the failure of the work is in flight, so
-    // nothing is thrown from here.
-    private static boolean discard(DataSource source, Connection connection) {
+    // another instead of handing the closed one out again. The physical connection is reached only by following
+    // unwrap(Connection.class) while it returns another object. The result is false when a HikariCP pool may keep
+    // the connection: the pool could not be told to drop it, the pool is closed, or no unwrap step led past the
+    // connection of a source that is or leads to a HikariCP pool, so closing it handed it back to the pool. This
+    // runs while the failure of the work is in flight, so nothing is thrown from here.
+    private static boolean discard(DataSource source, Connection connection, Logger logger) {
         Connection pooled = null;
         Connection physical = connection;
         try {
@@ -1154,18 +1180,20 @@ public final class Storage {
         } catch (SQLException | RuntimeException unclosable) {
             // A connection that cannot be closed here is still evicted below.
         }
-        if (pooled == null) {
-            return true;
-        }
         try {
-            return evict(source, pooled);
+            if (pooled != null) {
+                return evict(source, pooled);
+            }
+            return physical != connection || !Classes.present(HIKARI_CLASS, Storage.class, logger)
+                || !leadsToPool(source);
         } catch (SQLException | RuntimeException unevictable) {
             return false;
         }
     }
 
     // Kept apart from discard() so that storage whose connections come from no HikariCP pool resolves no HikariCP
-    // type there. The result is false when source does not lead to the pool.
+    // type there. The result is false when source does not lead to the pool, and when the pool is closed, as
+    // HikariDataSource.evictConnection does nothing then.
     private static boolean evict(DataSource source, Connection pooled) throws SQLException {
         HikariDataSource pool = source instanceof HikariDataSource own ? own
             : source.isWrapperFor(HikariDataSource.class) ? source.unwrap(HikariDataSource.class) : null;
@@ -1173,7 +1201,12 @@ public final class Storage {
             return false;
         }
         pool.evictConnection(pooled);
-        return true;
+        return !pool.isClosed();
+    }
+
+    // Kept apart from discard() for the same reason as evict(), and called only once HikariCP is present.
+    private static boolean leadsToPool(DataSource source) throws SQLException {
+        return source instanceof HikariDataSource || source.isWrapperFor(HikariDataSource.class);
     }
 
     // Whether the handle was closed before storage discarded it, as HikariCP leaves one whose connection it dropped
