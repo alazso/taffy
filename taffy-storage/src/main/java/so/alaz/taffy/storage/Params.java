@@ -199,7 +199,12 @@ public final class Params {
      * {@code SUM} included, converts the text to a floating-point number there and loses digits beyond the 15th.
      * A column that is sorted, compared or summed in SQL on every database is a {@link #money} column.
      *
-     * @param value the number, or {@code null}
+     * <p>The value is unbounded: this method sets no limit on its precision, its scale or its magnitude and hands
+     * it to the driver as it is. On MySQL, MariaDB and PostgreSQL a value with a huge exponent, such as
+     * {@code 1e999999999} read from player input, reaches the driver's {@code setBigDecimal}, which may expand it
+     * to all of its digits. A plugin that binds a value it did not compute itself checks its magnitude first.
+     *
+     * @param value the number, of any precision and magnitude, or {@code null}
      * @return this instance
      * @throws SQLException if the driver refuses the value
      */
