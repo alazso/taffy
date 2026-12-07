@@ -609,6 +609,91 @@ class AnonymizersTest {
     }
 
     @Test
+    void aCommentLineAtAnyIndentationInsideTheBlockBelowASecretKeyKeepsItOneValue()
+        throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "discord:\n  tokens:\n    - tokA111\n#    - tokOld000\n    - tokB222\n"
+            + "  channel: general\n"))
+            .isEqualTo("discord:\n  tokens:\n    [redacted]\n  channel: general\n");
+        assertThat(apply(SECRET_KEY, "discord:\n  tokens:\n    - tokA111\n  # - tokOld000\n    - tokB222\n"
+            + "  channel: general\n"))
+            .isEqualTo("discord:\n  tokens:\n    [redacted]\n  channel: general\n");
+        assertThat(apply(SECRET_KEY, "tokens:\n  - tokA111\n# - tokOld000\n  - tokB222\nnext: 1\n"))
+            .isEqualTo("tokens:\n  [redacted]\nnext: 1\n");
+        assertThat(apply(SECRET_KEY, "discord:\r\n  tokens:\r\n    - tokA111\r\n#    - tokOld000\r\n"
+            + "    - tokB222\r\n  channel: general\r\n"))
+            .isEqualTo("discord:\r\n  tokens:\r\n    [redacted]\n  channel: general\r\n");
+        assertThat(apply(SECRET_KEY, "token:\n  value\n  # deep comment\nnext: 1"))
+            .isEqualTo("token:\n  [redacted]\nnext: 1");
+        assertThat(sent("discord:\n  tokens:\n    - tokA111\n#    - tokOld000\n    - tokB222\n"))
+            .doesNotContain("tokA111", "tokOld000", "tokB222");
+    }
+
+    @Test
+    void theCommentLinesBetweenASecretKeyAndItsBlockAreHiddenWithIt() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "discord:\n  token:\n  # paste your token below\n    tokC111\n  guild: 1\n"))
+            .isEqualTo("discord:\n  token:\n  [redacted]\n  guild: 1\n");
+        assertThat(apply(SECRET_KEY, "token:\n# token: abc123\n  value\nnext: 1"))
+            .isEqualTo("token:\n[redacted]\nnext: 1");
+        assertThat(apply(SECRET_KEY, "tokens:\n  # tokOld000\nnext: 1")).isEqualTo("tokens:\n  [redacted]\nnext: 1");
+        assertThat(sent("discord:\n  token:\n  # paste your token below\n    tokC111\n"))
+            .doesNotContain("tokC111");
+    }
+
+    @Test
+    void theLinesBelowAnItemOfAListBelowASecretKeyAreHiddenWithTheList() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "tokens:\n- token:\n    tokD111\nnext: 1"))
+            .isEqualTo("tokens:\n[redacted]\nnext: 1");
+        assertThat(apply(SECRET_KEY, "tokens:\n  - name: a\n    secret: s3cr3t\n  - name: b\nnext: 1"))
+            .isEqualTo("tokens:\n  [redacted]\nnext: 1");
+        assertThat(apply(SECRET_KEY, "backup-password:\r\n- pwList111\r\n- pwList222\r\n"))
+            .isEqualTo("backup-password:\r\n[redacted]\n");
+        assertThat(sent("tokens:\n- token:\n    tokD111")).doesNotContain("tokD111");
+    }
+
+    @Test
+    void aLineBelowASecretKeyIndentedWithTabsWhereTheKeyHasSpacesIsHidden() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "storage:\n  password:\n\tpwTab222\n  user: root\n"))
+            .isEqualTo("storage:\n  password:\n\t[redacted]\n  user: root\n");
+        assertThat(apply(SECRET_KEY, "\ttoken:\n        tokMix111\n\tname: x\n"))
+            .isEqualTo("\ttoken:\n        [redacted]\n\tname: x\n");
+        assertThat(apply(SECRET_KEY, "- token:\n\tvalue\n")).isEqualTo("- token:\n\t[redacted]\n");
+        assertThat(apply(SECRET_KEY, "  token:\n    a:\n\tb: s3cr3t\n  next: 1"))
+            .isEqualTo("  token:\n    [redacted]\n  next: 1");
+        assertThat(apply(SECRET_KEY, "  token:\n\tname: main\n")).isEqualTo("  token:\n\tname: main\n");
+        assertThat(sent("storage:\n  password:\n\tpwTab222\n")).doesNotContain("pwTab222");
+    }
+
+    @Test
+    void theCommentOnTheLineOfAPasswordKeyWithABlockIsHiddenWithTheBlock() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "storage:\n  password: # pwCmt111\n    pwDeep222\n  user: root\n"))
+            .isEqualTo("storage:\n  password: [redacted]\n  user: root\n");
+        assertThat(apply(SECRET_KEY, "db-pwd: | # pwCmt111\n  pwDeep222\n")).isEqualTo("db-pwd: | [redacted]\n");
+        assertThat(apply(SECRET_KEY, "token: # the bot token\n  value: abc\n"))
+            .isEqualTo("token: # the bot token\n  [redacted]\n");
+        assertThat(sent("password: # pwCmt111\n  pwDeep222")).doesNotContain("pwCmt111", "pwDeep222");
+    }
+
+    @Test
+    void aCarriageReturnIsNoValueOfAPasswordKey() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "mysql:\r\n  password:\r\n  username: root\r\n"))
+            .isEqualTo("mysql:\r\n  password:\r\n  username: root\r\n");
+        assertThat(apply(SECRET_KEY, "password:\r\n- pwList111\r\n")).isEqualTo("password:\r\n[redacted]\n");
+        assertThat(sent("password:\r\n- pwList111")).doesNotContain("pwList111");
+    }
+
+    @Test
+    void aClassNameThatEndsInASecretWordStartsNoBlock() {
+        String trace = "so.alaz.shop.TokenException: \n\tat so.alaz.shop.TokenStore.load(TokenStore.java:42)\n"
+            + "\tat so.alaz.shop.Shop.onEnable(Shop.java:10)\n";
+        assertThat(apply(SECRET_KEY, trace)).isEqualTo(trace);
+        String frame = "\n\tat so.alaz.shop.Shop.run(Shop.java:1)";
+        assertThat(apply(SECRET_KEY, "so.alaz.shop.TokenException: #42 failed" + frame))
+            .isEqualTo("so.alaz.shop.TokenException: [redacted] failed" + frame);
+        assertThat(apply(SECRET_KEY, "so.alaz.shop.token:\n  value: abc"))
+            .isEqualTo("so.alaz.shop.token:\n  [redacted]");
+    }
+
+    @Test
     void aSecretWordWithoutAValueIsLeftAsWritten() {
         assertThat(apply(SECRET_KEY, "Access denied for user (using password: YES)"))
             .isEqualTo("Access denied for user (using password: YES)");
@@ -1362,6 +1447,9 @@ class AnonymizersTest {
         "/a/a to ", "\\\\a.b$\\",
         "token:\n ", " token:\n", "token:\n\n", "token: |\n", "- token:\n", "-  token:\n   ", "token: #\n",
         " token:\n\n  ", "#token:\n\n", "password:\n", "tokens:\n\n- ",
+        "token:\n#\n", "token:\n  #\n", "token:\n# c\n  x\n", "\ttoken:\n  x\n", "- token:\n\tx\n",
+        "token:\n  a:\n\t", "tokens:\n- a\n  b\n", "a.B.token:\n", "password: # c\n  x\n", "token:\r\n#\r\n",
+        "token:\n\n  # c\n", "- token:\n#\n    ", "  token:\n\t- a\n  b:\n", ":\n\t",
     })
     void aLongAdversarialTextIsAnonymizedQuickly(String unit) {
         String text = unit.repeat(100_000 / unit.length() + 1);
