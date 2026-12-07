@@ -203,8 +203,8 @@ final class DiagnosticFileTest {
             "Config secret.yml",
             "  token: [redacted]",
             "Recent log",
-            "  01:00:00 INFO Loaded 3 shops",
-            "  01:00:05 WARNING Could not reach [host hidden]",
+            "  2026-12-07 01:00:00 INFO Loaded 3 shops",
+            "  2026-12-07 01:00:05 WARNING Could not reach [host hidden]",
             "    java.io.IOException: timed out",
             "    at so.alaz.shop.Shop.run(Shop.java:1)",
             "    at so.alaz.shop.Shop.run(Shop.java:2)"));
@@ -235,6 +235,8 @@ final class DiagnosticFileTest {
             "  tokens:",
             "    - abc123def",
             "    # an old one",
+            "#    - old789xyz",
+            "  # - older000",
             "    - ghi456jkl",
             "  channel: general",
             "");
@@ -319,24 +321,47 @@ final class DiagnosticFileTest {
     }
 
     @Test
-    void aConfigFileOverTheLimitIsCutWithoutSplittingACharacter() throws Exception {
+    void aConfigFileOverTheLimitIsCutAfterTheLastLineBreakBeforeIt() throws Exception {
         int limit = DiagnosticFile.MAX_CONFIG_BYTES;
-        Path over = config("over.yml", "x".repeat(limit - 1) + "é" + "tail\n");
+        Path over = config("over.yml", "a: 1\n" + "x".repeat(limit - 6) + "\u00e9" + "tail\n");
         Path exact = config("exact.yml", "y".repeat(limit));
-        byte[] late = ("z".repeat(limit) + "!").getBytes(StandardCharsets.UTF_8);
+        Path atTheEdge = config("edge.yml", "y".repeat(limit - 1) + "\nz");
+        Path oneLine = config("one-line.yml", "z".repeat(limit + 1));
+        byte[] late = ("b: 2\n" + "z".repeat(limit - 5) + "!").getBytes(StandardCharsets.UTF_8);
+        late[limit - 1] = (byte) 0xFF;
         late[limit] = (byte) 0xFF;
         Path invalidAfterTheCut = config("late.yml", late);
 
-        Path file = write(builder().config(over).config(exact).config(invalidAfterTheCut));
+        Path file = write(builder().config(over).config(exact).config(atTheEdge).config(oneLine)
+            .config(invalidAfterTheCut));
 
         assertThat(added(file)).containsExactly(
             "Config over.yml",
-            "  " + "x".repeat(limit - 1),
+            "  a: 1",
             "  cut after the first 256 KiB",
             "Config exact.yml",
             "  " + "y".repeat(limit),
+            "Config edge.yml",
+            "  " + "y".repeat(limit - 1),
+            "  cut after the first 256 KiB",
+            "Config one-line.yml",
+            "  cut after the first 256 KiB",
             "Config late.yml",
-            "  " + "z".repeat(limit),
+            "  b: 2",
+            "  cut after the first 256 KiB");
+    }
+
+    @Test
+    void aConfigFileCutInsideTheLineOfAUriKeepsNoPartOfThatLine() throws Exception {
+        int limit = DiagnosticFile.MAX_CONFIG_BYTES;
+        String filler = "x".repeat(limit - 24);
+        Path config = config("cache.yml", filler + "\nuri: redis://default:hunter2@cache:6379\nport: 1\n");
+
+        Path file = write(builder().config(config));
+
+        assertThat(added(file)).containsExactly(
+            "Config cache.yml",
+            "  " + filler,
             "  cut after the first 256 KiB");
     }
 
@@ -544,7 +569,7 @@ final class DiagnosticFileTest {
     }
 
     @Test
-    void theRecentLogSectionHidesEachEntryButItsTime() throws Exception {
+    void theRecentLogSectionHidesEachEntryButItsDateAndTime() throws Exception {
         RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
         logger.log(record(Level.INFO, "Next reset at 04:00:00 with password=hunter2", 0));
         logger.log(record(Level.INFO, "first\n\nthird", 1));
@@ -559,8 +584,8 @@ final class DiagnosticFileTest {
 
         assertThat(added(file)).containsExactly(
             "Recent log",
-            "  01:00:00 INFO Next reset at [address hidden] with password=[redacted]",
-            "  01:00:01 INFO first",
+            "  2026-12-07 01:00:00 INFO Next reset at [address hidden] with password=[redacted]",
+            "  2026-12-07 01:00:01 INFO first",
             "",
             "    third",
             "  could not be formatted: java.lang.IllegalStateException");

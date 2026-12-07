@@ -2,7 +2,7 @@ package so.alaz.taffy.platform;
 
 import org.bukkit.plugin.Plugin;
 
-import java.time.LocalTime;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
@@ -21,20 +21,29 @@ import java.util.logging.Logger;
  * handlers becomes one entry at once, since the parameters of a record can change after the call that logged it.
  * Only a record that passes the logger's level and filter reaches its handlers, so under the default level
  * {@code INFO} a {@code FINE} record is not kept. A line the plugin writes through its SLF4J, Log4j or component
- * logger does not pass that logger and is not kept.
+ * logger does not pass that logger and is not kept. Paper logs an exception that one of the plugin's event
+ * listeners throws to the server's logger, so it is not kept, and logs an exception that a task on its async or
+ * global region scheduler throws to the plugin's logger, so it is kept. A plugin that wants the failures of its
+ * listeners kept catches them in the listener and logs them through {@link Plugin#getLogger()}.
  *
- * <p>An entry is the local time of the record as {@code HH:mm:ss}, in the time zone the JVM had when the log was
- * attached, a space, the name of the record's level, such as {@code WARNING}, a space and the record's message,
- * formatted as {@link Formatter#formatMessage} formats it, which gives the message as it was logged when a
- * parameter throws an exception while it is formatted. When the record carries a throwable, more lines follow,
- * each after a {@code \n}: the throwable's {@code toString()}, up to {@value #MAX_FRAMES} of its stack frames as
- * {@code at <frame>} and, when it has more, the line {@code ... <n> more}, then for each cause in turn
+ * <p>Every record that reaches the handlers of that logger is kept, also one that another plugin logs: Paper gives
+ * two plugins of the same logger prefix the same logger, and a logger named {@code <name>.<more>}, such as the
+ * logger of a plugin named {@code Shop.Addon}, hands its records to the handlers of the logger {@code <name>} too.
+ *
+ * <p>An entry is the local date and time of the record as {@code yyyy-MM-dd HH:mm:ss}, in the time zone the JVM had
+ * when the log was attached, a space, the name of the record's level, such as {@code WARNING}, a space and the
+ * record's message, formatted as {@link Formatter#formatMessage} formats it, which gives the message as it was
+ * logged when a parameter throws an exception while it is formatted. When the record carries a throwable, more lines
+ * follow, each after a {@code \n}: the throwable's {@code toString()}, up to {@value #MAX_FRAMES} of its stack frames
+ * as {@code at <frame>} and, when it has more, the line {@code ... <n> more}, then for each cause in turn
  * {@code Caused by: <cause>} and up to {@value #MAX_FRAMES} of the cause's frames in the same way. An entry longer
- * than {@value #MAX_ENTRY} characters is cut to that length, ending in {@code ...}. When anything else throws while
- * a record is formatted, such as a parameter that throws an {@link Error} or a throwable whose {@code toString()}
- * throws, the entry is {@code <time> <level> could not be formatted: <exception class>}, or
- * {@code could not be formatted: <exception class>} alone when the time or the level cannot be read, and nothing
- * reaches the code that logged the record.
+ * than {@value #MAX_ENTRY} characters is cut after the last space, tab or line break that leaves room for a
+ * {@code ...} within {@value #MAX_ENTRY} characters, and ends in {@code ...}, so it holds no part of the word the cut
+ * falls in, such as the start of a URI whose password {@link Redaction} would then not find. When anything else
+ * throws while a record is formatted, such as a parameter that throws an {@link Error} or a throwable whose
+ * {@code toString()} throws, the entry is {@code <date> <time> <level> could not be formatted: <exception class>},
+ * or {@code could not be formatted: <exception class>} alone when the date and time or the level cannot be read, and
+ * nothing reaches the code that logged the record.
  *
  * <p>An entry holds the text as it was logged, secrets and personal data included: {@link DiagnosticFile} hides
  * them in each entry it writes.
@@ -62,7 +71,7 @@ public final class RecentLog implements AutoCloseable {
 
     private static final String CUT = "...";
 
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
 
     private static final Formatter MESSAGES = new Formatter() {
         @Override
@@ -152,7 +161,7 @@ public final class RecentLog implements AutoCloseable {
         StringBuilder entry = new StringBuilder(128);
         int head = 0;
         try {
-            entry.append(TIME.format(LocalTime.ofInstant(record.getInstant(), zone))).append(' ')
+            entry.append(TIME.format(LocalDateTime.ofInstant(record.getInstant(), zone))).append(' ')
                 .append(record.getLevel().getName()).append(' ');
             head = entry.length();
             String message = MESSAGES.format(record);
@@ -199,11 +208,14 @@ public final class RecentLog implements AutoCloseable {
             return entry.toString();
         }
         int end = MAX_ENTRY - CUT.length();
-        // A cut between the two halves of a surrogate pair would leave half a character.
-        if (Character.isHighSurrogate(entry.charAt(end - 1))) {
+        while (end > 0 && !breaks(entry.charAt(end - 1))) {
             end--;
         }
         return entry.substring(0, end) + CUT;
+    }
+
+    private static boolean breaks(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 
     /** Keeps each record it is handed as an entry, until the log is closed. */

@@ -30,6 +30,9 @@ final class RecentLogTest {
 
     private static final Instant AT = Instant.parse("2026-12-07T01:02:03Z");
 
+    /** The date and time an entry starts with, as a regular expression. */
+    private static final String STAMP = "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} ";
+
     private final Logger logger = Logger.getAnonymousLogger();
     private final Plugin plugin = mock(Plugin.class);
 
@@ -70,21 +73,26 @@ final class RecentLogTest {
         logger.fine("below the level");
 
         assertThat(log.entries()).hasSize(2);
-        assertThat(log.entries().get(0)).matches("\\d{2}:\\d{2}:\\d{2} INFO Loaded 3 shops");
-        assertThat(log.entries().get(1)).matches("\\d{2}:\\d{2}:\\d{2} WARNING Vault is missing");
+        assertThat(log.entries().get(0)).matches(STAMP + "INFO Loaded 3 shops");
+        assertThat(log.entries().get(1)).matches(STAMP + "WARNING Vault is missing");
         assertThat(logger.getHandlers()).hasSize(1);
     }
 
     @Test
-    void anEntryHoldsTheLocalTimeTheLevelNameAndTheFormattedMessage() {
+    void anEntryHoldsTheLocalDateAndTimeTheLevelNameAndTheFormattedMessage() {
         LogRecord record = record(Level.WARNING, "Paid {0} to {1}", "5", "Alex");
 
-        assertThat(entry(record)).isEqualTo("01:02:03 WARNING Paid 5 to Alex");
-        assertThat(RecentLog.entry(record, ZoneId.of("Pacific/Auckland"))).isEqualTo("14:02:03 WARNING Paid 5 to Alex");
-        assertThat(entry(record(Level.INFO, "Use {name} and '{0}'"))).isEqualTo("01:02:03 INFO Use {name} and '{0}'");
-        assertThat(entry(record(Level.SEVERE, null))).isEqualTo("01:02:03 SEVERE null");
+        assertThat(entry(record)).isEqualTo("2026-12-07 01:02:03 WARNING Paid 5 to Alex");
+        assertThat(RecentLog.entry(record, ZoneId.of("Pacific/Auckland")))
+            .isEqualTo("2026-12-07 14:02:03 WARNING Paid 5 to Alex");
+        LogRecord late = record(Level.INFO, "late");
+        late.setInstant(Instant.parse("2026-12-31T23:59:59Z"));
+        assertThat(RecentLog.entry(late, ZoneId.of("Pacific/Auckland"))).isEqualTo("2027-01-01 12:59:59 INFO late");
+        assertThat(entry(record(Level.INFO, "Use {name} and '{0}'")))
+            .isEqualTo("2026-12-07 01:02:03 INFO Use {name} and '{0}'");
+        assertThat(entry(record(Level.SEVERE, null))).isEqualTo("2026-12-07 01:02:03 SEVERE null");
         assertThat(entry(record(new Level("NOTICE", 850) {
-        }, "custom"))).isEqualTo("01:02:03 NOTICE custom");
+        }, "custom"))).isEqualTo("2026-12-07 01:02:03 NOTICE custom");
     }
 
     @Test
@@ -108,7 +116,7 @@ final class RecentLogTest {
         record.setThrown(thrown);
 
         assertThat(entry(record)).isEqualTo(String.join("\n",
-            "01:02:03 SEVERE Save failed",
+            "2026-12-07 01:02:03 SEVERE Save failed",
             "java.lang.RuntimeException: outer",
             "at so.alaz.shop.Shop.run(Shop.java:1)",
             "at so.alaz.shop.Shop.run(Shop.java:2)",
@@ -126,27 +134,45 @@ final class RecentLogTest {
         IllegalStateException bare = new IllegalStateException();
         bare.setStackTrace(new StackTraceElement[0]);
         record.setThrown(bare);
-        assertThat(entry(record)).isEqualTo("01:02:03 SEVERE Save failed\njava.lang.IllegalStateException");
+        assertThat(entry(record)).isEqualTo("2026-12-07 01:02:03 SEVERE Save failed\njava.lang.IllegalStateException");
     }
 
     @Test
-    void anEntryIsCutToItsLimit() {
-        String head = "01:02:03 INFO ";
-        String cut = entry(record(Level.INFO, "x".repeat(RecentLog.MAX_ENTRY)));
-        assertThat(cut).hasSize(RecentLog.MAX_ENTRY).startsWith(head + "xxx").endsWith("x...");
-
+    void anEntryOverItsLimitIsCutAfterTheLastSpaceTabOrLineBreakThatLeavesRoomForTheDots() {
+        String head = "2026-12-07 01:02:03 INFO ";
         String whole = "x".repeat(RecentLog.MAX_ENTRY - head.length());
         assertThat(entry(record(Level.INFO, whole))).isEqualTo(head + whole);
 
-        String split = "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + "😀" + "x".repeat(10);
-        assertThat(entry(record(Level.INFO, split)))
-            .isEqualTo(head + "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + "...");
+        String words = "x ".repeat(2000) + "y\t".repeat(30) + "z".repeat(100);
+        assertThat(entry(record(Level.INFO, words))).isEqualTo(head + "x ".repeat(2000) + "y\t".repeat(30) + "...");
+
+        String spaceAtTheEdge = "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + " " + "y".repeat(10);
+        assertThat(entry(record(Level.INFO, spaceAtTheEdge)))
+            .isEqualTo(head + "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + " ...")
+            .hasSize(RecentLog.MAX_ENTRY);
+
+        assertThat(entry(record(Level.INFO, "x".repeat(RecentLog.MAX_ENTRY)))).isEqualTo(head + "...");
+
+        String emoji = "x ".repeat(2000) + "\uD83D\uDE00".repeat(100);
+        assertThat(entry(record(Level.INFO, emoji))).isEqualTo(head + "x ".repeat(2000) + "...");
 
         RuntimeException thrown = new RuntimeException("y".repeat(RecentLog.MAX_ENTRY));
         thrown.setStackTrace(frames(8));
         LogRecord withThrown = record(Level.INFO, "x".repeat(4000));
         withThrown.setThrown(thrown);
-        assertThat(entry(withThrown)).hasSize(RecentLog.MAX_ENTRY).doesNotContain("at so.alaz").endsWith("y...");
+        assertThat(entry(withThrown)).isEqualTo(head + "x".repeat(4000) + "\njava.lang.RuntimeException: ...");
+    }
+
+    @Test
+    void anEntryCutInsideAUriKeepsNoPartOfIt() {
+        String head = "2026-12-07 01:02:03 WARNING ";
+        String uri = "redis://default:hunter2@cache:6379";
+        int before = RecentLog.MAX_ENTRY - 3 - head.length() - 1 - "redis://default:hun".length();
+        String message = "x".repeat(before) + " " + uri + " refused";
+
+        String entry = entry(record(Level.WARNING, message));
+
+        assertThat(entry).isEqualTo(head + "x".repeat(before) + " ...");
     }
 
     @Test
@@ -161,7 +187,7 @@ final class RecentLogTest {
 
         String entry = entry(record);
 
-        assertThat(entry).hasSize(RecentLog.MAX_ENTRY).endsWith("...")
+        assertThat(entry).hasSizeBetween(RecentLog.MAX_ENTRY - 64, RecentLog.MAX_ENTRY).endsWith("...")
             .contains("Caused by: java.lang.IllegalStateException: second\nat so.alaz.shop.Shop.run(Shop.java:1)\n"
                 + "Caused by: java.lang.IllegalStateException: first");
     }
@@ -202,11 +228,10 @@ final class RecentLogTest {
         }).doesNotThrowAnyException();
 
         assertThat(log.entries()).hasSize(4);
-        assertThat(log.entries().get(0)).matches("\\d{2}:\\d{2}:\\d{2} WARNING Value \\{0}");
-        assertThat(log.entries().get(1))
-            .matches("\\d{2}:\\d{2}:\\d{2} WARNING could not be formatted: java.lang.AssertionError");
+        assertThat(log.entries().get(0)).matches(STAMP + "WARNING Value \\{0}");
+        assertThat(log.entries().get(1)).matches(STAMP + "WARNING could not be formatted: java.lang.AssertionError");
         assertThat(log.entries().get(2))
-            .matches("\\d{2}:\\d{2}:\\d{2} SEVERE could not be formatted: java.lang.UnsupportedOperationException");
+            .matches(STAMP + "SEVERE could not be formatted: java.lang.UnsupportedOperationException");
         assertThat(log.entries().get(3)).isEqualTo("could not be formatted: java.lang.IllegalStateException");
     }
 
@@ -219,7 +244,7 @@ final class RecentLogTest {
         }
 
         assertThat(log.entries()).hasSize(3);
-        assertThat(log.entries()).extracting(entry -> entry.substring(9))
+        assertThat(log.entries()).extracting(entry -> entry.substring(20))
             .containsExactly("INFO line 3", "INFO line 4", "INFO line 5");
     }
 
@@ -309,7 +334,7 @@ final class RecentLogTest {
 
         List<String> entries = log.entries();
         assertThat(entries).hasSize(RecentLog.MAX_CAPACITY);
-        Pattern shape = Pattern.compile("\\d{2}:\\d{2}:\\d{2} INFO thread (\\d) line (\\d+)");
+        Pattern shape = Pattern.compile(STAMP + "INFO thread (\\d) line (\\d+)");
         List<Integer> last = new ArrayList<>(List.of(-1, -1, -1, -1, -1, -1, -1, -1));
         for (String entry : entries) {
             Matcher matcher = shape.matcher(entry);

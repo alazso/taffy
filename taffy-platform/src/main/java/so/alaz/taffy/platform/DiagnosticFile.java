@@ -6,10 +6,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -65,17 +62,18 @@ import java.util.stream.Stream;
  *       of a block scalar and the keys of a section below a secret key are hidden with it. Each line of the text
  *       follows behind two spaces, and an empty line stays empty. The path is the file's path inside the plugin's
  *       data folder, with {@code /} between its names, such as {@code lang/en.yml}, and the file's name alone for a
- *       file outside it, so the file holds no absolute path. A file of more than {@value #MAX_CONFIG_BYTES} bytes is
- *       cut to its first {@value #MAX_CONFIG_BYTES} bytes, less the bytes of a character the cut would split, and
- *       its text is followed by the line {@code cut after the first 256 KiB} behind two spaces. A byte order mark at
- *       the start of the file is left out. A file that cannot be read, or whose bytes before the cut are not UTF-8,
- *       has the one line {@code could not be read: <exception class>} behind two spaces instead of its text. The
- *       bytes from the cut on, those of a character the cut splits included, are not checked;</li>
+ *       file outside it, so the {@code Config} lines hold no absolute path. A file of more than
+ *       {@value #MAX_CONFIG_BYTES} bytes is cut after the last {@code \n} among its first
+ *       {@value #MAX_CONFIG_BYTES} bytes, so the line the cut falls in is left out whole, as is all of a file with
+ *       no {@code \n} there, and its text is followed by the line {@code cut after the first 256 KiB} behind two
+ *       spaces. A byte order mark at the start of the file is left out. A file that cannot be read, or whose bytes
+ *       before the cut are not UTF-8, has the one line {@code could not be read: <exception class>} behind two
+ *       spaces instead of its text. The bytes from the cut on are not checked;</li>
  *   <li>when a {@link RecentLog} was given, the line {@code Recent log} and each of its entries, the oldest first,
  *       or the line {@code none} behind two spaces when it holds none. The first line of an entry follows behind
  *       two spaces and each further line behind four, and an empty line stays empty. Each entry is passed whole
- *       through {@link Redaction#hide}, except the time at its start, which {@link Redaction#hide} would read as an
- *       IPv6 address.</li>
+ *       through {@link Redaction#hide}, except the date and time at its start, whose time {@link Redaction#hide}
+ *       would read as an IPv6 address.</li>
  * </ol>
  *
  * <p>The file is written to a new temporary file in the same folder, whose name is the file's name followed by
@@ -115,7 +113,7 @@ public final class DiagnosticFile {
     private static final DateTimeFormatter HEADER_TIME =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx", Locale.ROOT);
 
-    private static final Pattern ENTRY_TIME = Pattern.compile("\\d{2}:\\d{2}:\\d{2} ");
+    private static final Pattern ENTRY_TIME = Pattern.compile("\\+?\\d{4,}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} ");
 
     private static final Object WRITING = new Object();
 
@@ -334,7 +332,7 @@ public final class DiagnosticFile {
         }
     }
 
-    /** {@code entry} as {@link Redaction#hide} returns it, with the time at its start kept. */
+    /** {@code entry} as {@link Redaction#hide} returns it, with the date and time at its start kept. */
     private static String hidden(String entry) {
         Matcher time = ENTRY_TIME.matcher(entry);
         int start = time.lookingAt() ? time.end() : 0;
@@ -360,7 +358,10 @@ public final class DiagnosticFile {
     private record Text(String text, boolean cut) {
     }
 
-    /** The text of {@code file}, cut to {@value #MAX_CONFIG_BYTES} bytes, without a byte order mark. */
+    /**
+     * The text of {@code file}, cut after the last {@code \n} among its first {@value #MAX_CONFIG_BYTES} bytes when
+     * it is longer, without a byte order mark.
+     */
     private static Text read(Path file) throws IOException {
         byte[] bytes;
         try (InputStream in = Files.newInputStream(file)) {
@@ -368,17 +369,17 @@ public final class DiagnosticFile {
         }
         boolean cut = bytes.length > MAX_CONFIG_BYTES;
         int kept = Math.min(bytes.length, MAX_CONFIG_BYTES);
-        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT);
-        // A UTF-8 character takes at least as many bytes as chars, so the buffer cannot overflow. In a cut text the
-        // bytes of a character the cut split are left over and not decoded.
-        CharBuffer text = CharBuffer.allocate(kept);
-        CoderResult result = decoder.decode(ByteBuffer.wrap(bytes, 0, kept), text, !cut);
-        if (result.isError()) {
-            result.throwException();
+        if (cut) {
+            // The byte of a line break is never part of a longer UTF-8 character.
+            while (kept > 0 && bytes[kept - 1] != '\n') {
+                kept--;
+            }
         }
-        String decoded = text.flip().toString();
+        String decoded = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes, 0, kept))
+            .toString();
         return new Text(decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded, cut);
     }
 
