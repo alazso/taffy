@@ -7,11 +7,95 @@ All notable changes to Taffy are documented here. This project follows
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
 
+### Added
+- `taffy-hooks`: `HookStatus.summary(String label, List<HookStatus> statuses)` joins the states of a group of
+  integrations into one line for the log. The line is the label, a colon and a space, then the `describe()` of each
+  status in list order joined with `; `, then a full stop, as in `Economy: Vault on; PlayerPoints not installed.`
+  An empty list gives `<label>: none.`. The line never includes a `reason()`, which can quote an exception, so a
+  plugin can log it at enable as it is. A `null` label, list or element throws `NullPointerException`.
+  `CustomItems.detect` now builds its `Custom item plugins:` line with it, and the line is unchanged.
+- `taffy-hooks`: `HookStatus.active(Collection<HookStatus> statuses)` returns the plugin names of the statuses that
+  are `HookState.ON` or `HookState.LOADING`. The names keep the order of the collection, a name that occurs more than
+  once is kept once where it first occurs, and the list is unmodifiable and empty when no integration works. It feeds
+  a chart of the integrations a server runs, such as
+  `MetricChart.stringList("integrations_active", () -> HookStatus.active(statuses()))` of `taffy-metrics`, which
+  bStats shows as an advanced pie of how many servers run each integration. Because each name is kept once, no server
+  counts twice. The values are constants of `taffy-hooks` that name each integration, such as `Vault`,
+  `VaultUnlocked` or `ItemsAdder`, and hold no personal data. A `null` collection or element throws
+  `NullPointerException`. `taffy-hooks` still does not depend on `taffy-metrics`.
+- `taffy-metrics`: `MetricChart.drilldown(String id, Supplier<Map<String, String>> supplier)` reports a value under a
+  category, such as each integration's version under its name. Each entry of the map is a category and the one value
+  the server has in it. The supplier returns an empty map, never `null`, when there is nothing to report. bStats
+  receives a `DrilldownPie` that counts each value once under its category, as in the chart data
+  `{"values":{"Vault":{"1.7.3":1}}}`. FastStats receives a string map metric of category to value under the chart id,
+  as in `{"Vault":"1.7.3"}`. On both providers an entry whose category or value is `null` or empty is left out, and
+  the other entries keep the map's iteration order. When no entry is left, bStats leaves the chart out of its report
+  and FastStats sends the empty object `{}`. The chart takes the same id checks and supplier contract as the other
+  charts: a supplier that throws leaves the chart out of that report, and on FastStats it is also reported to the
+  plugin's global error tracker when error tracking is on. The Javadoc of `MetricChart` now states that a drilldown
+  chart's categories leave the server as they are, like every value. It also lists the version of a plugin the plugin
+  integrates with among the values a chart may report, beside a constant of the plugin and a category from its
+  configuration. A player name, a UUID, an address, a world name or a server name is still never one.
+- `taffy-platform`: `DiagnosticFile` writes a plugin's `DiagnosticReport` to a file for the server owner to attach
+  to a support request, together with the plugin's config files, with secrets hidden, and the recent lines of its
+  log. `DiagnosticFile.builder(Plugin plugin, DiagnosticReport report)` takes the report the plugin built
+  beforehand on the command's thread, `config(Path)` and `config(Collection<Path>)` add config files in order,
+  `log(RecentLog)` sets the log, and `write(Scheduler)` returns a `CompletableFuture<Path>`. The config files and
+  the log are read and hidden, and the file is written, on an async thread through `Scheduler.dispatch` with
+  `ThreadTag.ASYNC`, never on the calling thread. The file is `diagnostics/diagnostics-<yyyy-MM-dd-HH-mm-ss>.txt`
+  in the plugin's data folder, named for the server's local time, and is UTF-8 with a `\n` after each line. It
+  holds, in order, the line `Diagnostics of <plugin> <version> at <yyyy-MM-dd HH:mm:ss> <offset>`, the report's
+  `plainText()`, a section `Config <path>` for each config file with its text indented two spaces, and a section
+  `Recent log` with each entry of the log, the oldest first, its first line indented two spaces and its further
+  lines four. Each config text is passed whole through `Redaction.hide`, so the items of a YAML list, the text of
+  a block scalar and the keys of a section below a secret key such as `tokens:` or `private-key: |` are hidden
+  with it. Each log entry goes through `Redaction.hide` too, except the time at its start, which `Redaction.hide`
+  would read as an IPv6 address. `Redaction.hide` is no proof that nothing personal is left, such as a player name
+  in a log line, so the owner reads the file before sharing it.
+  - A config path is shown inside the data folder with `/` between its names, such as `lang/en.yml`, and as its
+    file name alone outside it, so the file holds no absolute path. A config file of more than 256 KiB keeps its
+    first 256 KiB, without splitting a character, followed by the line `cut after the first 256 KiB`. A config
+    file that cannot be read, or that is not UTF-8 in the bytes it keeps, shows the one line
+    `could not be read: <exception class>`. A byte order mark is left out.
+  - When the name is taken, `-2`, `-3` and so on is added before `.txt`. A name is taken when an entry of that
+    name or of its temporary name exists, and a write also takes a number above that of each earlier write to the
+    folder in the same second, so no two writes take the same name, also once the retention has deleted the file
+    of an earlier one.
+  - The file is written to a new temporary file of its name followed by `.tmp`, forced to the storage device and
+    moved into place in one step where the file system can, so it is never seen in part under its name, also
+    after a power loss. After each write the newest 10 files whose names start with `diagnostics-` and end in
+    `.txt` are kept, by last-modified time and with the new file among them, and older ones are deleted. No other
+    entry in the folder is touched, a leftover temporary file included, and a file that cannot be deleted does not
+    fail the write.
+  - The future completes on the async thread with the absolute path, or exceptionally with what stopped the
+    write, such as an `IOException`. When the scheduler refuses the task, which it does when the plugin is not
+    enabled and when `Scheduler.close()` runs before the task starts, the future completes with an
+    `IllegalStateException` whose cause is the scheduler's `RejectedExecutionException`, and nothing is written.
+    Completing or cancelling the future does not stop the write. Nothing is logged or reported.
+- `taffy-platform`: `RecentLog` keeps the recent lines of one plugin's logger in memory for a `DiagnosticFile`.
+  `RecentLog.attach(Plugin)` adds a handler to `Plugin.getLogger()` that keeps the newest 200 entries
+  (`RecentLog.DEFAULT_CAPACITY`), and `attach(Plugin, int capacity)` keeps 1 to 1000 (`RecentLog.MAX_CAPACITY`).
+  A capacity outside that range throws `IllegalArgumentException` before the logger is read. Each record the
+  logger hands to its handlers becomes one entry when it is published, since a record's parameters can change
+  later: the local time as `HH:mm:ss`, the level name and the message as
+  `java.util.logging.Formatter.formatMessage` formats it. For a throwable the entry goes on with its
+  `toString()`, up to 8 stack frames as `at <frame>` lines and `... <n> more` when it has more, and each cause as
+  `Caused by: <cause>` with up to 8 frames. An entry is cut at 4096 characters and then ends in `...`. A record
+  whose formatting throws anyway, such as a parameter that throws an `Error` or a throwable whose `toString()`
+  throws, becomes the entry `<time> <level> could not be formatted: <exception class>`, or
+  `could not be formatted: <exception class>` alone when its time or level cannot be read, and nothing reaches the
+  code that logged it. `entries()` returns a snapshot, the oldest first, as the lines were logged, and stays
+  readable after `close()`. `close()` removes the handler, a second call does nothing more, and a plugin calls it
+  in `onDisable`. Records may be published from any number of threads at once. A line written through the
+  plugin's SLF4J, Log4j or component logger does not pass `getLogger()` and is not kept.
+
 ### Changed
 - `taffy-storage`: the Javadoc of `Params.decimal` states that the value is unbounded: the method sets no limit on
   its precision, its scale or its magnitude and hands it to the driver as it is, so on MySQL, MariaDB and
   PostgreSQL a value such as `1e999999999` reaches the driver's `setBigDecimal`. A plugin that binds a value it did
   not compute itself, such as player input, checks its magnitude first. Nothing in the behaviour changes.
+- `taffy-platform`: the Javadoc of `Relocation` states that no switch, system property or setting turns the
+  relocation check off, and that a plugin that fails it fixes its build. Nothing in the behaviour changes.
 
 ### Fixed
 - `taffy-storage`: a migration whose rollback fails is not committed. `Storage.start` runs each migration in a
@@ -38,6 +122,21 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   logged nor reported: when the connection is closed once its rollback has failed. That includes a rollback that
   itself fails with an SQLState or error code that HikariCP reads as a broken connection, after which HikariCP
   has dropped the connection. Nothing in the behaviour changes.
+- `taffy-platform`: `Redaction.hide` no longer takes the key on the next line as the value of a secret key that
+  ends its line. This holds for `DiagnosticReport.Line.redacted` and the error reports of `taffy-metrics` too,
+  which apply the same rules. An empty `token:` followed by `secret: s3cr3t-value` on the next line came out as
+  `token:` and `[redacted] s3cr3t-value`, so the next key's name was hidden and its value shown, here a secret.
+  Such a key now has no value and the line below it is read on its own: the same text comes out as `token:` and
+  `secret: [redacted]`, and `username: root` below an empty `password:` stays as written. The `-` items of a list
+  may still start on the line below the key, past blank lines.
+- `taffy-platform`: `Redaction.hide` hides the block below a secret key, and so do the error reports of
+  `taffy-metrics`. When a key that holds a secret word starts its line, also in quotes and after the `-` of a
+  list item, and only a `|` or `>` block indicator, a `#` comment or nothing follows its `:`, the lines below it
+  that are indented deeper than the key, past blank lines, are hidden as one `[redacted]`. The text of a YAML
+  block scalar, such as a private key below `private-key: |`, was shown before: `[redacted]` took the place of the
+  `|` and the lines below it were kept. The values of a section were shown too: `value: s3cr3tvalue` below
+  `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word hides its whole section, as it hides a
+  value on its own line, so the section below a key such as `tokens-per-player:` is hidden as well.
 
 ## [0.4.19] - 2026-12-03
 

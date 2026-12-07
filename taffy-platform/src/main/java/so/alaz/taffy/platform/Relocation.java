@@ -22,6 +22,8 @@ import java.util.function.Supplier;
  * counts as not relocated, so a plugin whose own package is inside {@code so.alaz.taffy} cannot relocate Taffy
  * under it.
  *
+ * <p>No switch, system property or setting turns the check off. A plugin that fails it fixes its build.
+ *
  * <p>Thread-safe: {@link #check()} may be called from any thread.
  */
 public final class Relocation {
