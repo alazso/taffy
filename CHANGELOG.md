@@ -45,17 +45,20 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   `ThreadTag.ASYNC`, never on the calling thread. The file is `diagnostics/diagnostics-<yyyy-MM-dd-HH-mm-ss>.txt`
   in the plugin's data folder, named for the server's local time, and is UTF-8 with a `\n` after each line. It
   holds, in order, the line `Diagnostics of <plugin> <version> at <yyyy-MM-dd HH:mm:ss> <offset>`, the report's
-  `plainText()`, a section `Config <path>` for each config file with its text indented two spaces, and a section
-  `Recent log` with each entry of the log, the oldest first, its first line indented two spaces and its further
-  lines four. Each config text is passed whole through `Redaction.hide`, so the items of a YAML list, the text of
-  a block scalar and the keys of a section below a secret key such as `tokens:` or `private-key: |` are hidden
-  with it. Each log entry goes through `Redaction.hide` too, except the time at its start, which `Redaction.hide`
-  would read as an IPv6 address. `Redaction.hide` is no proof that nothing personal is left, such as a player name
-  in a log line, so the owner reads the file before sharing it.
+  `plainText()` and a section `Config <path>` for each config file with its text indented two spaces. Only when
+  `log(RecentLog)` was set, a section `Recent log` follows with each entry of the log, the oldest first, its first
+  line indented two spaces and its further lines four, or the one line `none` when the log holds no entry. Each
+  config text is passed whole through `Redaction.hide`, so the items of a YAML list, the text of a block scalar and
+  the keys of a section below a secret key such as `tokens:` or `private-key: |` are hidden with it. Each log entry
+  goes through `Redaction.hide` too, except the date and time at its start, whose time `Redaction.hide` would read
+  as an IPv6 address. `Redaction.hide` is no proof that nothing personal is left, such as a player name in a log
+  line, so the owner reads the file before sharing it.
   - A config path is shown inside the data folder with `/` between its names, such as `lang/en.yml`, and as its
-    file name alone outside it, so the file holds no absolute path. A config file of more than 256 KiB keeps its
-    first 256 KiB, without splitting a character, followed by the line `cut after the first 256 KiB`. A config
-    file that cannot be read, or that is not UTF-8 in the bytes it keeps, shows the one line
+    file name alone outside it, so the `Config` lines hold no absolute path. A config file of more than 256 KiB is
+    cut after the last `\n` among its first 256 KiB, followed by the line `cut after the first 256 KiB`. The line
+    the cut falls in is left out whole, so no part of it, such as the start of a URI whose password
+    `Redaction.hide` would then not find, is shown, and a file with no `\n` there shows no text. A config file that
+    cannot be read, or that is not UTF-8 in the bytes it keeps, shows the one line
     `could not be read: <exception class>`. A byte order mark is left out.
   - When the name is taken, `-2`, `-3` and so on is added before `.txt`. A name is taken when an entry of that
     name or of its temporary name exists, and a write also takes a number above that of each earlier write to the
@@ -77,17 +80,26 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   (`RecentLog.DEFAULT_CAPACITY`), and `attach(Plugin, int capacity)` keeps 1 to 1000 (`RecentLog.MAX_CAPACITY`).
   A capacity outside that range throws `IllegalArgumentException` before the logger is read. Each record the
   logger hands to its handlers becomes one entry when it is published, since a record's parameters can change
-  later: the local time as `HH:mm:ss`, the level name and the message as
+  later: the local date and time as `yyyy-MM-dd HH:mm:ss`, the level name and the message as
   `java.util.logging.Formatter.formatMessage` formats it. For a throwable the entry goes on with its
   `toString()`, up to 8 stack frames as `at <frame>` lines and `... <n> more` when it has more, and each cause as
-  `Caused by: <cause>` with up to 8 frames. An entry is cut at 4096 characters and then ends in `...`. A record
-  whose formatting throws anyway, such as a parameter that throws an `Error` or a throwable whose `toString()`
-  throws, becomes the entry `<time> <level> could not be formatted: <exception class>`, or
-  `could not be formatted: <exception class>` alone when its time or level cannot be read, and nothing reaches the
-  code that logged it. `entries()` returns a snapshot, the oldest first, as the lines were logged, and stays
-  readable after `close()`. `close()` removes the handler, a second call does nothing more, and a plugin calls it
-  in `onDisable`. Records may be published from any number of threads at once. A line written through the
-  plugin's SLF4J, Log4j or component logger does not pass `getLogger()` and is not kept.
+  `Caused by: <cause>` with up to 8 frames. An entry over 4096 characters is cut after the last space, tab or line
+  break that leaves room for a closing `...` within 4096 characters, and then ends in `...`, so it keeps no part of
+  the word the cut falls in, such as the start of a URI whose password `Redaction.hide` would then not find, and
+  no half of a character. A record whose formatting throws anyway, such as a parameter that throws an `Error` or a
+  throwable whose `toString()` throws, becomes the entry
+  `<date> <time> <level> could not be formatted: <exception class>`, or `could not be formatted: <exception class>`
+  alone when its date and time or level cannot be read, and nothing reaches the code that logged it. `entries()`
+  returns a snapshot, the oldest first, as the lines were logged, and stays readable after `close()`. `close()`
+  removes the handler, a second call does nothing more, and a plugin calls it in `onDisable`. Records may be
+  published from any number of threads at once. A line written through the plugin's SLF4J, Log4j or component
+  logger does not pass `getLogger()` and is not kept. Paper logs an exception that one of the plugin's event
+  listeners throws to the server's logger, so it is not kept, and logs an exception that a task on its async or
+  global region scheduler throws to the plugin's logger, so it is kept. A plugin that wants its listener failures
+  kept catches them in the listener and logs them through `getLogger()`. Every record that reaches the handlers of
+  the plugin's logger is kept, also one that another plugin logs: Paper gives plugins of the same logger prefix the
+  same logger, and a logger named `<name>.<more>`, such as that of a plugin named `Shop.Addon`, hands its records
+  to the handlers of the logger `<name>` too.
 
 ### Changed
 - `taffy-storage`: the Javadoc of `Params.decimal` states that the value is unbounded: the method sets no limit on
@@ -128,15 +140,29 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   `token:` and `[redacted] s3cr3t-value`, so the next key's name was hidden and its value shown, here a secret.
   Such a key now has no value and the line below it is read on its own: the same text comes out as `token:` and
   `secret: [redacted]`, and `username: root` below an empty `password:` stays as written. The `-` items of a list
-  may still start on the line below the key, past blank lines.
+  may still start on the line below the key, past blank lines. Such a list also holds each line below it that is
+  indented deeper than its first `-`, such as the section below a `- token:` item, which was shown before.
 - `taffy-platform`: `Redaction.hide` hides the block below a secret key, and so do the error reports of
   `taffy-metrics`. When a key that holds a secret word starts its line, also in quotes and after the `-` of a
   list item, and only a `|` or `>` block indicator, a `#` comment or nothing follows its `:`, the lines below it
-  that are indented deeper than the key, past blank lines, are hidden as one `[redacted]`. The text of a YAML
-  block scalar, such as a private key below `private-key: |`, was shown before: `[redacted]` took the place of the
-  `|` and the lines below it were kept. The values of a section were shown too: `value: s3cr3tvalue` below
-  `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word hides its whole section, as it hides a
-  value on its own line, so the section below a key such as `tokens-per-player:` is hidden as well.
+  that are indented deeper than the key are hidden as one `[redacted]`, with the blank lines and the `#` comment
+  lines at any indentation between them, so a commented-out item does not end a list of tokens. The comment lines
+  between the key and its first deeper line are hidden with the block, and so is a comment on the line of a key
+  that ends in `password`, `passwd`, `pwd` or `passphrase`. When the first deeper line is a list item, each later
+  `- ` line at any indentation belongs to the block too, and a line whose indentation holds a tab belongs to it
+  when the line of the block before it ends in a `:`. When the first line below the key mixes tabs and spaces with
+  the key's indentation so that neither starts the other, and holds plain text rather than a list item or a key,
+  that line alone is hidden. Any other line ends the block. A key whose last `.` an upper case letter follows,
+  such as the class name `so.alaz.shop.TokenException` at the start of a stack trace, starts no block, so the
+  frames below it stay. The text of a YAML block scalar, such as a private key below `private-key: |`, was shown
+  before: `[redacted]` took the place of the `|` and the lines below it were kept. The values of a section were
+  shown too: `value: s3cr3tvalue` below `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word
+  hides its whole section, as it hides a value on its own line, so the section below a key such as
+  `tokens-per-player:` is hidden as well.
+- `taffy-platform`: `Redaction.hide` no longer takes the carriage return of a CRLF line break as the value of a key
+  that ends in `password`, `passwd`, `pwd` or `passphrase` and ends its line, and neither do the error reports of
+  `taffy-metrics`. `[redacted]` took the place of the carriage return, and the `-` items of a list below such a key
+  were shown. They are now hidden as below a key whose line ends in `\n`.
 
 ## [0.4.19] - 2026-12-03
 
