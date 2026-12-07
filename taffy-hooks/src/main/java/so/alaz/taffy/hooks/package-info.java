@@ -173,6 +173,12 @@
  * the owner can do when there is something to do; together they are the owner's line, which
  * {@link so.alaz.taffy.hooks.HookStatus#line()} returns: the state alone, or the state, a full stop, one space and
  * the reason. {@link so.alaz.taffy.hooks.EconomyProvider#probe()} describes an economy that was found.
+ * {@link so.alaz.taffy.hooks.HookStatus#summary(String, java.util.List)} joins the states of a group into one line
+ * for the log, such as {@code Economy: Vault on; PlayerPoints not installed.}, and never includes a reason.
+ * {@link so.alaz.taffy.hooks.HookStatus#active(java.util.Collection)} names the integrations that are on or still
+ * loading their items, for a chart such as {@code MetricChart.stringList} of {@code taffy-metrics}. A chart whose
+ * supplier reads the statuses again on each call, and the result of the latest Vault economy lookup, follows a
+ * plugin that is disabled or enabled after detection and an economy that registers later.
  *
  * <h2>Failures</h2>
  *

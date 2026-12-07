@@ -2,12 +2,17 @@ package so.alaz.taffy.hooks;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * The state of one integration, for a plugin to show to the server owner. {@link #describe()} names the state;
  * {@link #reason()}, when there is one, says what is missing or what went wrong, and what the owner can do when there
- * is something to do. {@link #line()} joins the two.
+ * is something to do. {@link #line()} joins the two. {@link #summary(String, List)} joins the states of a group of
+ * integrations into one line for the log, and {@link #active(Collection)} names the integrations that work.
  *
  * @param plugin the name of the integration plugin, such as {@code Vault}
  * @param state what became of the integration
@@ -77,5 +82,63 @@ public record HookStatus(String plugin, HookState state, @Nullable String versio
      */
     public String line() {
         return reason == null ? describe() : describe() + ". " + reason;
+    }
+
+    /**
+     * Joins the states of a group of integrations into one line for the log: the label, a colon and one space, then
+     * the {@link #describe()} of each status in the order of the list, joined with a semicolon and one space, then
+     * a full stop, such as {@code Economy: Vault on; PlayerPoints not installed.} An empty list gives
+     * {@code <label>: none.} The line is built from {@link #describe()} alone and never includes a
+     * {@link #reason()}, which can quote an exception, so it holds only the label, the plugin names, the versions
+     * the integration plugins declare and the words of each state, and is safe to log.
+     *
+     * <p>May be called from any thread, with a list that no other thread changes during the call.
+     *
+     * @param label what the statuses are, such as {@code Economy} or {@code Custom item plugins}
+     * @param statuses the statuses, possibly empty
+     * @return {@code <label>: <describe() of the first>; <describe() of the second>.}, or {@code <label>: none.}
+     *     when {@code statuses} is empty
+     * @throws NullPointerException if {@code label}, {@code statuses} or one of its elements is {@code null}
+     */
+    public static String summary(String label, List<HookStatus> statuses) {
+        Objects.requireNonNull(label, "label");
+        Objects.requireNonNull(statuses, "statuses");
+        StringBuilder line = new StringBuilder(label).append(": ");
+        if (statuses.isEmpty()) {
+            return line.append("none.").toString();
+        }
+        String separator = "";
+        for (HookStatus status : statuses) {
+            line.append(separator).append(Objects.requireNonNull(status, "status").describe());
+            separator = "; ";
+        }
+        return line.append('.').toString();
+    }
+
+    /**
+     * Names the integrations that work: the {@link #plugin()} of every status whose state is {@link HookState#ON} or
+     * {@link HookState#LOADING}, in the order of the collection, with a name held by more than one of those statuses
+     * kept once, where it first occurs. It is meant for a chart of the integrations that work, such as
+     * {@code MetricChart.stringList("integrations_active", () -> HookStatus.active(statuses()))} of
+     * {@code taffy-metrics}, where {@code statuses()} is the plugin's own method that reads every status again. The
+     * values are plugin names, which in the statuses this module gives are constants, the names the integration
+     * plugins are installed under, such as {@code Vault} or {@code ItemsAdder}, so they hold no personal data.
+     *
+     * <p>May be called from any thread, with a collection that no other thread changes during the call.
+     *
+     * @param statuses the statuses, possibly empty
+     * @return the names, unmodifiable, and empty when no status is {@link HookState#ON} or {@link HookState#LOADING}
+     * @throws NullPointerException if {@code statuses} or one of its elements is {@code null}
+     */
+    public static List<String> active(Collection<HookStatus> statuses) {
+        Objects.requireNonNull(statuses, "statuses");
+        Set<String> names = new LinkedHashSet<>();
+        for (HookStatus status : statuses) {
+            HookState state = Objects.requireNonNull(status, "status").state();
+            if (state == HookState.ON || state == HookState.LOADING) {
+                names.add(status.plugin());
+            }
+        }
+        return List.copyOf(names);
     }
 }

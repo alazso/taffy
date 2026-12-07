@@ -254,7 +254,7 @@ public final class CustomItems {
             }
             statuses.add(status);
         }
-        logger.info(Detection.summary("Custom item plugins", statuses));
+        logger.info(HookStatus.summary("Custom item plugins", statuses));
         return new CustomItems(active, statuses, new ThrowLog(logger), errors);
     }
 

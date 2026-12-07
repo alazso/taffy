@@ -288,6 +288,27 @@ final class CustomItemsTest {
     }
 
     @Test
+    void theDetectionLineIsTheSummaryAndTheActiveNamesFollowTheStatuses() {
+        provider(CustomItemPlugin.ITEMSADDER).ready = false;
+        presence.missing.add("Oraxen");
+        CustomItems items = detect(EnumSet.complementOf(EnumSet.of(CustomItemPlugin.HEADDATABASE)));
+
+        assertThat(log.lines()).containsExactly("INFO Custom item plugins: ItemsAdder on, waiting for its items to"
+            + " load; Nexo on; Oraxen not installed; HeadDatabase switched off; CraftEngine on; MMOItems on.");
+        assertThat(log.lines()).containsExactly("INFO " + HookStatus.summary("Custom item plugins", items.statuses()));
+        assertThat(HookStatus.active(items.statuses())).containsExactly("ItemsAdder", "Nexo", "CraftEngine",
+            "MMOItems");
+
+        provider(CustomItemPlugin.ITEMSADDER).ready = true;
+        when(bound(CustomItemPlugin.NEXO).isEnabled()).thenReturn(false);
+        assertThat(HookStatus.active(items.statuses())).containsExactly("ItemsAdder", "CraftEngine", "MMOItems");
+
+        when(bound(CustomItemPlugin.NEXO).isEnabled()).thenReturn(true);
+        assertThat(HookStatus.active(items.statuses())).containsExactly("ItemsAdder", "Nexo", "CraftEngine",
+            "MMOItems");
+    }
+
+    @Test
     void aPluginLoadedAgainAsANewInstanceStaysOffWithAReason() {
         provider(CustomItemPlugin.NEXO).id("ruby", "ruby");
         CustomItems items = detected();

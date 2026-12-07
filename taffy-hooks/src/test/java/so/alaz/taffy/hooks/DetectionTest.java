@@ -412,22 +412,4 @@ final class DetectionTest {
         presence.invisibleClasses.clear();
         assertThat(Detection.check("Vault", PROBE, presence, log.logger, errors)).isNull();
     }
-
-    @Test
-    void theSummaryJoinsEachDescriptionAfterTheLabel() {
-        String summary = Detection.summary("Custom item plugins", List.of(
-            new HookStatus("ItemsAdder", HookState.ON, "4.0.17", null),
-            new HookStatus("Nexo", HookState.NOT_INSTALLED, null, null),
-            new HookStatus("Oraxen", HookState.SWITCHED_OFF, null, null),
-            new HookStatus("HeadDatabase", HookState.NOT_ENABLED, null, null)));
-
-        assertThat(summary).isEqualTo("Custom item plugins: ItemsAdder on; Nexo not installed; Oraxen switched off;"
-            + " HeadDatabase installed but not enabled.");
-    }
-
-    @Test
-    void theSummaryOfOneStatusHasNoSeparator() {
-        assertThat(Detection.summary("Economy", List.of(new HookStatus("Vault", HookState.FAILED, "1.7", null))))
-            .isEqualTo("Economy: Vault 1.7 could not be hooked.");
-    }
 }

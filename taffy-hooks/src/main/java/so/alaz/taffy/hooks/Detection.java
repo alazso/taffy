@@ -4,13 +4,11 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ErrorReports;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Collectors;
 
 // The factory is the only place an adapter class is named, and it runs only after every presence check passed, so
 // an adapter class never loads without its plugin and API. NOT_VISIBLE and API_MISSING log one warning and report
@@ -148,10 +146,6 @@ final class Detection {
 
     static String source(String plugin) {
         return "hook." + plugin.toLowerCase(Locale.ROOT);
-    }
-
-    static String summary(String label, List<HookStatus> statuses) {
-        return statuses.stream().map(HookStatus::describe).collect(Collectors.joining("; ", label + ": ", "."));
     }
 
     private static <T> Detected<T> off(String plugin, HookState state, @Nullable String version) {
