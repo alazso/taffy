@@ -5,8 +5,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import so.alaz.taffy.test.JvmDefaults;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -28,6 +30,7 @@ class MetricChartTest {
         assertThat(chart.intSupplier).isNull();
         assertThat(chart.boolSupplier).isNull();
         assertThat(chart.listSupplier).isNull();
+        assertThat(chart.drilldownSupplier).isNull();
         assertThat(chart.counterSupplier).isNull();
     }
 
@@ -43,6 +46,7 @@ class MetricChartTest {
         assertThat(chart.stringSupplier).isNull();
         assertThat(chart.boolSupplier).isNull();
         assertThat(chart.listSupplier).isNull();
+        assertThat(chart.drilldownSupplier).isNull();
         assertThat(chart.counterSupplier).isNull();
     }
 
@@ -58,6 +62,7 @@ class MetricChartTest {
         assertThat(chart.stringSupplier).isNull();
         assertThat(chart.intSupplier).isNull();
         assertThat(chart.listSupplier).isNull();
+        assertThat(chart.drilldownSupplier).isNull();
         assertThat(chart.counterSupplier).isNull();
     }
 
@@ -73,6 +78,23 @@ class MetricChartTest {
         assertThat(chart.stringSupplier).isNull();
         assertThat(chart.intSupplier).isNull();
         assertThat(chart.boolSupplier).isNull();
+        assertThat(chart.drilldownSupplier).isNull();
+        assertThat(chart.counterSupplier).isNull();
+    }
+
+    @Test
+    void drilldownSetsItsTypeAndSupplier() {
+        Supplier<Map<String, String>> supplier = () -> Map.of("Vault", "1.7.3");
+
+        MetricChart chart = MetricChart.drilldown("hook_versions", supplier);
+
+        assertThat(chart.id).isEqualTo("hook_versions");
+        assertThat(chart.type).isEqualTo(MetricChart.Type.DRILLDOWN);
+        assertThat(chart.drilldownSupplier).isSameAs(supplier);
+        assertThat(chart.stringSupplier).isNull();
+        assertThat(chart.intSupplier).isNull();
+        assertThat(chart.boolSupplier).isNull();
+        assertThat(chart.listSupplier).isNull();
         assertThat(chart.counterSupplier).isNull();
     }
 
@@ -89,6 +111,34 @@ class MetricChartTest {
         assertThat(chart.intSupplier).isNull();
         assertThat(chart.boolSupplier).isNull();
         assertThat(chart.listSupplier).isNull();
+        assertThat(chart.drilldownSupplier).isNull();
+    }
+
+    @Test
+    void reportedKeepsTheEntriesWithACategoryAndAValueInTheirOrder() {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("Vault", "1.7.3");
+        entries.put(null, "2.0");
+        entries.put("", "2.0");
+        entries.put("LuckPerms", null);
+        entries.put("Nexo", "");
+        entries.put("Citizens", "2.0.35");
+        entries.put("ItemsAdder", "4.0.10");
+
+        assertThat(MetricChart.reported(entries))
+            .containsExactly(Map.entry("Vault", "1.7.3"), Map.entry("Citizens", "2.0.35"),
+                Map.entry("ItemsAdder", "4.0.10"));
+    }
+
+    @Test
+    void reportedReturnsACopy() {
+        Map<String, String> entries = new LinkedHashMap<>(Map.of("Vault", "1.7.3"));
+
+        Map<String, String> reported = MetricChart.reported(entries);
+        entries.put("Citizens", "2.0.35");
+
+        assertThat(reported).containsExactly(Map.entry("Vault", "1.7.3"));
+        assertThat(MetricChart.reported(Map.of())).isEmpty();
     }
 
     @ParameterizedTest
@@ -100,6 +150,8 @@ class MetricChartTest {
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.number(id, () -> 1)).withMessage(message);
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.bool(id, () -> true)).withMessage(message);
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.stringList(id, List::of))
+            .withMessage(message);
+        assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.drilldown(id, Map::of))
             .withMessage(message);
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.counter(id, () -> 0L)).withMessage(message);
     }
@@ -114,6 +166,8 @@ class MetricChartTest {
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.number(id, () -> 1)).withMessage(message);
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.bool(id, () -> true)).withMessage(message);
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.stringList(id, List::of))
+            .withMessage(message);
+        assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.drilldown(id, Map::of))
             .withMessage(message);
         assertThatIllegalArgumentException().isThrownBy(() -> MetricChart.counter(id, () -> 0L)).withMessage(message);
     }
@@ -130,6 +184,7 @@ class MetricChartTest {
         assertThatNullPointerException().isThrownBy(() -> MetricChart.number(null, () -> 1)).withMessage("id");
         assertThatNullPointerException().isThrownBy(() -> MetricChart.bool(null, () -> true)).withMessage("id");
         assertThatNullPointerException().isThrownBy(() -> MetricChart.stringList(null, List::of)).withMessage("id");
+        assertThatNullPointerException().isThrownBy(() -> MetricChart.drilldown(null, Map::of)).withMessage("id");
         assertThatNullPointerException().isThrownBy(() -> MetricChart.counter(null, () -> 0L)).withMessage("id");
     }
 
@@ -139,6 +194,7 @@ class MetricChartTest {
         assertThatNullPointerException().isThrownBy(() -> MetricChart.number("id", null)).withMessage("supplier");
         assertThatNullPointerException().isThrownBy(() -> MetricChart.bool("id", null)).withMessage("supplier");
         assertThatNullPointerException().isThrownBy(() -> MetricChart.stringList("id", null)).withMessage("supplier");
+        assertThatNullPointerException().isThrownBy(() -> MetricChart.drilldown("id", null)).withMessage("supplier");
         assertThatNullPointerException().isThrownBy(() -> MetricChart.counter("id", null)).withMessage("total");
     }
 

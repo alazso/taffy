@@ -2,7 +2,9 @@ package so.alaz.taffy.metrics;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.LongSupplier;
@@ -21,10 +23,11 @@ import java.util.regex.Pattern;
  * {@code platform_version}. A factory given another id throws {@link IllegalArgumentException}, and a null id
  * or supplier throws {@link NullPointerException}.
  *
- * <p>A chart's id and every value its supplier returns leave the server as they are: the rules that hide
- * addresses, UUIDs and the like in error reports do not apply to them. A value is therefore a constant of the
- * plugin or a category from its configuration, such as a storage type or a language code, and never a player
- * name, a UUID, an address, a world name or a server name.
+ * <p>A chart's id and every value its supplier returns, a drilldown chart's categories included, leave the server
+ * as they are: the rules that hide addresses, UUIDs and the like in error reports do not apply to them. A value or
+ * category is therefore a constant of the plugin, a category from its configuration (such as a storage type or a
+ * language code) or the version of a plugin it integrates with, and never a player name, a UUID, an address, a
+ * world name or a server name.
  *
  * <p>The supplier contract, for every factory:
  * <ul>
@@ -48,7 +51,7 @@ public final class MetricChart {
         "os_name", "os_version", "game_version", "online_mode", "player_count", "plugin_version", "server_type",
         "platform_version");
 
-    enum Type {STRING, NUMBER, BOOL, STRING_LIST, COUNTER}
+    enum Type {STRING, NUMBER, BOOL, STRING_LIST, DRILLDOWN, COUNTER}
 
     final String id;
     final Type type;
@@ -56,18 +59,22 @@ public final class MetricChart {
     @Nullable final Supplier<@Nullable Integer> intSupplier;
     @Nullable final Supplier<@Nullable Boolean> boolSupplier;
     @Nullable final Supplier<List<String>> listSupplier;
+    @Nullable final Supplier<Map<String, String>> drilldownSupplier;
     @Nullable final LongSupplier counterSupplier;
 
     private MetricChart(String id, Type type, @Nullable Supplier<@Nullable String> stringSupplier,
                         @Nullable Supplier<@Nullable Integer> intSupplier,
                         @Nullable Supplier<@Nullable Boolean> boolSupplier,
-                        @Nullable Supplier<List<String>> listSupplier, @Nullable LongSupplier counterSupplier) {
+                        @Nullable Supplier<List<String>> listSupplier,
+                        @Nullable Supplier<Map<String, String>> drilldownSupplier,
+                        @Nullable LongSupplier counterSupplier) {
         this.id = id;
         this.type = type;
         this.stringSupplier = stringSupplier;
         this.intSupplier = intSupplier;
         this.boolSupplier = boolSupplier;
         this.listSupplier = listSupplier;
+        this.drilldownSupplier = drilldownSupplier;
         this.counterSupplier = counterSupplier;
     }
 
@@ -82,7 +89,7 @@ public final class MetricChart {
      */
     public static MetricChart string(String id, Supplier<@Nullable String> supplier) {
         return new MetricChart(checkedId(id), Type.STRING, Objects.requireNonNull(supplier, "supplier"),
-            null, null, null, null);
+            null, null, null, null, null);
     }
 
     /**
@@ -96,7 +103,7 @@ public final class MetricChart {
      */
     public static MetricChart number(String id, Supplier<@Nullable Integer> supplier) {
         return new MetricChart(checkedId(id), Type.NUMBER, null, Objects.requireNonNull(supplier, "supplier"),
-            null, null, null);
+            null, null, null, null);
     }
 
     /**
@@ -110,7 +117,7 @@ public final class MetricChart {
      */
     public static MetricChart bool(String id, Supplier<@Nullable Boolean> supplier) {
         return new MetricChart(checkedId(id), Type.BOOL, null, null, Objects.requireNonNull(supplier, "supplier"),
-            null, null);
+            null, null, null);
     }
 
     /**
@@ -124,6 +131,27 @@ public final class MetricChart {
      */
     public static MetricChart stringList(String id, Supplier<List<String>> supplier) {
         return new MetricChart(checkedId(id), Type.STRING_LIST, null, null, null,
+            Objects.requireNonNull(supplier, "supplier"), null, null);
+    }
+
+    /**
+     * A value under a category, such as each integration's version under its name (bStats DrilldownPie,
+     * FastStats string map metric). Each entry of the map is a category and the one value this server has in
+     * it. The supplier returns an empty map, never null, when there is nothing to report.
+     *
+     * <p>An entry whose category or value is null or empty is left out of the report on both providers. The
+     * other entries are reported in the map's iteration order: to bStats each as its value counted once under
+     * its category, as in the chart data {@code {"values":{"Vault":{"1.7.3":1}}}}, and to FastStats as one
+     * object of category to value under the chart id, as in {@code {"Vault":"1.7.3"}}. When no entry is left,
+     * bStats leaves the chart out of the report and FastStats reports the empty object {@code {}}.
+     *
+     * @param id the chart id, matching {@code ^[a-z0-9_]+$}
+     * @param supplier reads the entries, following the supplier contract of this class
+     * @return the chart
+     * @throws IllegalArgumentException if the id does not match the pattern or is reserved
+     */
+    public static MetricChart drilldown(String id, Supplier<Map<String, String>> supplier) {
+        return new MetricChart(checkedId(id), Type.DRILLDOWN, null, null, null, null,
             Objects.requireNonNull(supplier, "supplier"), null);
     }
 
@@ -142,8 +170,22 @@ public final class MetricChart {
      * @throws IllegalArgumentException if the id does not match the pattern or is reserved
      */
     public static MetricChart counter(String id, LongSupplier total) {
-        return new MetricChart(checkedId(id), Type.COUNTER, null, null, null, null,
+        return new MetricChart(checkedId(id), Type.COUNTER, null, null, null, null, null,
             Objects.requireNonNull(total, "total"));
+    }
+
+    /**
+     * The entries of {@code entries} whose category and value are both non-null and non-empty, in its iteration
+     * order. Both providers report a drilldown chart from this map.
+     */
+    static Map<String, String> reported(Map<String, String> entries) {
+        Map<String, String> kept = new LinkedHashMap<>();
+        entries.forEach((category, value) -> {
+            if (category != null && !category.isEmpty() && value != null && !value.isEmpty()) {
+                kept.put(category, value);
+            }
+        });
+        return kept;
     }
 
     private static String checkedId(String id) {

@@ -6,6 +6,7 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -75,6 +76,55 @@ class BStatsChartsTest {
     }
 
     @Test
+    void aDrilldownChartSendsEachValueOnceUnderItsCategoryInTheSupplierOrder() {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("Vault", "1.7.3");
+        entries.put("Citizens", "2.0.35");
+        entries.put("ItemsAdder", "4.0.10");
+
+        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> entries))))
+            .isEqualTo("{\"chartId\":\"hook_versions\",\"data\":{\"values\":{\"Vault\":{\"1.7.3\":1},"
+                + "\"Citizens\":{\"2.0.35\":1},\"ItemsAdder\":{\"4.0.10\":1}}}}");
+    }
+
+    @Test
+    void aDrilldownEntryWithoutACategoryOrAValueIsLeftOut() {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put(null, "2.0");
+        entries.put("", "2.0");
+        entries.put("LuckPerms", null);
+        entries.put("Nexo", "");
+        entries.put("Vault", "1.7.3");
+
+        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> entries))))
+            .isEqualTo("{\"chartId\":\"hook_versions\",\"data\":{\"values\":{\"Vault\":{\"1.7.3\":1}}}}");
+        assertThat(logged).isEmpty();
+    }
+
+    @Test
+    void anEmptyDrilldownIsLeftOut() {
+        Map<String, String> unreported = new LinkedHashMap<>();
+        unreported.put("LuckPerms", null);
+        unreported.put("", "2.0");
+
+        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", Map::of)))).isNull();
+        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> unreported)))).isNull();
+        assertThat(logged).isEmpty();
+    }
+
+    @Test
+    void drilldownCountsEachReportedValueOnceUnderItsCategory() {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("Vault", "1.7.3");
+        entries.put("Nexo", "");
+        entries.put("Citizens", "2.0.35");
+
+        assertThat(BStatsCharts.drilldown(entries))
+            .containsExactly(Map.entry("Vault", Map.of("1.7.3", 1)), Map.entry("Citizens", Map.of("2.0.35", 1)));
+        assertThat(BStatsCharts.drilldown(Map.of())).isEmpty();
+    }
+
+    @Test
     void aCounterSendsTheIncreaseSinceItsLastReadAndAdvancesOnRead() {
         AtomicLong total = new AtomicLong(5);
         CustomChart chart = BStatsCharts.toChart(MetricChart.counter("events", total::get));
@@ -136,7 +186,10 @@ class BStatsChartsTest {
             MetricChart.stringList("d", () -> {
                 throw new IllegalStateException();
             }),
-            MetricChart.counter("e", () -> {
+            MetricChart.drilldown("e", () -> {
+                throw new IllegalStateException();
+            }),
+            MetricChart.counter("f", () -> {
                 throw new IllegalStateException();
             }));
 

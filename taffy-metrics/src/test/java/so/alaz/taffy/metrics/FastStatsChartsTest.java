@@ -5,7 +5,9 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,15 +24,53 @@ class FastStatsChartsTest {
             MetricChart.number("item_count", () -> 42),
             MetricChart.bool("feature_on", () -> true),
             MetricChart.stringList("hooks", () -> List.of("b", "a", "b")),
+            MetricChart.drilldown("hook_versions", () -> Map.of("Vault", "1.7.3")),
             MetricChart.counter("events", () -> 6L)));
 
         assertThat(factory.metrics).extracting(Metric::getId)
-            .containsExactly("storage_type", "item_count", "feature_on", "hooks", "events");
+            .containsExactly("storage_type", "item_count", "feature_on", "hooks", "hook_versions", "events");
         assertThat(data(0)).isEqualTo("\"sqlite\"");
         assertThat(data(1)).isEqualTo("42");
         assertThat(data(2)).isEqualTo("true");
         assertThat(data(3)).isEqualTo("[\"b\",\"a\",\"b\"]");
-        assertThat(data(4)).isEqualTo("6");
+        assertThat(data(4)).isEqualTo("{\"Vault\":\"1.7.3\"}");
+        assertThat(data(5)).isEqualTo("6");
+    }
+
+    @Test
+    void aDrilldownSendsItsEntriesInTheSupplierOrder() throws Exception {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("Vault", "1.7.3");
+        entries.put("Citizens", "2.0.35");
+        entries.put("ItemsAdder", "4.0.10");
+        factory.add(List.of(MetricChart.drilldown("hook_versions", () -> entries)));
+
+        assertThat(data(0)).isEqualTo("{\"Vault\":\"1.7.3\",\"Citizens\":\"2.0.35\",\"ItemsAdder\":\"4.0.10\"}");
+    }
+
+    @Test
+    void aDrilldownEntryWithoutACategoryOrAValueIsLeftOut() throws Exception {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put(null, "2.0");
+        entries.put("", "2.0");
+        entries.put("LuckPerms", null);
+        entries.put("Nexo", "");
+        entries.put("Vault", "1.7.3");
+        factory.add(List.of(MetricChart.drilldown("hook_versions", () -> entries)));
+
+        assertThat(data(0)).isEqualTo("{\"Vault\":\"1.7.3\"}");
+    }
+
+    @Test
+    void anEmptyDrilldownSendsAnEmptyObject() throws Exception {
+        Map<String, String> unreported = new LinkedHashMap<>();
+        unreported.put("LuckPerms", null);
+        factory.add(List.of(
+            MetricChart.drilldown("hook_versions", Map::of),
+            MetricChart.drilldown("hook_states", () -> unreported)));
+
+        assertThat(data(0)).isEqualTo("{}");
+        assertThat(data(1)).isEqualTo("{}");
     }
 
     @Test
@@ -55,6 +95,15 @@ class FastStatsChartsTest {
     @Test
     void aThrowingSupplierThrowsFromTheMetricRead() {
         factory.add(List.of(MetricChart.number("item_count", () -> {
+            throw new IllegalStateException("broken");
+        })));
+
+        assertThatIllegalStateException().isThrownBy(() -> factory.metrics.getFirst().getData()).withMessage("broken");
+    }
+
+    @Test
+    void aThrowingDrilldownSupplierThrowsFromTheMetricRead() {
+        factory.add(List.of(MetricChart.drilldown("hook_versions", () -> {
             throw new IllegalStateException("broken");
         })));
 

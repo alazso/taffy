@@ -58,6 +58,7 @@ final class FastStatsCharts {
             case NUMBER -> Metric.number(chart.id, () -> chart.intSupplier.get());
             case BOOL -> Metric.bool(chart.id, () -> chart.boolSupplier.get());
             case STRING_LIST -> Metric.stringArray(chart.id, () -> chart.listSupplier.get().toArray(String[]::new));
+            case DRILLDOWN -> Metric.stringMap(chart.id, () -> MetricChart.reported(chart.drilldownSupplier.get()));
             case COUNTER -> {
                 // FastStats also runs every supplier when it assembles an error report, on a separate task, so
                 // a read must not advance the mark: it moves only when onFlush reports an accepted submission.
