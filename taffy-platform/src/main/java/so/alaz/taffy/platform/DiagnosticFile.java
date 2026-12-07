@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
@@ -23,8 +24,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
@@ -46,37 +49,44 @@ import java.util.stream.Stream;
  * }</pre>
  *
  * <p>The file is {@code diagnostics/diagnostics-<yyyy-MM-dd-HH-mm-ss>.txt} in the plugin's data folder, named for
- * the server's local time when it is written. When a file of that name exists, {@code -2} is added before
- * {@code .txt}, or {@code -3} and so on when that one exists too. The folder is created when it is missing. The file
- * is UTF-8 with a {@code \n} after each line, and holds, in this order:
+ * the server's local time when it is written. When an entry of that name, or of the temporary name below, exists,
+ * {@code -2} is added before {@code .txt}, or {@code -3} and so on, the first number for which neither exists. A
+ * write also takes a number above that of each earlier write to the folder in the same second, the name without a
+ * number counting as 1, so no two writes take the same name, also when the retention below has deleted the file of
+ * an earlier one. The folder is created when it is missing. The file is UTF-8 with a {@code \n} after each line,
+ * and holds, in this order:
  * <ol>
  *   <li>the line {@code Diagnostics of <plugin> <version> at <yyyy-MM-dd HH:mm:ss> <offset>}, with the name of the
  *       plugin, the version of its {@link Plugin#getPluginMeta()} and the server's local time and its offset from
  *       UTC, such as {@code +01:00};</li>
  *   <li>the lines of {@link DiagnosticReport#plainText()};</li>
  *   <li>for each config file, in the order it was added, the line {@code Config <path>} and the file's text as
- *       {@link Redaction#hide} returns it, which reads the whole text at once, so the items of a YAML list below a
- *       secret key are hidden with it. Each line of the text follows behind two spaces, and an empty line stays
- *       empty. The path is the file's path inside the plugin's data folder, with {@code /} between its names, such
- *       as {@code lang/en.yml}, and the file's name alone for a file outside it, so the file holds no absolute path.
- *       A file of more than {@value #MAX_CONFIG_BYTES} bytes is cut to its first {@value #MAX_CONFIG_BYTES} bytes,
- *       less the bytes of a character the cut would split, and its text is followed by the line
- *       {@code cut after the first 256 KiB} behind two spaces. A byte order mark at the start of the file is left
- *       out. A file that cannot be read, or that is not UTF-8, has the one line
- *       {@code could not be read: <exception class>} behind two spaces instead of its text;</li>
+ *       {@link Redaction#hide} returns it, which reads the whole text at once, so the items of a YAML list, the text
+ *       of a block scalar and the keys of a section below a secret key are hidden with it. Each line of the text
+ *       follows behind two spaces, and an empty line stays empty. The path is the file's path inside the plugin's
+ *       data folder, with {@code /} between its names, such as {@code lang/en.yml}, and the file's name alone for a
+ *       file outside it, so the file holds no absolute path. A file of more than {@value #MAX_CONFIG_BYTES} bytes is
+ *       cut to its first {@value #MAX_CONFIG_BYTES} bytes, less the bytes of a character the cut would split, and
+ *       its text is followed by the line {@code cut after the first 256 KiB} behind two spaces. A byte order mark at
+ *       the start of the file is left out. A file that cannot be read, or whose bytes before the cut are not UTF-8,
+ *       has the one line {@code could not be read: <exception class>} behind two spaces instead of its text. The
+ *       bytes from the cut on, those of a character the cut splits included, are not checked;</li>
  *   <li>when a {@link RecentLog} was given, the line {@code Recent log} and each of its entries, the oldest first,
  *       or the line {@code none} behind two spaces when it holds none. The first line of an entry follows behind
- *       two spaces and each further line behind four. Each entry is passed whole through {@link Redaction#hide},
- *       except the time at its start, which {@link Redaction#hide} would read as an IPv6 address.</li>
+ *       two spaces and each further line behind four, and an empty line stays empty. Each entry is passed whole
+ *       through {@link Redaction#hide}, except the time at its start, which {@link Redaction#hide} would read as an
+ *       IPv6 address.</li>
  * </ol>
  *
- * <p>The file is written to a temporary file of its name followed by {@code .tmp} in the same folder and moved into
- * place in one step where the file system can, and in a plain move where it cannot, so a file of the name pattern is
- * always complete. After each write, the newest {@value #KEPT_FILES} files whose names start with
- * {@code diagnostics-} and end in {@code .txt} are kept, by the time each was last modified and with the file just
- * written among them, and the older ones are deleted. Any other file in the folder is left alone. A file that cannot
- * be deleted stays, and the write still succeeds. Two writes at once never take the same name: one write names,
- * moves and prunes its file before the next begins to.
+ * <p>The file is written to a new temporary file in the same folder, whose name is the file's name followed by
+ * {@code .tmp}, its bytes are forced to the storage device, and it is moved into place in one step where the file
+ * system can, and in a plain move where it cannot. Where the move is one step, the file is never seen in part under
+ * its name, also after a power loss. A write that fails after creating its temporary file deletes it, and a failure
+ * to delete it is added to the write's failure as a suppressed exception. After each write, the newest
+ * {@value #KEPT_FILES} files whose names start with {@code diagnostics-} and end in {@code .txt} are kept, by the
+ * time each was last modified and with the file just written among them, and the older ones are deleted. Any other
+ * entry in the folder is left alone. A file that cannot be deleted stays, and the write still succeeds. One write
+ * names, writes, moves and prunes its file before the next begins to.
  *
  * <p>{@link Redaction#hide} is no proof that nothing personal is left in the file: a player name in a log line or a
  * value under a key that holds no secret word stays. The server owner reads the file before sharing it.
@@ -108,6 +118,9 @@ public final class DiagnosticFile {
     private static final Pattern ENTRY_TIME = Pattern.compile("\\d{2}:\\d{2}:\\d{2} ");
 
     private static final Object WRITING = new Object();
+
+    /** The stamp and number of the last name a write took in each folder. Guarded by {@link #WRITING}. */
+    private static final Map<Path, Taken> TAKEN = new HashMap<>();
 
     private final Plugin plugin;
     private final DiagnosticReport report;
@@ -248,10 +261,18 @@ public final class DiagnosticFile {
         Files.createDirectories(folder);
         synchronized (WRITING) {
             Path target = free(folder, STAMP.format(now));
-            Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
-            Files.deleteIfExists(temporary);
+            Path temporary = temporary(target);
+            FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             try {
-                Files.write(temporary, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                try (channel) {
+                    ByteBuffer bytes = ByteBuffer.wrap(content);
+                    while (bytes.hasRemaining()) {
+                        channel.write(bytes);
+                    }
+                    // The bytes reach the device before the rename, so a power loss after it cannot leave an empty
+                    // file.
+                    channel.force(true);
+                }
                 try {
                     Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException unsupported) {
@@ -361,13 +382,33 @@ public final class DiagnosticFile {
         return new Text(decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded, cut);
     }
 
-    /** The first name of the pattern for {@code stamp} that no entry in {@code folder} has. */
+    private record Taken(String stamp, int number) {
+    }
+
+    /**
+     * Takes the first name of the pattern for {@code stamp} above the last one taken in {@code folder} for it, for
+     * which no entry in {@code folder} has the name or its temporary name. Called while holding {@link #WRITING}.
+     */
     private static Path free(Path folder, String stamp) {
-        Path target = folder.resolve(PREFIX + stamp + SUFFIX);
-        for (int n = 2; Files.exists(target, LinkOption.NOFOLLOW_LINKS); n++) {
-            target = folder.resolve(PREFIX + stamp + "-" + n + SUFFIX);
+        Taken last = TAKEN.get(folder);
+        int number = last != null && last.stamp().equals(stamp) ? last.number() + 1 : 1;
+        Path target = name(folder, stamp, number);
+        while (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+            || Files.exists(temporary(target), LinkOption.NOFOLLOW_LINKS)) {
+            number++;
+            target = name(folder, stamp, number);
         }
+        TAKEN.put(folder, new Taken(stamp, number));
         return target;
+    }
+
+    /** The name of the pattern for {@code stamp} with {@code number}, which has no number when it is 1. */
+    private static Path name(Path folder, String stamp, int number) {
+        return folder.resolve(PREFIX + stamp + (number == 1 ? "" : "-" + number) + SUFFIX);
+    }
+
+    private static Path temporary(Path target) {
+        return target.resolveSibling(target.getFileName() + ".tmp");
     }
 
     private record Kept(Path path, long modified) {

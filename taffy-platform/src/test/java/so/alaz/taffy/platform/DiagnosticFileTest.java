@@ -252,19 +252,92 @@ final class DiagnosticFileTest {
     }
 
     @Test
+    void anEmptySecretKeyHidesNothingOnTheLineBelowIt() throws Exception {
+        String text = String.join("\n",
+            "mysql:",
+            "  password:",
+            "  username: root",
+            "api:",
+            "  token:",
+            "  secret: s3cr3t-value",
+            "");
+        Path config = config("database.yml", text);
+
+        Path file = write(builder().config(config));
+
+        assertThat(added(file)).containsExactly(
+            "Config database.yml",
+            "  mysql:",
+            "    password:",
+            "    username: root",
+            "  api:",
+            "    token:",
+            "    secret: [redacted]");
+    }
+
+    @Test
+    void aBlockScalarOrASectionBelowASecretKeyIsHiddenAcrossItsLines() throws Exception {
+        String text = String.join("\n",
+            "jwt:",
+            "  private-key: |",
+            "    -----BEGIN PRIVATE KEY-----",
+            "    MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7",
+            "",
+            "    -----END PRIVATE KEY-----",
+            "  issuer: shop",
+            "database:",
+            "  password: >-",
+            "    hunter2hunter2",
+            "  token:",
+            "    value: s3cr3tvalue",
+            "  port: 3306",
+            "bots:",
+            "  - secret:",
+            "      value: s3cr3tvalue",
+            "    name: main",
+            "");
+        Path config = config("secrets.yml", text);
+
+        Path file = write(builder().config(config));
+
+        assertThat(added(file)).containsExactly(
+            "Config secrets.yml",
+            "  jwt:",
+            "    private-key: |",
+            "      [redacted]",
+            "    issuer: shop",
+            "  database:",
+            "    password: >-",
+            "      [redacted]",
+            "    token:",
+            "      [redacted]",
+            "    port: 3306",
+            "  bots:",
+            "    - secret:",
+            "        [redacted]",
+            "      name: main");
+    }
+
+    @Test
     void aConfigFileOverTheLimitIsCutWithoutSplittingACharacter() throws Exception {
         int limit = DiagnosticFile.MAX_CONFIG_BYTES;
         Path over = config("over.yml", "x".repeat(limit - 1) + "é" + "tail\n");
         Path exact = config("exact.yml", "y".repeat(limit));
+        byte[] late = ("z".repeat(limit) + "!").getBytes(StandardCharsets.UTF_8);
+        late[limit] = (byte) 0xFF;
+        Path invalidAfterTheCut = config("late.yml", late);
 
-        Path file = write(builder().config(over).config(exact));
+        Path file = write(builder().config(over).config(exact).config(invalidAfterTheCut));
 
         assertThat(added(file)).containsExactly(
             "Config over.yml",
             "  " + "x".repeat(limit - 1),
             "  cut after the first 256 KiB",
             "Config exact.yml",
-            "  " + "y".repeat(limit));
+            "  " + "y".repeat(limit),
+            "Config late.yml",
+            "  " + "z".repeat(limit),
+            "  cut after the first 256 KiB");
     }
 
     @Test
@@ -307,6 +380,38 @@ final class DiagnosticFileTest {
         assertThat(lines(file)).containsExactlyElementsOf(withReport());
         assertThat(folder.resolve(NAME)).hasContent("first");
         assertThat(folder.resolve("diagnostics-2026-12-07-14-02-03-2.txt")).hasContent("second");
+    }
+
+    @Test
+    void aLeftoverTemporaryFileIsLeftAloneAndItsNameSkipped() throws Exception {
+        Files.createDirectories(folder);
+        Path leftover = Files.writeString(folder.resolve(NAME + ".tmp"), "someone else's");
+        Path directory = Files.createDirectories(folder.resolve("diagnostics-2026-12-07-14-02-03-2.txt.tmp"));
+        Files.writeString(directory.resolve("inside"), "kept");
+
+        Path file = write(builder());
+
+        assertThat(file.getFileName()).hasToString("diagnostics-2026-12-07-14-02-03-3.txt");
+        assertThat(lines(file)).containsExactlyElementsOf(withReport());
+        assertThat(leftover).hasContent("someone else's");
+        assertThat(directory.resolve("inside")).hasContent("kept");
+        assertThat(diagnosticsFiles()).containsExactlyInAnyOrder(
+            NAME + ".tmp", "diagnostics-2026-12-07-14-02-03-2.txt.tmp", "diagnostics-2026-12-07-14-02-03-3.txt");
+    }
+
+    @Test
+    void moreWritesInOneSecondThanAreKeptNeverTakeTheSameName() throws Exception {
+        List<Path> written = new ArrayList<>();
+        for (int i = 0; i < DiagnosticFile.KEPT_FILES + 3; i++) {
+            written.add(write(builder()));
+        }
+
+        assertThat(written).doesNotHaveDuplicates();
+        assertThat(written.getLast().getFileName())
+            .hasToString("diagnostics-2026-12-07-14-02-03-" + (DiagnosticFile.KEPT_FILES + 3) + ".txt");
+        assertThat(diagnosticsFiles()).hasSize(DiagnosticFile.KEPT_FILES);
+        assertThat(written.stream().map(path -> path.getFileName().toString()).toList())
+            .containsAll(diagnosticsFiles());
     }
 
     @Test
