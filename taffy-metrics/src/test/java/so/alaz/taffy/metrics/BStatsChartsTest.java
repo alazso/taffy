@@ -95,9 +95,10 @@ class BStatsChartsTest {
         entries.put("LuckPerms", null);
         entries.put("Nexo", "");
         entries.put("Vault", "1.7.3");
+        CustomChart chart = BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> entries));
 
-        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> entries))))
-            .isEqualTo("{\"chartId\":\"hook_versions\",\"data\":{\"values\":{\"Vault\":{\"1.7.3\":1}}}}");
+        assertThat(chart.getRequestJsonObject((message, error) -> logged.add(error), true))
+            .hasToString("{\"chartId\":\"hook_versions\",\"data\":{\"values\":{\"Vault\":{\"1.7.3\":1}}}}");
         assertThat(logged).isEmpty();
     }
 
@@ -106,9 +107,11 @@ class BStatsChartsTest {
         Map<String, String> unreported = new LinkedHashMap<>();
         unreported.put("LuckPerms", null);
         unreported.put("", "2.0");
+        CustomChart empty = BStatsCharts.toChart(MetricChart.drilldown("hook_versions", Map::of));
+        CustomChart nothingReported = BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> unreported));
 
-        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", Map::of)))).isNull();
-        assertThat(read(BStatsCharts.toChart(MetricChart.drilldown("hook_versions", () -> unreported)))).isNull();
+        assertThat(empty.getRequestJsonObject((message, error) -> logged.add(error), true)).isNull();
+        assertThat(nothingReported.getRequestJsonObject((message, error) -> logged.add(error), true)).isNull();
         assertThat(logged).isEmpty();
     }
 
