@@ -123,6 +123,10 @@ final class HookStatusTest {
     void theSummaryOfOneStatusHasNoSeparator() {
         assertThat(HookStatus.summary("Economy", List.of(new HookStatus("Vault", HookState.FAILED, "1.7", null))))
             .isEqualTo("Economy: Vault 1.7 could not be hooked.");
+    }
+
+    @Test
+    void theSummaryMatchesTheJavadocExample() {
         assertThat(HookStatus.summary("Economy", List.of(new HookStatus("Vault", HookState.ON, "1.7.3", null),
             new HookStatus("PlayerPoints", HookState.NOT_INSTALLED, null, null))))
             .isEqualTo("Economy: Vault on; PlayerPoints not installed.");
