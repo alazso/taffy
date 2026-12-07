@@ -177,8 +177,12 @@
  * for the log, such as {@code Economy: Vault on; PlayerPoints not installed.}, and never includes a reason.
  * {@link so.alaz.taffy.hooks.HookStatus#active(java.util.Collection)} names the integrations that are on or still
  * loading their items, for a chart such as {@code MetricChart.stringList} of {@code taffy-metrics}. A chart whose
- * supplier reads the statuses again on each call, and the result of the latest Vault economy lookup, follows a
- * plugin that is disabled or enabled after detection and an economy that registers later.
+ * supplier reads the statuses again on each call shows each status as it is read: it follows an integration that was
+ * on at detection while its plugin is disabled and enabled again, but an integration whose plugin was not enabled
+ * at detection stays {@link so.alaz.taffy.hooks.HookState#NOT_ENABLED} until the plugin detects again. An economy
+ * that registers later shows only when the economy is looked up again, as from an
+ * {@link so.alaz.taffy.hooks.EconomyWatcher} or in a {@link so.alaz.taffy.hooks.VaultWatch}, and the supplier
+ * reads the latest result.
  *
  * <h2>Failures</h2>
  *

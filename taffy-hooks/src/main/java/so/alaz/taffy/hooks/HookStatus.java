@@ -121,8 +121,9 @@ public record HookStatus(String plugin, HookState state, @Nullable String versio
      * kept once, where it first occurs. It is meant for a chart of the integrations that work, such as
      * {@code MetricChart.stringList("integrations_active", () -> HookStatus.active(statuses()))} of
      * {@code taffy-metrics}, where {@code statuses()} is the plugin's own method that reads every status again. The
-     * values are plugin names, which in the statuses this module gives are constants, the names the integration
-     * plugins are installed under, such as {@code Vault} or {@code ItemsAdder}, so they hold no personal data.
+     * values are plugin names, which in the statuses this module gives are constants of this module that name each
+     * integration, such as {@code Vault}, {@code VaultUnlocked} or {@code ItemsAdder}, so they hold no personal
+     * data.
      *
      * <p>May be called from any thread, with a collection that no other thread changes during the call.
      *
