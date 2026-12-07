@@ -567,6 +567,48 @@ class AnonymizersTest {
     }
 
     @Test
+    void aSecretKeyThatEndsItsLineTakesNoValueFromTheLineBelowIt() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "api:\n  token:\n  secret: s3cr3t-value\n  password:\n  api-key: abc123xyz"))
+            .isEqualTo("api:\n  token:\n  secret: [redacted]\n  password:\n  api-key: [redacted]");
+        assertThat(apply(SECRET_KEY, "mysql:\n  password:\n  username: root\n  host: localhost"))
+            .isEqualTo("mysql:\n  password:\n  username: root\n  host: localhost");
+        assertThat(apply(SECRET_KEY, "rcon.password=\nrcon.port=25575")).isEqualTo("rcon.password=\nrcon.port=25575");
+        assertThat(apply(SECRET_KEY, "- token:\n  name: main")).isEqualTo("- token:\n  name: main");
+        assertThat(apply(SECRET_KEY, "Invalid token:\nexpected ;")).isEqualTo("Invalid token:\nexpected ;");
+        assertThat(sent("token:\nsecret: s3cr3t-value")).isEqualTo("token:\nsecret: [redacted]");
+    }
+
+    @Test
+    void theBlockScalarOrTheSectionBelowASecretKeyIsRedactedAsOneValue() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "jwt:\n  private-key: |\n    -----BEGIN PRIVATE KEY-----\n    MIIEvQIBADANBg\n\n"
+            + "    -----END PRIVATE KEY-----\n  issuer: shop"))
+            .isEqualTo("jwt:\n  private-key: |\n    [redacted]\n  issuer: shop");
+        assertThat(apply(SECRET_KEY, "password: >-\n  hunter2\n  hunter3\nport: 3306"))
+            .isEqualTo("password: >-\n  [redacted]\nport: 3306");
+        assertThat(apply(SECRET_KEY, "\"secret\": |2-\n   abc123\nport: 3306"))
+            .isEqualTo("\"secret\": |2-\n   [redacted]\nport: 3306");
+        assertThat(apply(SECRET_KEY, "token: # the bot token\n  value: abc\n  guild: 1\n\nnext: 1"))
+            .isEqualTo("token: # the bot token\n  [redacted]\n\nnext: 1");
+        assertThat(apply(SECRET_KEY, "tokens-per-player:\n\n  vip: 5\n\n  default: 3\nnext: 1"))
+            .isEqualTo("tokens-per-player:\n\n  [redacted]\nnext: 1");
+        assertThat(apply(SECRET_KEY, "token:\r\n  value: abc\r\nport: 1\r\n"))
+            .isEqualTo("token:\r\n  [redacted]\nport: 1\r\n");
+        assertThat(sent("discord:\n  token:\n    value: s3cr3tvalue\n  guild: 1"))
+            .isEqualTo("discord:\n  token:\n    [redacted]\n  guild: 1");
+        assertThat(sent("private-key: |\n  MIIEvQIBADANBg")).doesNotContain("MIIEvQIBADANBg");
+    }
+
+    @Test
+    void theBlockBelowTheSecretKeyOfAListItemEndsAtTheNextKeyOfTheItem() {
+        assertThat(apply(SECRET_KEY, "bots:\n  - token: |\n      abc123\n    url: x\n  - name: y"))
+            .isEqualTo("bots:\n  - token: |\n      [redacted]\n    url: x\n  - name: y");
+        assertThat(apply(SECRET_KEY, "-  secret:\n     a: 1\n   next: 2"))
+            .isEqualTo("-  secret:\n     [redacted]\n   next: 2");
+        assertThat(apply(SECRET_KEY, "- tokens:\n  - abc123\n  - def456\nnext: 1"))
+            .isEqualTo("- tokens:\n  [redacted]\nnext: 1");
+    }
+
+    @Test
     void aSecretWordWithoutAValueIsLeftAsWritten() {
         assertThat(apply(SECRET_KEY, "Access denied for user (using password: YES)"))
             .isEqualTo("Access denied for user (using password: YES)");
@@ -1318,6 +1360,8 @@ class AnonymizersTest {
         "select a from the ", "delete from the ", "from the join ", "from the a set ", "tokens:\n- a\n\n",
         "tokens:\n- a\n#\n", "\"pass\": ", "pass=>", "pass=1", "Authorization=[Basic ", "Authorization: Basic a ",
         "/a/a to ", "\\\\a.b$\\",
+        "token:\n ", " token:\n", "token:\n\n", "token: |\n", "- token:\n", "-  token:\n   ", "token: #\n",
+        " token:\n\n  ", "#token:\n\n", "password:\n", "tokens:\n\n- ",
     })
     void aLongAdversarialTextIsAnonymizedQuickly(String unit) {
         String text = unit.repeat(100_000 / unit.length() + 1);

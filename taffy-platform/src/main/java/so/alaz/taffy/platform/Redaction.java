@@ -45,21 +45,30 @@ import java.util.regex.Pattern;
  *       case letter, such as {@code dbPass=}. Such a key in quotes is a key before a {@code :} too, as in
  *       {@code "db_pass": "x"}, and its value of 1 to 3 digits stays before either sign, so
  *       {@code pass=3 fail=2} reads as written. A {@code =>} counts as the {@code =}. The value is one word or a
- *       quoted text. It is the rest of the line when a key that ends in {@code password}, {@code passwd},
- *       {@code pwd} or {@code passphrase} starts its line with up to 64 characters before that word, also after
- *       the {@code -} of a list item, and the value starts with no quote, as in {@code password: my pass word}.
- *       A value that starts with {@code -} and a space is a list: it is the rest of that line and every
- *       following line that starts with {@code -} and a space, also past blank lines and lines that hold only a
- *       {@code #} comment, so the items below {@code tokens:} are hidden as one value. The value {@code YES} or
- *       {@code NO} stays, so {@code (using password: YES)} reads as the driver wrote it. The plain word
- *       {@code token}, {@code tokens}, {@code secret} or {@code secrets} before a {@code :} is no key when a
- *       letter, a digit or a {@code _} and whitespace come before it, so {@code Invalid token: expected ;}
- *       stays. It is a key when it is quoted, when it starts its line, also after the {@code -} of a list item,
- *       after any other character and up to 8 spaces or tabs, as in {@code Loaded {token: abc}},
- *       {@code login failed, token: abc} or {@code discord: token: abc}, and when its value has 6 or more
- *       characters with a digit among the first 65, as in {@code Bot token: abc123}. Such a word is a key before a
- *       {@code =}, and so is a longer name around it before either sign, such as {@code bot-token},
- *       {@code discord.token}, {@code tokenValue} or {@code secretKey};</li>
+ *       quoted text on the key's line. It is the rest of the line when a key that ends in {@code password},
+ *       {@code passwd}, {@code pwd} or {@code passphrase} starts its line with up to 64 characters before that
+ *       word, also after the {@code -} of a list item, and the value starts with no quote, as in
+ *       {@code password: my pass word}. A value that starts with {@code -} and a space is a list: it is the rest
+ *       of that line and every following line that starts with {@code -} and a space, also past blank lines and
+ *       lines that hold only a {@code #} comment. The list may also start on a line below the key when only blank
+ *       lines stand between them, so the items below {@code tokens:} are hidden as one value. A key that starts
+ *       its line, also in quotes and after the {@code -} of a list item, with up to 64 letters, digits, {@code _},
+ *       {@code .} and {@code -} before one of the words of the first sentence but {@code pass} and up to 20 after
+ *       it, and whose {@code :} only a {@code |} or {@code >} with up to two of {@code 1} to {@code 9}, {@code +}
+ *       and {@code -}, a {@code #} comment or nothing follows on its line, has as its value the lines below it
+ *       that are indented deeper than the key, also past blank lines: the text of a YAML block scalar, as below
+ *       {@code private-key: |}, or a section, as below {@code token:}. That value is hidden as one from the first
+ *       character of its first line to the end of its last. Any other key that ends its line has no value, and
+ *       the line below it is read on its own, so an empty {@code password:} above {@code username: root} hides
+ *       nothing. The value {@code YES} or {@code NO} on the key's line stays, so {@code (using password: YES)}
+ *       reads as the driver wrote it. The plain word {@code token}, {@code tokens}, {@code secret} or
+ *       {@code secrets} before a {@code :} is no key when a letter, a digit or a {@code _} and whitespace come
+ *       before it, so {@code Invalid token: expected ;} stays. It is a key when it is quoted, when it starts its
+ *       line, also after the {@code -} of a list item, after any other character and up to 8 spaces or tabs, as
+ *       in {@code Loaded {token: abc}}, {@code login failed, token: abc} or {@code discord: token: abc}, and when
+ *       its value has 6 or more characters with a digit among the first 65, as in {@code Bot token: abc123}. Such
+ *       a word is a key before a {@code =}, and so is a longer name around it before either sign, such as
+ *       {@code bot-token}, {@code discord.token}, {@code tokenValue} or {@code secretKey};</li>
  *   <li>an SQL statement that starts with {@code SELECT ... FROM}, {@code INSERT INTO} (also with
  *       {@code IGNORE} or {@code OR} and a word between the two), {@code UPDATE ... SET},
  *       {@code DELETE FROM}, {@code REPLACE INTO}, {@code MERGE INTO}, {@code CREATE TABLE},
@@ -200,6 +209,14 @@ public final class Redaction {
 
     private static final String SPACED_SECRET_NAMES = "password|passwd|pwd|passphrase";
 
+    /**
+     * The rest of a line that a secret key starts, after its indentation, when the key's value is the block of
+     * deeper lines below it, with the line break and the blank lines before that block.
+     */
+    private static final String BLOCK_KEY = "[\"']?[\\w.-]{0,64}?(?:" + SECRET_NAMES + "|" + SECRET_WORDS
+        + ")[\\w.-]{0,20}[\"']?[ \\t]*+:[ \\t]*+(?:[|>][1-9+-]{0,2}[ \\t]*+)?(?:#[^\\n]*+)?"
+        + "\\r?\\n(?:[ \\t]*+\\r?\\n)*+";
+
     private static final String DETERMINERS = "(?:the|an|this|that|these|those|your|my|our|their)(?=[ \\t]+[a-z])"
         + "(?!(?:(?!\\b(?:select|insert|update|delete|replace|merge|create|alter|drop)\\b)[\\s\\S]){0,200}?"
         + "(?:--|/\\*|\\b(?:where\\b|values\\s*\\(|default\\s+values\\b|returning\\b|(?:order|group)\\s+by\\b"
@@ -248,7 +265,9 @@ public final class Redaction {
         new Rule("'[^'\\s]*'@'[^'\\s]*'", "[user hidden]@[host hidden]"),
         new Rule("(?i)(\\b(?:user|role)\\s+)\"[^\"\\s]{1,64}\"", "$1[user hidden]"),
         new Rule("([?&](?:api_?key|token|secret)=)[^&\\s]+", "$1[redacted]"),
-        new Rule("(?im)(^[ \\t]*(?:-[ \\t]+)?[\"']?[\\w.-]{0,64}?(?:" + SPACED_SECRET_NAMES + ")[\"']?[ \\t]*(?::|=>?+)"
+        new Rule("(?im)(^([ \\t]*+)" + BLOCK_KEY + "\\2[ \\t]++)" + deeperLines("\\2")
+            + "|(^([ \\t]*+)-([ \\t]++)" + BLOCK_KEY + "\\4[ \\t]\\5[ \\t]++)" + deeperLines("\\4[ \\t]\\5")
+            + "|(^[ \\t]*(?:-[ \\t]+)?[\"']?[\\w.-]{0,64}?(?:" + SPACED_SECRET_NAMES + ")[\"']?[ \\t]*(?::|=>?+)"
             + "[ \\t]*+)(?!(?:yes|no)\\b)(?![\"'])[^\\n]+"
             + "|((?:(?:" + SECRET_NAMES + "|" + SECRET_WORDS + ")[\\w-]{0,20}[\"']?\\s*=>?+"
             + "|" + PASS_KEY + "[\"']?\\s*=>?+" + NO_COUNT
@@ -259,10 +278,11 @@ public final class Redaction {
             + "|[\"'](?:" + SECRET_WORDS + ")s?[\"']\\s*:"
             + "|^[ \\t]*(?:-[ \\t]+)?(?:" + SECRET_WORDS + ")s?\\s*:"
             + "|(?<=[^\\w\\s][ \\t]{0,8})(?:" + SECRET_WORDS + ")s?\\s*:"
-            + "|(?:" + SECRET_WORDS + ")s?:(?=[ \\t]{0,8}[\"']?(?=[^\\s\"'&,;)]{6})[^\\s\"'&,;)\\d]{0,64}\\d))\\s*)"
+            + "|(?:" + SECRET_WORDS + ")s?:(?=[ \\t]{0,8}[\"']?(?=[^\\s\"'&,;)]{6})[^\\s\"'&,;)\\d]{0,64}\\d))"
+            + "[ \\t]*+(?:\\r?\\n(?:[ \\t]*+\\r?\\n)*+[ \\t]*+(?=-[ \\t]))?)"
             + "(?!(?:yes|no)\\b)(?:-[ \\t]+[^\\n]*+"
             + "(?:\\n(?:[ \\t]*+(?:#[^\\n]*+|\\r)?\\n)*+[ \\t]*+-[ \\t]++[^\\n]*+)*+"
-            + "|\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"'&,;)]+)", "$1$2[redacted]"),
+            + "|\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"'&,;)]+)", "$1$3$6$7[redacted]"),
         new Rule("(?i)\\b(?:SELECT\\s(?!(?:[a-z]+\\s){1,8}FROM\\s" + DETERMINERS + ")[^\\n]{0,200}?\\sFROM\\s"
             + "|(?:INSERT\\s+(?:OR\\s+\\w+\\s+|IGNORE\\s+)?INTO|DELETE\\s+FROM|REPLACE\\s+INTO|MERGE\\s+INTO)\\s"
             + "(?!" + DETERMINERS + ")"
@@ -303,6 +323,15 @@ public final class Redaction {
         "(?i)(?<![\\w:.])(?=[0-9a-f:]{0,39}[0-9a-f])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\\w:])");
 
     private Redaction() {
+    }
+
+    /**
+     * The rest of the first line of a block and each further line that {@code indent} and a space or tab start,
+     * also past blank lines, where {@code indent} is the expression that matches the indentation of the block's
+     * key.
+     */
+    private static String deeperLines(String indent) {
+        return "[^\\n]*+(?:\\r?\\n(?:[ \\t]*+\\r?\\n)*+" + indent + "[ \\t]++[^\\n]*+)*+";
     }
 
     /**
