@@ -1,0 +1,488 @@
+package so.alaz.taffy.platform;
+
+import io.papermc.paper.plugin.configuration.PluginMeta;
+import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Server;
+import org.bukkit.plugin.Plugin;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import so.alaz.taffy.platform.DiagnosticReport.Line;
+
+import java.io.IOException;
+import java.nio.charset.MalformedInputException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+final class DiagnosticFileTest {
+
+    private static final Clock CLOCK =
+        Clock.fixed(Instant.parse("2026-12-07T01:02:03Z"), ZoneId.of("Pacific/Auckland"));
+
+    private static final String NAME = "diagnostics-2026-12-07-14-02-03.txt";
+
+    private static final String HEADER = "Diagnostics of Shop 1.4.0 at 2026-12-07 14:02:03 +13:00";
+
+    private static final List<String> REPORT = List.of(
+        "Server",
+        "  Plugin: Shop 1.4.0",
+        "  Server: Paper 26.3",
+        "  Java: " + Runtime.version(),
+        "  Scheduler: Paper",
+        "Storage",
+        "  Database: SQLite");
+
+    private static final Instant LOGGED = Instant.parse("2026-12-07T01:00:00Z");
+
+    @TempDir
+    Path temp;
+
+    private final Plugin plugin = mock(Plugin.class);
+    private final Server server = mock(Server.class);
+    private final AsyncScheduler asyncScheduler = mock(AsyncScheduler.class);
+    private final ScheduledTask scheduled = mock(ScheduledTask.class);
+    private final List<Consumer<ScheduledTask>> queued = new CopyOnWriteArrayList<>();
+    private final Logger logger = Logger.getAnonymousLogger();
+    private Path dataFolder;
+    private Path folder;
+    private Scheduler scheduler;
+
+    @BeforeEach
+    void setUp() {
+        dataFolder = temp.resolve("plugins").resolve("Shop");
+        folder = dataFolder.toAbsolutePath().resolve(DiagnosticFile.FOLDER);
+        logger.setUseParentHandlers(false);
+        PluginMeta meta = mock(PluginMeta.class);
+        when(plugin.getName()).thenReturn("Shop");
+        when(plugin.getPluginMeta()).thenReturn(meta);
+        when(meta.getVersion()).thenReturn("1.4.0");
+        when(plugin.getServer()).thenReturn(server);
+        when(plugin.getLogger()).thenReturn(logger);
+        when(plugin.getDataFolder()).thenReturn(dataFolder.toFile());
+        when(plugin.isEnabled()).thenReturn(true);
+        when(server.getName()).thenReturn("Paper");
+        when(server.getMinecraftVersion()).thenReturn("26.3");
+        when(server.getAsyncScheduler()).thenReturn(asyncScheduler);
+        when(asyncScheduler.runNow(eq(plugin), any())).thenAnswer(invocation -> {
+            queued.add(invocation.getArgument(1));
+            return scheduled;
+        });
+        scheduler = new Scheduler(plugin, new ErrorReports());
+    }
+
+    private DiagnosticFile.Builder builder() {
+        DiagnosticReport report = DiagnosticReport.builder(plugin, Scheduler.Mode.PAPER)
+            .section("Storage", List.of(new Line("Database", "SQLite")))
+            .build();
+        return DiagnosticFile.builder(plugin, report).clock(CLOCK);
+    }
+
+    /** Runs the queued tasks one after the other on a thread of their own, as Paper's async scheduler would. */
+    private Thread runQueued() throws InterruptedException {
+        List<Consumer<ScheduledTask>> tasks = List.copyOf(queued);
+        queued.clear();
+        Thread runner = Thread.ofPlatform().start(() -> tasks.forEach(task -> task.accept(scheduled)));
+        runner.join(TimeUnit.SECONDS.toMillis(30));
+        return runner;
+    }
+
+    private Path write(DiagnosticFile.Builder builder) throws Exception {
+        CompletableFuture<Path> written = builder.write(scheduler);
+        runQueued();
+        return written.get(30, TimeUnit.SECONDS);
+    }
+
+    private static List<String> lines(Path file) throws IOException {
+        String text = Files.readString(file, StandardCharsets.UTF_8);
+        assertThat(text).endsWith("\n").doesNotContain("\r");
+        return text.lines().toList();
+    }
+
+    /** The lines of {@code file} after the header and the report. */
+    private static List<String> added(Path file) throws IOException {
+        List<String> lines = lines(file);
+        assertThat(lines.subList(0, 1 + REPORT.size())).containsExactlyElementsOf(withReport());
+        return lines.subList(1 + REPORT.size(), lines.size());
+    }
+
+    private static List<String> withReport(String... lines) {
+        List<String> all = new ArrayList<>();
+        all.add(HEADER);
+        all.addAll(REPORT);
+        all.addAll(List.of(lines));
+        return all;
+    }
+
+    private Path config(String name, String text) throws IOException {
+        Path file = dataFolder.resolve(name);
+        Files.createDirectories(file.getParent());
+        return Files.writeString(file, text, StandardCharsets.UTF_8);
+    }
+
+    private Path config(String name, byte[] bytes) throws IOException {
+        Path file = dataFolder.resolve(name);
+        Files.createDirectories(file.getParent());
+        return Files.write(file, bytes);
+    }
+
+    private static LogRecord record(Level level, String message, int seconds) {
+        LogRecord record = new LogRecord(level, message);
+        record.setInstant(LOGGED.plusSeconds(seconds));
+        return record;
+    }
+
+    private static StackTraceElement frame(int line) {
+        return new StackTraceElement("so.alaz.shop.Shop", "run", "Shop.java", line);
+    }
+
+    private List<String> diagnosticsFiles() throws IOException {
+        try (Stream<Path> files = Files.list(folder)) {
+            return files.map(path -> path.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    @Test
+    void theFileHoldsTheHeaderTheReportTheConfigFilesAndTheRecentLogInOrder() throws Exception {
+        Path config = config("config.yml",
+            "# Shop\r\nstorage:\r\n  password: hunter2\r\n\r\nprices:\r\n  apple: 5 €\r\n");
+        Path lang = config("lang/en.yml", "greeting: Hello");
+        Path outside = Files.createDirectories(temp.resolve("elsewhere")).resolve("secret.yml");
+        Files.writeString(outside, "token: abc");
+        RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
+        logger.log(record(Level.INFO, "Loaded 3 shops", 0));
+        IOException failure = new IOException("timed out");
+        failure.setStackTrace(new StackTraceElement[] {frame(1), frame(2)});
+        LogRecord warning = record(Level.WARNING, "Could not reach db.example.net", 5);
+        warning.setThrown(failure);
+        logger.log(warning);
+
+        Path file = write(builder().config(config).config(List.of(lang, outside)).log(log));
+
+        assertThat(file).isAbsolute().isEqualTo(folder.resolve(NAME));
+        assertThat(lines(file)).containsExactlyElementsOf(withReport(
+            "Config config.yml",
+            "  # Shop",
+            "  storage:",
+            "    password: [redacted]",
+            "",
+            "  prices:",
+            "    apple: 5 €",
+            "Config lang/en.yml",
+            "  greeting: Hello",
+            "Config secret.yml",
+            "  token: [redacted]",
+            "Recent log",
+            "  01:00:00 INFO Loaded 3 shops",
+            "  01:00:05 WARNING Could not reach [host hidden]",
+            "    java.io.IOException: timed out",
+            "    at so.alaz.shop.Shop.run(Shop.java:1)",
+            "    at so.alaz.shop.Shop.run(Shop.java:2)"));
+        assertThat(Files.readString(file)).doesNotContain(temp.toString());
+        assertThat(diagnosticsFiles()).containsExactly(NAME);
+    }
+
+    @Test
+    void aConfigPathIsShownInsideTheDataFolderAndByItsNameAloneOutsideIt() {
+        assertThat(DiagnosticFile.shown(dataFolder.resolve("config.yml"), dataFolder)).isEqualTo("config.yml");
+        assertThat(DiagnosticFile.shown(dataFolder.resolve("lang").resolve("en.yml"), dataFolder))
+            .isEqualTo("lang/en.yml");
+        assertThat(DiagnosticFile.shown(dataFolder.resolve("../Shop/lang/de.yml"), dataFolder))
+            .isEqualTo("lang/de.yml");
+        assertThat(DiagnosticFile.shown(dataFolder.resolve("../Other/config.yml"), dataFolder))
+            .isEqualTo("config.yml");
+        assertThat(DiagnosticFile.shown(dataFolder.resolveSibling("ShopExtra").resolve("a.yml"), dataFolder))
+            .isEqualTo("a.yml");
+        assertThat(DiagnosticFile.shown(dataFolder, dataFolder)).isEqualTo("Shop");
+        assertThat(DiagnosticFile.shown(Path.of("server.properties"), dataFolder)).isEqualTo("server.properties");
+        assertThat(DiagnosticFile.shown(temp.getRoot(), dataFolder)).isEmpty();
+    }
+
+    @Test
+    void aYamlListBelowASecretKeyIsHiddenAcrossItsLines() throws Exception {
+        String text = String.join("\n",
+            "discord:",
+            "  tokens:",
+            "    - abc123def",
+            "    # an old one",
+            "    - ghi456jkl",
+            "  channel: general",
+            "");
+        Path config = config("discord.yml", text);
+        assertThat(Redaction.hide("    - abc123def")).contains("abc123def");
+
+        Path file = write(builder().config(config));
+
+        assertThat(added(file)).containsExactly(
+            "Config discord.yml",
+            "  discord:",
+            "    tokens:",
+            "      [redacted]",
+            "    channel: general");
+    }
+
+    @Test
+    void aConfigFileOverTheLimitIsCutWithoutSplittingACharacter() throws Exception {
+        int limit = DiagnosticFile.MAX_CONFIG_BYTES;
+        Path over = config("over.yml", "x".repeat(limit - 1) + "é" + "tail\n");
+        Path exact = config("exact.yml", "y".repeat(limit));
+
+        Path file = write(builder().config(over).config(exact));
+
+        assertThat(added(file)).containsExactly(
+            "Config over.yml",
+            "  " + "x".repeat(limit - 1),
+            "  cut after the first 256 KiB",
+            "Config exact.yml",
+            "  " + "y".repeat(limit));
+    }
+
+    @Test
+    void aConfigFileThatCannotBeReadOrIsNotUtf8HasOneLine() throws Exception {
+        Path missing = dataFolder.resolve("missing.yml");
+        Path directory = Files.createDirectories(dataFolder.resolve("folder.yml"));
+        Path invalid = config("invalid.yml", new byte[] {'a', ':', ' ', (byte) 0xFF, '\n'});
+        Path truncated = config("truncated.yml", new byte[] {'a', ':', ' ', (byte) 0xC3});
+        Path marked = config("marked.yml", new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 'a', ':', ' ', '1'});
+        Path empty = config("empty.yml", new byte[0]);
+
+        Path file = write(builder().config(List.of(missing, directory, invalid, truncated, marked, empty)));
+
+        List<String> added = added(file);
+        assertThat(added).hasSize(11);
+        assertThat(added.subList(0, 2)).containsExactly(
+            "Config missing.yml",
+            "  could not be read: java.nio.file.NoSuchFileException");
+        assertThat(added.get(2)).isEqualTo("Config folder.yml");
+        assertThat(added.get(3)).startsWith("  could not be read: java.");
+        assertThat(added.subList(4, 11)).containsExactly(
+            "Config invalid.yml",
+            "  could not be read: " + MalformedInputException.class.getName(),
+            "Config truncated.yml",
+            "  could not be read: " + MalformedInputException.class.getName(),
+            "Config marked.yml",
+            "  a: 1",
+            "Config empty.yml");
+    }
+
+    @Test
+    void aNameThatIsTakenGetsTheFirstFreeNumber() throws Exception {
+        Files.createDirectories(folder);
+        Files.writeString(folder.resolve(NAME), "first");
+        Files.writeString(folder.resolve("diagnostics-2026-12-07-14-02-03-2.txt"), "second");
+
+        Path file = write(builder());
+
+        assertThat(file.getFileName()).hasToString("diagnostics-2026-12-07-14-02-03-3.txt");
+        assertThat(lines(file)).containsExactlyElementsOf(withReport());
+        assertThat(folder.resolve(NAME)).hasContent("first");
+        assertThat(folder.resolve("diagnostics-2026-12-07-14-02-03-2.txt")).hasContent("second");
+    }
+
+    @Test
+    void twoWritesAtOnceTakeTwoNames() throws Exception {
+        CompletableFuture<Path> first = builder().write(scheduler);
+        CompletableFuture<Path> second = builder().write(scheduler);
+        assertThat(queued).hasSize(2);
+
+        List<Thread> runners = queued.stream()
+            .map(task -> Thread.ofPlatform().start(() -> task.accept(scheduled)))
+            .toList();
+        for (Thread runner : runners) {
+            runner.join(TimeUnit.SECONDS.toMillis(30));
+        }
+
+        assertThat(List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS)))
+            .extracting(path -> path.getFileName().toString())
+            .containsExactlyInAnyOrder(NAME, "diagnostics-2026-12-07-14-02-03-2.txt");
+        assertThat(lines(first.get())).containsExactlyElementsOf(withReport());
+        assertThat(lines(second.get())).containsExactlyElementsOf(withReport());
+        assertThat(diagnosticsFiles()).hasSize(2);
+    }
+
+    @Test
+    void theNewestTenFilesOfThePatternAreKeptAndNoOtherFileIsTouched() throws Exception {
+        Files.createDirectories(folder);
+        Instant old = Instant.parse("2025-01-01T00:00:00Z");
+        List<String> kept = new ArrayList<>();
+        for (int day = 1; day <= 12; day++) {
+            String name = "diagnostics-2025-01-%02d-00-00-00.txt".formatted(day);
+            Path file = Files.writeString(folder.resolve(name), "old");
+            Files.setLastModifiedTime(file, FileTime.from(old.plusSeconds(86_400L * day)));
+            if (day > 3) {
+                kept.add(name);
+            }
+        }
+        Path renamed = Files.writeString(folder.resolve("diagnostics-mine.txt"), "renamed");
+        Files.setLastModifiedTime(renamed, FileTime.from(old));
+        List<String> others = List.of("notes.txt", "diagnostics-old.log", "diagnostics-x.txt.tmp", "report.txt");
+        for (String other : others) {
+            Path file = Files.writeString(folder.resolve(other), "other");
+            Files.setLastModifiedTime(file, FileTime.from(old));
+        }
+        Path directory = Files.createDirectory(folder.resolve("diagnostics-folder.txt"));
+        Files.setLastModifiedTime(directory, FileTime.from(old));
+
+        Path file = write(builder());
+
+        List<String> expected = new ArrayList<>(kept);
+        expected.addAll(others);
+        expected.add("diagnostics-folder.txt");
+        expected.add(file.getFileName().toString());
+        assertThat(diagnosticsFiles()).containsExactlyInAnyOrderElementsOf(expected);
+        assertThat(kept).hasSize(DiagnosticFile.KEPT_FILES - 1);
+    }
+
+    @Test
+    void aRefusedTaskWritesNothingAndCompletesWithAnIllegalStateException() {
+        when(plugin.isEnabled()).thenReturn(false);
+
+        CompletableFuture<Path> written = builder().write(scheduler);
+
+        assertThat(written).isCompletedExceptionally();
+        assertThatThrownBy(written::join).cause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("the scheduler of Shop took no task, so no diagnostics file was written")
+            .hasCauseInstanceOf(RejectedExecutionException.class);
+        assertThat(queued).isEmpty();
+        assertThat(dataFolder).doesNotExist();
+    }
+
+    @Test
+    void aTaskTheClosedSchedulerRefusesWritesNothing() throws Exception {
+        CompletableFuture<Path> written = builder().write(scheduler);
+        assertThat(written).isNotDone();
+
+        scheduler.close();
+        runQueued();
+
+        assertThatThrownBy(written::join).cause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasCauseInstanceOf(RejectedExecutionException.class);
+        assertThat(dataFolder).doesNotExist();
+    }
+
+    @Test
+    void aFailedWriteCompletesWithTheIOException() throws Exception {
+        Files.createDirectories(dataFolder);
+        Files.writeString(folder, "not a folder");
+
+        CompletableFuture<Path> written = builder().write(scheduler);
+        runQueued();
+
+        assertThatThrownBy(() -> written.get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+            .cause().isInstanceOf(FileAlreadyExistsException.class);
+        assertThat(folder).hasContent("not a folder");
+    }
+
+    @Test
+    void theWorkRunsOnTheSchedulersThreadAndAWriteKeepsWhatTheBuilderHeldWhenItStarted() throws Exception {
+        Path config = config("config.yml", "a: 1");
+        Path later = config("later.yml", "b: 2");
+        DiagnosticFile.Builder builder = builder().config(config);
+        CompletableFuture<Path> written = builder.write(scheduler);
+        AtomicReference<Thread> completedOn = new AtomicReference<>();
+        written.whenComplete((file, failure) -> completedOn.set(Thread.currentThread()));
+        builder.config(later);
+
+        assertThat(written).isNotDone();
+        assertThat(folder).doesNotExist();
+        Thread runner = runQueued();
+
+        assertThat(completedOn.get()).isSameAs(runner);
+        assertThat(written.get()).isEqualTo(folder.resolve(NAME));
+        assertThat(added(folder.resolve(NAME))).containsExactly("Config config.yml", "  a: 1");
+        Path again = write(builder);
+        assertThat(again.getFileName()).hasToString("diagnostics-2026-12-07-14-02-03-2.txt");
+        assertThat(added(again)).containsExactly("Config config.yml", "  a: 1", "Config later.yml", "  b: 2");
+    }
+
+    @Test
+    void cancellingTheFutureDoesNotStopTheWrite() throws Exception {
+        CompletableFuture<Path> written = builder().write(scheduler);
+
+        written.cancel(true);
+        runQueued();
+
+        assertThat(written).isCancelled();
+        assertThat(lines(folder.resolve(NAME))).containsExactlyElementsOf(withReport());
+    }
+
+    @Test
+    void theRecentLogSectionHidesEachEntryButItsTime() throws Exception {
+        RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
+        logger.log(record(Level.INFO, "Next reset at 04:00:00 with password=hunter2", 0));
+        logger.log(record(Level.INFO, "first\n\nthird", 1));
+        logger.log(new LogRecord(Level.INFO, "unreadable") {
+            @Override
+            public Instant getInstant() {
+                throw new IllegalStateException("no time");
+            }
+        });
+
+        Path file = write(builder().log(log));
+
+        assertThat(added(file)).containsExactly(
+            "Recent log",
+            "  01:00:00 INFO Next reset at [address hidden] with password=[redacted]",
+            "  01:00:01 INFO first",
+            "",
+            "    third",
+            "  could not be formatted: java.lang.IllegalStateException");
+    }
+
+    @Test
+    void anEmptyLogShowsNoneAndAFileWithoutALogHasNoLogSection() throws Exception {
+        RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
+
+        assertThat(added(write(builder().log(log)))).containsExactly("Recent log", "  none");
+        assertThat(added(write(builder()))).isEmpty();
+    }
+
+    @Test
+    void nullArgumentsAreRefused() throws Exception {
+        DiagnosticReport report = DiagnosticReport.builder(plugin, Scheduler.Mode.PAPER).build();
+        DiagnosticFile.Builder builder = builder();
+        Path config = config("config.yml", "a: 1");
+
+        assertThatNullPointerException().isThrownBy(() -> DiagnosticFile.builder(null, report)).withMessage("plugin");
+        assertThatNullPointerException().isThrownBy(() -> DiagnosticFile.builder(plugin, null)).withMessage("report");
+        assertThatNullPointerException().isThrownBy(() -> builder.config((Path) null)).withMessage("file");
+        assertThatNullPointerException().isThrownBy(() -> builder.config((Collection<Path>) null))
+            .withMessage("files");
+        assertThatNullPointerException().isThrownBy(() -> builder.config(Arrays.asList(config, null)));
+        assertThatNullPointerException().isThrownBy(() -> builder.log(null)).withMessage("log");
+        assertThatNullPointerException().isThrownBy(() -> builder.write(null)).withMessage("scheduler");
+        assertThat(added(write(builder))).isEmpty();
+    }
+}
