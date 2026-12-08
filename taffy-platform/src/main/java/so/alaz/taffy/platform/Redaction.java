@@ -72,8 +72,12 @@ import java.util.regex.Pattern;
  *       below it: the text of a YAML block scalar, as below {@code private-key: |}, or a section, as below
  *       {@code token:}. For a block key and its block, a line starts at the start of the text or after a
  *       {@code \n}, so a key after a lone carriage return, U+0085, U+2028 or U+2029 on its line is no block key.
- *       A line is deeper than the key when its indentation starts with the key's and then a space or tab, where
- *       the {@code -} of a list item counts as a space or tab. The key has a block when, past blank lines and
+ *       When the first line below a block key, past blank lines and lines that hold only a {@code #} comment, is a
+ *       list item at the key's indentation, where the {@code -} of a list item before the key counts as a space or
+ *       tab, the value is that list as above, from the first of those comment lines or from a {@code #} comment on
+ *       the key's line, as below {@code tokens:} with {@code # retired} above {@code - abc}. A line is deeper than
+ *       the key when its indentation starts with the key's and then a space or tab, where the {@code -} of a list
+ *       item counts as a space or tab. The key has a block when, past blank lines and
  *       {@code #} comment lines that are not deeper than the key, the first line below it is deeper than the key.
  *       The block is that line, the comment lines above it, and each later line that is deeper than the key,
  *       that is a list item at any indentation when that first deeper line is a list item, or whose indentation
@@ -303,6 +307,29 @@ public final class Redaction {
     private static final String MIXED_LINE = "(?:#[^\\n]*+\\r?\\n" + SKIPPED_LINES + "[ \\t]*+)?[^\\n]*+";
 
     /**
+     * Of the line of a block key whose list is its value, what stays: up to a {@code #} comment on that line, and
+     * otherwise the whole line, the blank lines below it and the indentation of the first line that is not blank.
+     */
+    private static final String LIST_KEY_KEPT = "[^#\\r\\n]*+(?:\\r?\\n" + BLANK_LINES + "[ \\t]*+)?";
+
+    /**
+     * A secret key of {@link #TOP_BLOCK} whose first line below it, past blank lines and lines that hold only a
+     * comment, is a list item at the key's indentation, and the list, as the class description states them. The
+     * group {@code list} holds what stays. The lookahead reads the key's indentation ({@code lk}).
+     */
+    private static final String TOP_LIST = "(?<list>" + LINE_START + "(?=(?<lk>[ \\t]*+)" + BLOCK_KEY + SKIPPED_LINES
+        + "\\k<lk>-[ \\t])\\k<lk>" + LIST_KEY_KEPT + ")" + listLines("\\k<lk>[ \\t]");
+
+    /**
+     * As {@link #TOP_LIST}, for a key after the {@code -} of a list item, whose indentation is read with a space or
+     * tab in place of the {@code -}. The group {@code itemlist} holds what stays. The lookahead reads the
+     * indentation before the {@code -} ({@code jk}) and the spaces after it ({@code jm}).
+     */
+    private static final String ITEM_LIST = "(?<itemlist>" + LINE_START + "(?=(?<jk>[ \\t]*+)-(?<jm>[ \\t]++)"
+        + BLOCK_KEY + SKIPPED_LINES + "\\k<jk>[ \\t]\\k<jm>-[ \\t])\\k<jk>-\\k<jm>" + LIST_KEY_KEPT + ")"
+        + listLines("\\k<jk>[ \\t]\\k<jm>[ \\t]");
+
+    /**
      * A secret key that starts its line and ends it, and the block below it, as the class description states
      * them. The group {@code block} holds what stays before the hidden value. The lookahead reads the key's
      * indentation ({@code bk}) and a {@code -} when the first line below it that is deeper than the key is a list
@@ -391,7 +418,8 @@ public final class Redaction {
         new Rule("'[^'\\s]*'@'[^'\\s]*'", "[user hidden]@[host hidden]"),
         new Rule("(?i)(\\b(?:user|role)\\s+)\"[^\"\\s]{1,64}\"", "$1[user hidden]"),
         new Rule("([?&](?:api_?key|token|secret)=)[^&\\s]+", "$1[redacted]"),
-        new Rule("(?im)" + TOP_BLOCK + "|" + ITEM_BLOCK + "|" + TOP_MIXED + "|" + ITEM_MIXED
+        new Rule("(?im)" + TOP_LIST + "|" + ITEM_LIST + "|" + TOP_BLOCK + "|" + ITEM_BLOCK + "|" + TOP_MIXED + "|"
+            + ITEM_MIXED
             + "|(?<spaced>^[ \\t]*(?:-[ \\t]+)?[\"']?[\\w.-]{0,64}?(?:" + SPACED_SECRET_NAMES + ")[\"']?[ \\t]*"
             + "(?::|=>?+)[ \\t]*+)(?!(?:yes|no)\\b)(?![\"']|\\r\\n)[^\\n]+"
             + "|(?<key>(?:(?:" + SECRET_NAMES + "|" + SECRET_WORDS + ")[\\w-]{0,20}[\"']?\\s*=>?+"
@@ -407,7 +435,7 @@ public final class Redaction {
             + "[ \\t]*+(?:\\r?\\n" + BLANK_LINES + "(?<li>[ \\t]*+)(?=-[ \\t]))?)"
             + "(?!(?:yes|no)\\b)(?:-[ \\t]" + listLines("\\k<li>[ \\t]")
             + "|\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"'&,;)]+)",
-            "${block}${item}${mixed}${mixeditem}${spaced}${key}[redacted]"),
+            "${list}${itemlist}${block}${item}${mixed}${mixeditem}${spaced}${key}[redacted]"),
         new Rule("(?i)\\b(?:SELECT\\s(?!(?:[a-z]+\\s){1,8}FROM\\s" + DETERMINERS + ")[^\\n]{0,200}?\\sFROM\\s"
             + "|(?:INSERT\\s+(?:OR\\s+\\w+\\s+|IGNORE\\s+)?INTO|DELETE\\s+FROM|REPLACE\\s+INTO|MERGE\\s+INTO)\\s"
             + "(?!" + DETERMINERS + ")"

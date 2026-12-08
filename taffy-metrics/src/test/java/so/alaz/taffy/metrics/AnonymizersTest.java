@@ -744,6 +744,22 @@ class AnonymizersTest {
     }
 
     @Test
+    void aListAtTheIndentationOfItsKeyBelowACommentLineIsHidden() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "tokens:\n# old ones removed\n- tokA111\n- tokB222\nnext: 1\n"))
+            .isEqualTo("tokens:\n[redacted]\nnext: 1\n");
+        assertThat(apply(SECRET_KEY, "storage:\n  passwords:\n  # retired\n  - pwA111\n  - pwB222\n  timeout: 30\n"))
+            .isEqualTo("storage:\n  passwords:\n  [redacted]\n  timeout: 30\n");
+        assertThat(apply(SECRET_KEY, "tokens:\n  # deeper comment\n- tokA111\n- tokB222\n"))
+            .isEqualTo("tokens:\n  [redacted]\n");
+        assertThat(apply(SECRET_KEY, "servers:\n  - tokens:\n    # retired\n    - tokA111\n    name: x\n"))
+            .isEqualTo("servers:\n  - tokens:\n    [redacted]\n    name: x\n");
+        assertThat(apply(SECRET_KEY, "tokens: # old\n\n- tokA111\nnext: 1\n"))
+            .isEqualTo("tokens: [redacted]\nnext: 1\n");
+        assertThat(apply(SECRET_KEY, "tokens:\n\n- tokA111\nnext: 1\n")).isEqualTo("tokens:\n\n[redacted]\nnext: 1\n");
+        assertThat(sent("tokens:\n# retired\n- tokA111")).doesNotContain("tokA111");
+    }
+
+    @Test
     void aSecretWordWithoutAValueIsLeftAsWritten() {
         assertThat(apply(SECRET_KEY, "Access denied for user (using password: YES)"))
             .isEqualTo("Access denied for user (using password: YES)");
@@ -1501,6 +1517,7 @@ class AnonymizersTest {
         "token:\n  a:\n\t", "tokens:\n- a\n  b\n", "a.B.token:\n", "password: # c\n  x\n", "token:\r\n#\r\n",
         "token:\n\n  # c\n", "- token:\n#\n    ", "  token:\n\t- a\n  b:\n", ":\n\t",
         "#\rtoken:\n", "#\u2028token:\n", "#\rpassword: #\n", "# tokens: - a\n", "#token: - a\n# x\n",
+        "tokens:\n#c\n", "- tokens:\n  #c\n", "tokens: #\n\n", "a:\n tokens:\n # tokens: - a\n",
     })
     void aLongAdversarialTextIsAnonymizedQuickly(String unit) {
         String text = unit.repeat(100_000 / unit.length() + 1);

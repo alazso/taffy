@@ -141,7 +141,10 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   Such a key now has no value and the line below it is read on its own: the same text comes out as `token:` and
   `secret: [redacted]`, and `username: root` below an empty `password:` stays as written. The `-` items of a list
   may still start on the line below the key, past blank lines. Such a list also holds each line below it that is
-  indented deeper than its first `-`, such as the section below a `- token:` item, which was shown before.
+  indented deeper than its first `-`, such as the section below a `- token:` item, which was shown before. Below a
+  key that starts its line, the list may also start past `#` comment lines when its first `-` stands at the key's
+  indentation, as in `tokens:` with `# retired` above `- abc`, and is hidden with those comment lines. The items
+  of such a list were shown before.
 - `taffy-platform`: `Redaction.hide` hides the block below a secret key, and so do the error reports of
   `taffy-metrics`. When a key that holds a secret word starts its line, also in quotes and after the `-` of a
   list item, and only a `|` or `>` block indicator, a `#` comment or nothing follows its `:`, the lines below it
