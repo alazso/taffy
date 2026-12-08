@@ -151,14 +151,15 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   that ends in `password`, `passwd`, `pwd` or `passphrase`. When the first deeper line is a list item, each later
   `- ` line at any indentation belongs to the block too, and a line whose indentation holds a tab belongs to it
   when the line of the block before it ends in a `:`, also with a block indicator or a `#` comment after the `:`,
-  so a tab-indented `token: |` inside a section keeps the text below it in the block. When the first line below the key mixes tabs and spaces with
-  the key's indentation so that neither starts the other, and holds plain text rather than a list item or a key,
-  that line alone is hidden. Any other line ends the block. A key whose part after its last `.` starts with an
-  upper case letter and ends in `Exception`, `Error` or `Throwable`, such as the class name
-  `so.alaz.shop.TokenException` at the start of a stack trace, starts no block, so the frames below it stay, while
-  the blocks below `Bot.Token:` and `Jwt.PrivateKey: |` are hidden. The text of a YAML block scalar, such as a private key below `private-key: |`, was shown
-  before: `[redacted]` took the place of the `|` and the lines below it were kept. The values of a section were
-  shown too: `value: s3cr3tvalue` below `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word
+  so a tab-indented `token: |` inside a section keeps the text below it in the block. When the first line below
+  the key mixes tabs and spaces with the key's indentation so that neither starts the other, and holds plain text
+  rather than a list item or a key, that line is hidden with the comment lines above it. Any other line ends the
+  block. A key whose part after its last `.` starts with an upper case letter and ends in `Exception`, `Error` or
+  `Throwable`, such as the class name `so.alaz.shop.TokenException` at the start of a stack trace, starts no
+  block, so the frames below it stay, while the blocks below `Bot.Token:` and `Jwt.PrivateKey: |` are hidden. The
+  text of a YAML block scalar, such as a private key below `private-key: |`, was shown before: `[redacted]` took
+  the place of the `|` and the lines below it were kept. The values of a section were shown too:
+  `value: s3cr3tvalue` below `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word
   hides its whole section, as it hides a value on its own line, so the section below a key such as
   `tokens-per-player:` is hidden as well. For a block key and its block a line starts at the start of the text or
   after a `\n`, so a key that follows a lone carriage return, U+0085, U+2028 or U+2029 on its line has no block,
@@ -166,7 +167,8 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
 - `taffy-platform`: `Redaction.hide` no longer takes the carriage return of a CRLF line break as the value of a key
   that ends in `password`, `passwd`, `pwd` or `passphrase` and ends its line, and neither do the error reports of
   `taffy-metrics`. `[redacted]` took the place of the carriage return, and the `-` items of a list below such a key
-  were shown. They are now hidden as below a key whose line ends in `\n`.
+  were shown. They are now hidden as below a key whose line ends in `\n`. A lone carriage return still starts the
+  value, so in a text whose lines end in one, such as `password:\rhunter2\r`, the rest of the text is hidden.
 - `taffy-platform`: `Redaction.hide`, and the error reports of `taffy-metrics`, no longer take time that grows with
   the square of the text's length when many `#` comment lines each hold a secret key with a list on their line,
   such as `# tokens: - abc` on each line, which took over 3 seconds for 100,000 characters. The items of a list

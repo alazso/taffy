@@ -47,8 +47,10 @@ import java.util.regex.Pattern;
  *       {@code pass=3 fail=2} reads as written. A {@code =>} counts as the {@code =}. The value is one word or a
  *       quoted text on the key's line. It is the rest of the line when a key that ends in {@code password},
  *       {@code passwd}, {@code pwd} or {@code passphrase} starts its line with up to 64 characters before that
- *       word, also after the {@code -} of a list item, and the value starts with neither a quote nor a carriage
- *       return, as in {@code password: my pass word}. A value that starts with {@code -} and a space is a list.
+ *       word, also after the {@code -} of a list item, and the value starts with neither a quote nor the
+ *       carriage return of a {@code \r\n} line break, as in {@code password: my pass word}. That value runs to the
+ *       next {@code \n}, so in a text whose lines end in a lone carriage return it holds the rest of the text. A
+ *       value that starts with {@code -} and a space is a list.
  *       The list may also start on a line below the key when only blank lines stand between them, so the items
  *       below {@code tokens:} are hidden as one value. The list is the rest of its first line and every following
  *       line that starts with {@code -} and a space after any spaces and tabs, that starts with the indentation
@@ -391,7 +393,7 @@ public final class Redaction {
         new Rule("([?&](?:api_?key|token|secret)=)[^&\\s]+", "$1[redacted]"),
         new Rule("(?im)" + TOP_BLOCK + "|" + ITEM_BLOCK + "|" + TOP_MIXED + "|" + ITEM_MIXED
             + "|(?<spaced>^[ \\t]*(?:-[ \\t]+)?[\"']?[\\w.-]{0,64}?(?:" + SPACED_SECRET_NAMES + ")[\"']?[ \\t]*"
-            + "(?::|=>?+)[ \\t]*+)(?!(?:yes|no)\\b)(?![\"'\\r])[^\\n]+"
+            + "(?::|=>?+)[ \\t]*+)(?!(?:yes|no)\\b)(?![\"']|\\r\\n)[^\\n]+"
             + "|(?<key>(?:(?:" + SECRET_NAMES + "|" + SECRET_WORDS + ")[\\w-]{0,20}[\"']?\\s*=>?+"
             + "|" + PASS_KEY + "[\"']?\\s*=>?+" + NO_COUNT
             + "|[\"'][\\w.-]{0,20}?" + PASS_KEY + "[\"']\\s*:" + NO_COUNT

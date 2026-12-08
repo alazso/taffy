@@ -674,11 +674,20 @@ class AnonymizersTest {
     }
 
     @Test
-    void aCarriageReturnIsNoValueOfAPasswordKey() throws ReflectiveOperationException {
+    void theCarriageReturnOfACrlfLineBreakIsNoValueOfAPasswordKey() throws ReflectiveOperationException {
         assertThat(apply(SECRET_KEY, "mysql:\r\n  password:\r\n  username: root\r\n"))
             .isEqualTo("mysql:\r\n  password:\r\n  username: root\r\n");
         assertThat(apply(SECRET_KEY, "password:\r\n- pwList111\r\n")).isEqualTo("password:\r\n[redacted]\n");
         assertThat(sent("password:\r\n- pwList111")).doesNotContain("pwList111");
+    }
+
+    @Test
+    void aLoneCarriageReturnStartsTheValueOfAPasswordKey() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "password:\rhunter2\rnext: 1\r")).isEqualTo("password:[redacted]");
+        assertThat(apply(SECRET_KEY, "storage:\r  password:\r    hunter2\r  user: root\r"))
+            .isEqualTo("storage:\r  password:[redacted]");
+        assertThat(apply(SECRET_KEY, "password:\r\r\n")).isEqualTo("password:[redacted]\n");
+        assertThat(sent("password:\rhunter2")).doesNotContain("hunter2");
     }
 
     @Test
