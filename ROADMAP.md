@@ -40,25 +40,25 @@ listed in `taffy.modules` has no `PublicApiRulesTest`; it does not read the test
 | Part | State |
 |---|---|
 | Build tooling (`tooling/taffy-gradle`, `tooling/taffy-catalog`) | Built and tested. Published in 0.1.0. From 0.4.1 the settings plugin needs Gradle 9.2.0 or newer, and `so.alaz.taffy.paper-plugin` checks the group, the loader key and the runtime library coordinates; from 0.4.3 a loader key with no value fails too, and from 0.4.5 `paperPlugin.generateLoader` generates the loader. |
-| `taffy-platform` | Complete for the planned list: 42 classes, 41 of them public, 1130 tests as of 0.4.20. Published in 0.1.0. From 0.4.5 it holds `PlayerCache` and publishes `FakeDispatcher` as test fixtures, from 0.4.6 `AmountFormat`, `Amounts` and an `ItemBuilder` that starts from a stack, and from 0.4.8 `Messages` reads a named folder with bundled languages, appends missing keys, sends by key and takes a chat prefix, and from 0.4.10 it holds `DiagnosticReport`, `Redaction`, `CommandHelpers`, and `UpdateCheck` with `UpdateSource`. From 0.4.14 `Messages.send` delivers a lang entry written as a `delivery` section to chat, the action bar, a title and a sound. From 0.4.15 it holds `Importer`, `ImportReport` and `Importers`, the shape of an import from another plugin. From 0.4.19 it holds `MinorUnits`, an exact conversion between an amount and whole minor units at a given scale. From 0.4.20 it holds `DiagnosticFile`, which writes a diagnostics report with the plugin's config files, secrets hidden, and its recent log lines, which `RecentLog` keeps. |
+| `taffy-platform` | Complete for the planned list: 45 classes, 43 of them public, 1207 tests as of 0.4.21. Published in 0.1.0. From 0.4.5 it holds `PlayerCache` and publishes `FakeDispatcher` as test fixtures, from 0.4.6 `AmountFormat`, `Amounts` and an `ItemBuilder` that starts from a stack, and from 0.4.8 `Messages` reads a named folder with bundled languages, appends missing keys, sends by key and takes a chat prefix, and from 0.4.10 it holds `DiagnosticReport`, `Redaction`, `CommandHelpers`, and `UpdateCheck` with `UpdateSource`. From 0.4.14 `Messages.send` delivers a lang entry written as a `delivery` section to chat, the action bar, a title and a sound. From 0.4.15 it holds `Importer`, `ImportReport` and `Importers`, the shape of an import from another plugin. From 0.4.19 it holds `MinorUnits`, an exact conversion between an amount and whole minor units at a given scale. From 0.4.20 it holds `DiagnosticFile`, which writes a diagnostics report with the plugin's config files, secrets hidden, and its recent log lines, which `RecentLog` keeps. From 0.4.21 it holds `RecipeGuard`, which keeps a plugin's own items out of the recipes of the `minecraft` namespace in the crafting grid, the crafter and, on request, the smithing table, and `ItemSource`, which builds the item a reference names or gives the miss, with `ItemSource.vanilla()` for `serialized:` references and `minecraft:` references in `/give` syntax. |
 | `taffy-test` | 8 helpers, 117 tests as of 0.4.10. Published in 0.1.0. From 0.4.5 `FaultyDataSource` also wraps a `DataSource`, and from 0.4.10 `ApiRules` accepts Brigadier types. |
-| `taffy-config` | 14 classes, 12 of them public, 325 tests as of 0.4.14. Published in 0.1.0. From 0.4.8 `ConfigReader` reads a list of sections and gives its problems as `ConfigProblem` records, as `YamlFolder.loadReport` does, and from 0.4.9 it holds `AtomicWriter`, `ConfigUpgrade` steps that move and remove keys, and file versions in `YamlFolder`, and from 0.4.14 `ConfigReader.item` reads an item definition into `ItemSpec` with the plugin's own key names (`ItemKeys`). |
+| `taffy-config` | 14 classes, 12 of them public, 334 tests as of 0.4.21. Published in 0.1.0. From 0.4.8 `ConfigReader` reads a list of sections and gives its problems as `ConfigProblem` records, as `YamlFolder.loadReport` does, and from 0.4.9 it holds `AtomicWriter`, `ConfigUpgrade` steps that move and remove keys, and file versions in `YamlFolder`, and from 0.4.14 `ConfigReader.item` reads an item definition into `ItemSpec` with the plugin's own key names (`ItemKeys`), and from 0.4.21 `ItemSpec.build` builds the item through an `ItemSource`, from its reference when the file names one. |
 | `taffy-storage` | 17 classes, 13 of them public, 777 tests as of 0.4.15, 198 of them against MySQL, MariaDB and PostgreSQL in Docker, 31 of those over TLS. Published in 0.1.0. From 0.4.9 it holds `Tx.batch`, `Storage.backup`, and the schema check and same-name takeover of `Baseline`, from 0.4.10 `Storage.diagnostics`, and from 0.4.15 `Tx.insert`, which returns the generated key of a one-row insert. |
-| `taffy-hooks` | 76 classes, 31 of them public, 989 tests as of 0.4.20. Published in 0.1.0, the hologram hooks in 0.1.2, `BedrockProvider` (Floodgate, then Geyser, through method handles) in 0.4.3, `HookStatus.line()` in 0.4.10, and `HologramProvider.displays` with `DisplayHolograms` (display entities, no hologram plugin) in 0.4.11, and CraftEngine and MMOItems in `CustomItems`, `RegionProvider.canBuild` and `NpcProvider` in 0.4.12, and `setBalance`, currency names, `format` and receipts on `EconomyProvider` with the VaultUnlocked and ExcellentEconomy currency backends in 0.4.13, and `ConditionRegistry` (named config conditions with the types permission, world, papi and region) in 0.4.14, and `HookStatus.summary` and `HookStatus.active` in 0.4.20. |
-| `taffy-gui` | 50 classes, 27 of them public, 916 tests as of 0.4.17. Published in 0.1.0. From 0.4.3 `Prompts` is also built over `Menus.Parts` and asks with a `TextRequest`, and `PromptMode.DIALOG` is experimental until its live check. From 0.4.15 `Menus.animate` redraws an open menu every few ticks until it closes. |
+| `taffy-hooks` | 76 classes, 31 of them public, 1000 tests as of 0.4.21. Published in 0.1.0, the hologram hooks in 0.1.2, `BedrockProvider` (Floodgate, then Geyser, through method handles) in 0.4.3, `HookStatus.line()` in 0.4.10, and `HologramProvider.displays` with `DisplayHolograms` (display entities, no hologram plugin) in 0.4.11, and CraftEngine and MMOItems in `CustomItems`, `RegionProvider.canBuild` and `NpcProvider` in 0.4.12, and `setBalance`, currency names, `format` and receipts on `EconomyProvider` with the VaultUnlocked and ExcellentEconomy currency backends in 0.4.13, and `ConditionRegistry` (named config conditions with the types permission, world, papi and region) in 0.4.14, and `HookStatus.summary` and `HookStatus.active` in 0.4.20, and `CustomItems` as an `ItemSource`, with `lookup`, in 0.4.21. |
+| `taffy-gui` | 53 classes, 28 of them public, 981 tests as of 0.4.21. Published in 0.1.0. From 0.4.3 `Prompts` is also built over `Menus.Parts` and asks with a `TextRequest`, and `PromptMode.DIALOG` is experimental until its live check. From 0.4.15 `Menus.animate` redraws an open menu every few ticks until it closes. From 0.4.21 `SlotPattern` reads a menu drawn as rows of characters, and a layout item shows an item model, the item a reference names through `Menus.Parts.itemSource`, or a player head. |
 | `taffy-metrics` | 10 classes, 3 of them public, 640 tests as of 0.4.20. Published in 0.1.0. From 0.4.10 it is built for FastStats 0.33.0, which a plugin jar must shade, and holds `Metrics.diagnostics`. From 0.4.20 it holds `MetricChart.drilldown`. |
 | `taffy-comficonf` | 8 classes, 6 of them public, 160 tests as of 0.4.16. Published in 0.1.0, `ComfiConfStatus.line()` in 0.4.10. |
 
 ## What `taffy-platform` holds
 
-Its public classes, by area. `SemanticVersion`, the version form `UpdateCheck` compares, is not public.
+Its public classes, by area. `SemanticVersion`, the version form `UpdateCheck` compares, and `VanillaItems`, the source `ItemSource.vanilla()` gives, are not public.
 
 | Area | Classes |
 |---|---|
 | Scheduling | `Scheduler`, `Dispatcher`, `ThreadTag`, `EntityThread`, `EntityUnavailableException` |
 | Shutdown | `TaskGate`, `PendingSettlements`, `Shutdown`, `ErrorReports` |
 | Text | `Text`, `Messages`, `LegacyText` |
-| Items | `ItemBuilder`, `SkullBuilder`, `Items`, `InventoryFit`, `PdcKey`, `Colors`, `Sounds` |
+| Items | `ItemBuilder`, `SkullBuilder`, `Items`, `InventoryFit`, `PdcKey`, `Colors`, `Sounds`, `ItemSource`, `RecipeGuard` |
 | Amounts | `AmountFormat`, `Amounts`, `MinorUnits` |
 | Players | `PlayerCache` |
 | Time | `Durations`, `Expiry`, `CooldownManager` |
@@ -92,6 +92,7 @@ Test helpers for Taffy's modules, published so plugin test suites can use them t
 | `ConfigLoader` | Writes the shipped `config.yml` on first start, upgrades an older file to the shipped version and keeps the owner's values and comments. |
 | `StrictYaml` | Parses YAML strictly: UTF-8 only, and a clean `ConfigLoadException` for anything Paper rejects, a self-referencing anchor, or aliases that expand past 100000 values. |
 | `ConfigReader` | Reads typed values and reports every problem at once: a warning uses the fallback, an error is collected for the caller. `parsed` reads any value through a parser such as `Durations` or `Colors`. |
+| `ItemSpec`, `ItemKeys` | From 0.4.14, an item definition that `ConfigReader.item` reads under the plugin's own key names, with no running server. `overMaterial` and `overStack` apply it to an `ItemBuilder`, and from 0.4.21 `build` starts the builder from the item its reference names through an `ItemSource`, such as `CustomItems` of `taffy-hooks` or `ItemSource.vanilla()`, and warns and starts from the material of the file, or the fallback, when the source gives no item. |
 | `ConfigHolder` | The reload guard. A reload that fails keeps the settings in effect. |
 | `RestartKeys` | Lists the restart-only keys a reload changed. |
 | `YamlFolder` | Loads a folder of YAML files keyed by file name, skips a bad file with a reason, reloads one file by id. |
@@ -128,7 +129,7 @@ test runtime classpath. `taffy-storage` publishes no dependency on them.
 
 | Class | What it does |
 |---|---|
-| `CustomItems`, `CustomItemPlugin`, `CustomItemRef` | Detects ItemsAdder, Nexo, Oraxen, HeadDatabase and, from 0.4.12, CraftEngine and MMOItems, builds an item from a reference such as `itemsadder:ns:id`, `hdb:7129` or `mmoitems:SWORD:CUTLASS`, and reads a stack back to its `<key>:<id>`. Plugins are tried in that order. `statuses()` gives each plugin's state as it is now. |
+| `CustomItems`, `CustomItemPlugin`, `CustomItemRef` | Detects ItemsAdder, Nexo, Oraxen, HeadDatabase and, from 0.4.12, CraftEngine and MMOItems, builds an item from a reference such as `itemsadder:ns:id`, `hdb:7129` or `mmoitems:SWORD:CUTLASS`, and reads a stack back to its `<key>:<id>`. Plugins are tried in that order. `statuses()` gives each plugin's state as it is now. From 0.4.21 it is an `ItemSource`: `lookup` gives the item or the `ItemSource.Miss`, and reads a `serialized:` or `minecraft:` reference through `ItemSource.vanilla()` instead of offering it to an item plugin. |
 | `EconomyProvider`, `EconomyResult`, `EconomyWatcher` | The Vault economy in `BigDecimal` and `UUID`, with `has`, `withdraw` (with a start check that runs before money moves), `deposit` and a result status. `EconomyProvider.vault` finds it and gives its state with a reason for the owner when there is none, such as no economy plugin registered with Vault. `EconomyWatcher` triggers a new lookup when an economy registers late. From 0.4.13 `EconomyProvider` also has `setBalance`, the currency names and symbol, `format` and receipts (`EconomyReceipt`) as default methods, `EconomyProvider.vaultUnlocked` and `EconomyProvider.coinsEngine` (ExcellentEconomy, the renamed CoinsEngine) give one named currency each, `EconomyCurrency` lists a backend's currencies, and `EconomyWatcher.vaultUnlocked` hears a late VaultUnlocked registration. |
 | `PermissionProvider` | LuckPerms groups and permissions: primary group, groups, add, add for a time, remove, set and unset a permission. |
 | `RegionProvider` | The WorldGuard region ids at a location and, from 0.4.12, `canBuild`: whether WorldGuard lets a player build there (the `build` flag, with WorldGuard's bypass honoured). |
@@ -157,8 +158,8 @@ and returns to its thread through `Scheduler`. The ecosystem architecture docume
 
 | Area | Classes |
 |---|---|
-| Layouts | `MenuLayout`, `ItemLayout`, `PagerLayout` and `MenuKind`: the rows, items and list slots of a menu, built in code or from the plugin's own files, and the actions a menu has. |
-| Drawing | `Icon` (a button, a filler, a copy of a real item, or a stored item), `MenuText` (titles, names and lore from the layout or the lang file), `Frame` (with its footer) and `Pager`. Every shown copy carries the plugin's preview key. |
+| Layouts | `MenuLayout`, `ItemLayout`, `PagerLayout`, `SlotPattern` and `MenuKind`: the rows, items and list slots of a menu, built in code or from the plugin's own files, and the actions a menu has. From 0.4.21 `SlotPattern` gives the slots of a menu drawn as rows of characters, and an `ItemLayout` can name the item model, the item reference or the head texture it shows. |
+| Drawing | `Icon` (a button, a filler, a copy of a real item, or a stored item), `MenuText` (titles, names and lore from the layout or the lang file), `Frame` (with its footer) and `Pager`. Every shown copy carries the plugin's preview key. From 0.4.21 a layout item with an item model, an item reference or a head texture is drawn as an `Icon.Real`, unless its reference gives no item while it has no item model, and the item of a reference is built at each draw by the `ItemSource` that `Menus.Parts.itemSource` gives. |
 | Runtime | `Menus` registers menus, opens them on the viewer's thread, pages, loads data in the background, plays the menu sounds, reloads layouts and shuts down. `Menu`, `MenuSession`, `Click`, `ClickHandler`, `Route`, `MenuSettings`, `ViewMemory` and `Cue` go with it. |
 | Click safety | The listener `Menus` registers through the plugin in `Menus.Parts` cancels every click and drag in a menu, dispatches only plain clicks after a short opening window and a per-button debounce, and deletes a marked copy found anywhere outside a menu. `ClickGuard` names the clicks a button can get. |
 | Text prompts | `Prompts` asks a player for text in chat or in an anvil, with a timeout and a cancel link, and returns to the menu. It is built from the menus and reads everything else from them; the listener `Prompts` registers itself reads chat answers and guards the prompt anvil. `PromptRequest`, `Answer`, `PromptMode` and `BedrockPlayers` go with it. |
@@ -463,11 +464,22 @@ a certificate for `localhost` from an authority in the JVM trust store: `DISABLE
 `TRUST` connects encrypted under either host name, and `VERIFY_FULL` connects encrypted as `localhost` and is
 refused as `127.0.0.1`.
 
+`taffy-platform` is tested with Mockito mocks of Paper's interfaces and events. For `RecipeGuard` and
+`ItemSource.vanilla()`, only a server run covers: whether a result the guard cleared stays cleared as the crafting
+grid changes, shift-click crafting and recipe book fills included, the `isRepair()` and the recipe key of a repair
+in the crafting grid at `PrepareItemCraftEvent` and `CraftItemEvent`, the crafter's grid that
+`Block.getState(false)` reads at `CrafterCraftEvent` while it still holds the inputs, the recipe and inputs of the
+smithing table at `PrepareSmithingEvent` and `SmithItemEvent`, the guard's handlers on several Folia region threads
+at once, and what the server's `/give` item parser behind `ItemFactory.createItemStack` accepts and the messages it
+gives, also off the main thread, on Paper 26.3 and on Paper 26.1.2 build 66, the oldest supported server.
+
 `taffy-hooks` is tested against the integrations' API jars with Mockito. Only a server run covers: Paper's
 class loader isolation that gives `NOT_VISIBLE`, the Nexo, Oraxen and WorldGuard calls whose entry classes
 cannot start off a server, PlaceholderAPI registration and request dispatch, how LuckPerms merges a temporary
 group with an existing one, and the four hologram plugins' real create, update, move and remove calls, where each
-draws a hologram's bottom line, and their removal of a hologram when its world unloads.
+draws a hologram's bottom line, and their removal of a hologram when its world unloads. From 0.4.21 a server run
+also covers `CustomItems.lookup` through the real item plugins and the server's item parser, where a reference
+whose plugin is still loading its items misses with `NOT_READY` and is found once `ready()` is `true`.
 
 `taffy-gui` is tested with Mockito and fake views. Only a server run covers: the anvil built through
 `MenuType.ANVIL` and the text it returns, whether the `ItemFlag`s hide the same tooltip lines Tradefloor's
@@ -475,7 +487,10 @@ data components hid, the lifetime of a cancel link's click callback, chat event 
 messages, the crafting or creative screen check that decides whether a finished prompt reopens its menu,
 `registerEvents` on the two package-private listeners (a unit test covers Paper's `EventExecutor.create`),
 and whether Folia's shutdown thread owns every player when plugins disable at a server stop, which leaves
-only a disable while the server runs with menus open.
+only a disable while the server runs with menus open. From 0.4.21 a server run also covers what a client shows
+for a layout item's item model, with and without a resource pack that defines it, for a player head from a skin
+URL or a base64 texture, and for the item a reference names, with the layout text over it or with its own text,
+and whether each custom item plugin builds its items on the Folia region thread that owns the viewer.
 
 `taffy-metrics` is tested against the real SDK classes with a loopback HTTP sink in place of the metrics
 servers. Only a server run and a real dashboard cover: real bStats and FastStats submissions, bStats and

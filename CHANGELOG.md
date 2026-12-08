@@ -3,6 +3,239 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.21] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
+
+### Added
+- `taffy-platform`: `RecipeGuard` keeps a plugin's own items, such as vouchers, keys and tokens, out of the recipes
+  of the `minecraft` namespace, which would otherwise take one as the plain material it is made of.
+  `RecipeGuard.protect(Plugin plugin, ErrorReports errors, Predicate<ItemStack> isMine)` registers a listener of the
+  plugin that guards the crafting grid and the crafter and returns the guard, as in
+  `RecipeGuard.protect(this, errors, stack -> stack.getPersistentDataContainer().has(voucherId.key()))`.
+  `protect(Plugin, ErrorReports, Predicate<ItemStack>, Set<RecipeGuard.Station> stations)` guards each station of the
+  set as well, and the three-argument form is that call with `Set.of()`. Nothing is guarded until a plugin calls it,
+  and each call guards the stacks its own `isMine` accepts and no others, so no guard is shared by the plugins of a
+  server. The guard blocks a recipe when the recipe is `Keyed` with the namespace `NamespacedKey.MINECRAFT`, as every
+  built-in recipe is, and one of its non-empty input stacks is one `isMine` accepts and the recipe does not ask for,
+  whatever the recipe would do with that stack: take it, keep it or copy it. At `PrepareItemCraftEvent` a repair of
+  two damaged items (`isRepair()`) counts as a `minecraft` recipe whatever its key. A recipe asks for a stack when
+  one of its choices is a `RecipeChoice.ExactChoice` whose `test` accepts the stack: a value of the choice map of a
+  `ShapedRecipe`, an element of the choice list of a `ShapelessRecipe`, the input or material of a `TransmuteRecipe`,
+  the base or addition of a `SmithingRecipe`, or the template of a `SmithingTransformRecipe` or `SmithingTrimRecipe`.
+  The check is per stack, not per slot: a stack the recipe asks for in one slot is let through in every slot. No
+  other kind of choice asks for a stack, a `RecipeChoice.PredicateChoice` included, and a recipe with no choices,
+  such as `minecraft:firework_rocket`, asks for none. A recipe of another namespace, such as one another plugin
+  registered under its own key, and a craft with no recipe are let through, and `isMine` is not called for them.
+  - In the crafting table and the crafting grid of the player's inventory the guard clears the result at
+    `PrepareItemCraftEvent`, so none shows, and cancels the `CraftItemEvent` of a result taken anyway, as when
+    another plugin set the result back after the guard, and clears that result. The forms of `Server.craftItem` and
+    `Server.craftItemResult` that take a player fire a `PrepareItemCraftEvent`, so their result is cleared the same
+    way. A crafter block fires no `PrepareItemCraftEvent`, so the guard reads the crafter's grid through
+    `Block.getState(false)`, without a snapshot, and cancels the `CrafterCraftEvent`, and the crafter does not craft.
+    When the block's state is not a `Crafter`, the craft of a `minecraft` recipe is cancelled. With
+    `RecipeGuard.Station.SMITHING` it also guards the smithing table, whose inputs are its template, equipment and
+    mineral: it clears the result at `PrepareSmithingEvent`, and cancels the `SmithItemEvent` of a result taken
+    anyway and clears that result. Each handler runs at `EventPriority.HIGHEST` and acts on an event another plugin
+    cancelled too. `Station` may gain a constant in any release, so a `switch` over it needs a `default` branch.
+  - Not covered: the furnace, smoker, blast furnace and campfire, as food or as fuel, the stonecutter, the loom, the
+    cartography table, the anvil, the grindstone, the brewing stand, the composter and villager trades, and a craft
+    that fires none of the events above, such as one through the forms of `Server.craftItem` and
+    `Server.craftItemResult` that take no player, or another plugin's auto-crafter. A plugin that keeps its items out
+    of one of these blocks them there itself, as by cancelling the click that places one.
+  - `protect` is called while the plugin is enabled, such as in `onEnable`, on the thread that enables it. For a
+    plugin that is not enabled the server's `IllegalPluginAccessException` passes on, and a `null` argument or
+    element of `stations` throws `NullPointerException`; nothing is registered then. `isMine` is called on the thread
+    that fires the event: the thread that owns the player for the crafting grid and the smithing table, the thread
+    that owns the crafter's block for the crafter, and the thread that calls a form of `Server.craftItem` or
+    `Server.craftItemResult` that takes a player. On Paper that is the main thread. On Folia it is a region thread,
+    and several region threads can call it at once, so `isMine` is thread-safe, does not block, does not change the
+    stack and reads nothing but the stack, as a read of the stack's persistent data does. It is called only with a
+    non-empty stack, at most once per stack of one event.
+  - When `isMine` throws a `RuntimeException` for a stack, the recipe is blocked, whether or not it asks for that
+    stack. The exception is reported to the `ErrorReports` under `RecipeGuard.SOURCE` (`recipe-guard.check`) and
+    logged through a `ThrowLog` of the plugin's logger: the first time with its stack trace, later at most one line
+    a minute. When it throws an `Error`, the recipe is blocked and the `Error` passes on to the server, which logs
+    it, and nothing is reported for it.
+  - The guard ends when the plugin disables, since the server then unregisters every listener of the plugin, or at
+    `close()`, which may be called from any thread and does nothing more on a second call. An event being handled on
+    another thread while `close()` runs may still have its recipe blocked. A plugin needs no disable step for it. To
+    change `isMine` or the stations, a plugin closes the guard and calls `protect` again.
+- `taffy-platform`: `ItemSource` builds the item that a reference in a configuration names, or says why it builds
+  none, so a plugin, and the Taffy classes that build items from configuration such as `ItemSpec` of `taffy-config`,
+  make one call for every form of reference. It is a functional interface whose
+  `ItemSource.Lookup lookup(String reference)` gives an
+  `ItemSource.Lookup(@Nullable ItemStack item, @Nullable ItemSource.Miss miss, @Nullable String detail)`: the item,
+  or the miss with what the source says about it for the server owner, a detail whose wording is not part of the API.
+  A source never throws for a reference it cannot build, an item it returns is not empty, and the reference is read
+  as it is given, without trimming. A `null` reference throws `NullPointerException`. A lookup runs on the calling
+  thread, and each source states the threads it may be called on. `Lookup.found(ItemStack)` and
+  `Lookup.missed(Miss, String detail)` build a lookup and throw `NullPointerException` for a `null` item or miss,
+  and the constructor throws `IllegalArgumentException` when the item and the miss are both `null` or both set, or
+  when a detail stands beside an item. `ItemSource.Miss` is
+  `UNSUPPORTED` (the source reads no reference of this form), `INVALID` (a form the source reads, but blank,
+  malformed or refused by the server, with the detail saying why), `UNKNOWN_PLUGIN`, `PLUGIN_OFF`, `NOT_READY`,
+  `UNKNOWN_ID` or `FAILED`. The last five mean what the reasons of the same name of `CustomItems.Built.Reason` in
+  `taffy-hooks` mean, and `UNKNOWN_ID` is also an empty stack the server built. A later version may add constants, so
+  a `switch` over them keeps a `default` branch. `ready()` is `true` unless a lookup can miss now with `NOT_READY`,
+  and its default implementation returns `true`: a plugin that builds its items at enable builds them once it is
+  `true`, or builds them again when it turns `true`, so that an item whose plugin is still loading does not stay at
+  its fallback.
+  - `ItemSource.vanilla()` is the source of the items the server builds without an item plugin, for a plugin that
+    does not use `taffy-hooks`. A `serialized:<base64>` reference, the prefix in lower case, gives the stack
+    `ItemBuilder.deserializeOrThrow` rebuilds, and its `IllegalArgumentException` is `INVALID` with the exception's
+    message as the detail. A `minecraft:<item>` or `minecraft:<item>[<components>]` reference, the prefix in any
+    case, goes to `ItemFactory.createItemStack` of `Bukkit.getItemFactory()`, which reads it as the `/give` command
+    reads its item argument, with no count, as in `minecraft:diamond_sword[minecraft:max_stack_size=1]`. The item id,
+    the text after the prefix up to the first `[` or the end, is passed in lower case (`Locale.ROOT`), and the
+    components as written. An `IllegalArgumentException` of the server, which an unknown item, an unknown or
+    malformed component and text after the item each give, is `INVALID`, with the message of its cause as the detail
+    when the cause has one, else its own message. An empty stack, as `minecraft:air` gives, is `UNKNOWN_ID`. A blank
+    reference is `INVALID` with the detail `the reference is blank`, and any other reference, such as `nexo:ruby`, is
+    `UNSUPPORTED`. Anything else the server throws passes on. The source needs a running server, from `onEnable` on.
+    It reads the server's registries and item data and touches no world, chunk, entity or player, so it may be called
+    on any thread, and on Folia it is no region-thread work. Its `ready()` is always `true`, and it logs and reports
+    nothing and holds no state.
+- `taffy-hooks`: `CustomItems` implements `ItemSource` of `taffy-platform`. `lookup(String reference)` sends a blank
+  reference, and one that starts with `serialized:` or with `minecraft:` in any case, to `ItemSource.vanilla()` and
+  to no item plugin, so an item plugin's own id that starts with either is written with the plugin's key, as in
+  `itemsadder:minecraft:ruby`. It builds any other reference as `build(String)` builds it and gives each
+  `CustomItems.Built.Reason` as the `ItemSource.Miss` of the same name, with no detail. An empty stack an item plugin
+  builds is `UNKNOWN_ID`. A reference that `CustomItemRef.parse` refuses, such as `nexo:` with nothing after the key,
+  is `INVALID` with the message of that exception as the detail, where `build` throws it. A custom item reference
+  keeps the thread rule, the logging and the reporting of `build`, so it is looked up on the thread that owns the
+  item, and the other forms keep those of `ItemSource.vanilla()`. `ready()` now implements `ItemSource.ready()` and
+  is unchanged. `build(String)` and `create(String)` are unchanged too, and still offer every reference, a
+  `serialized:` or `minecraft:` one included, to the item plugins.
+- `taffy-config`: `ItemSpec.build(ItemSource source, Material fallback, Function<String, Component> renderer,
+  Logger logger, Consumer<ConfigProblem> problems)` gives an `ItemBuilder` for the item a spec defines, built from
+  `reference()` through the source the plugin passes, such as `CustomItems` of `taffy-hooks` or
+  `ItemSource.vanilla()`, so `taffy-config` still does not depend on `taffy-hooks`. Without a reference it is
+  `overMaterial(fallback, renderer, logger, problems)`, and the source is not called. With one,
+  `source.lookup(reference())` runs once on the calling thread. A found item gives `overStack` over that item, and
+  `material()` is not used. A miss is passed to `problems` as a `ConfigProblem.Severity.WARNING` with the spec's file
+  and path and no fix, and the result is `overMaterial(fallback, renderer, logger, problems)`, which starts from the
+  material of the file, or from `fallback` when the file names none or one that is not an item. The message is
+  `<path> names the item <reference>, which <cause> (<miss>), so <material> is used.`, as in
+  `reward.item names the item "nexo:ruby", which needs an item plugin that is not on (PLUGIN_OFF), so paper is used.`
+  The reference is written as `ConfigReader.describe` writes a text, `<miss>` is the name of the `ItemSource.Miss`
+  followed by a colon, a space and the detail when the lookup has one, the detail cut to its first 100 characters
+  followed by `...` when longer, and `<material>` is the key of the material the builder starts from. `<cause>` is
+  `is in a form this plugin does not read` for `UNSUPPORTED`, `is not valid` for `INVALID`, `names no item plugin`
+  for `UNKNOWN_PLUGIN`, `needs an item plugin that is not on` for `PLUGIN_OFF`,
+  `needs an item plugin that is still loading its items` for `NOT_READY`, `names no item` for `UNKNOWN_ID`,
+  `an item plugin failed to build` for `FAILED` and `gives no item` for any later constant. Every other problem is
+  one of `overMaterial` or `overStack`, after the miss. A `NOT_READY` miss is reported as any other, so a plugin
+  builds its items once `ItemSource.ready()` is `true`. The lookup runs under the thread rule of the source, any
+  thread with `ItemSource.vanilla()` and the rule its Javadoc states for `CustomItems`, and the rest of the call
+  keeps the rule of `overMaterial`. A `null` argument, and a source that returns `null`, throw
+  `NullPointerException`. Anything else `source.lookup` throws passes on unchanged, and no problem is reported for
+  it. The Javadoc of `ItemSpec` no longer says that Taffy does not build an item from the reference.
+- `taffy-gui`: `SlotPattern` reads a chest menu drawn as rows of characters and gives the slots each character stands
+  for, so a plugin's layout file can draw a menu, as in `pattern: ["#########", "#ooooooo#", "###<C>###"]`, instead
+  of listing slot numbers. `SlotPattern.of(List<String> rows)` takes the rows, top row first, and copies the list.
+  `slots(char symbol)` gives the slots a character is drawn in, in reading order, which is row by row from the top
+  and each row from the left, and an empty list for a character the pattern does not hold, which `ItemLayout.of`
+  refuses. `ordered(String order)` gives a fill path: the slots of the first character of `order` in reading order,
+  then those of the second, and so on. A path in any order is drawn with a character of its own for each step, such
+  as rows that start `147`, `258` and `369` with the order `123456789` for a block filled column by column. The path
+  is never empty and holds no slot twice. `rows()` gives the rows, whose number a plugin passes to
+  `MenuLayout.of(String, int)`, and the slot lists feed `ItemLayout.of(String, List<Integer>, Material)` and
+  `PagerLayout.of(List<Integer>)`, as in `PagerLayout.of(pattern.ordered("o"))`. Rows and columns are counted from 1
+  and slots from 0, so the character at row `r`, column `c` stands for the slot `(r - 1) * 9 + (c - 1)`. A pattern
+  has 1 to 6 rows of exactly 9 characters, each from U+0020 to U+007E: an ASCII letter, digit, symbol or space. No
+  character has a meaning of its own: each stands for the slots it is drawn in, an upper case and a lower case letter
+  are different characters, and the slots of a character the plugin asks nothing about, such as a space, are left to
+  the rest of the layout and the filler. A later version may accept more characters, so a pattern this version
+  refuses may be accepted by a later one.
+  - `of` checks the number of rows first, then each row from the top, its characters from column 1 before its length,
+    and throws `IllegalArgumentException` for the first problem found, with one of the messages
+    `a pattern has 1 to 6 rows, not <n>`,
+    `row <r>, column <c> is U+<hex>, not an ASCII letter, digit, symbol or space`, for the first character outside
+    U+0020 to U+007E written as its code point in upper case hexadecimal digits, at least four, and
+    `row <r> has <n> characters, not 9`, with `1 character` for a row of one. `ordered` counts positions from 1, one
+    for each code point, writes a character from U+0021 to U+007E in single quotes, such as `'o'`, and any other as
+    `U+<hex>`, such as `U+0020` for a space. It checks the positions from the first and throws
+    `IllegalArgumentException` for the first problem found, with `the order is empty`,
+    `order position <p> is <character>, which is not in the pattern` or
+    `order position <p> is <character>, which position <q> already names`. A `null` list, row or order throws
+    `NullPointerException`.
+  - A pattern is immutable, every method may be called on any thread, and it calls no server API. Two patterns are
+    equal when their rows are equal, and `toString()` gives `SlotPattern[rows=<rows>]`. Taffy still reads no menu
+    file: the plugin reads the rows from its own files and passes them in.
+- `taffy-gui`: a layout item can show an item model, the item an item reference names or a player head, beyond its
+  material. `ItemLayout.itemModel(@Nullable NamespacedKey itemModel)`,
+  `ItemLayout.reference(@Nullable String reference)` and `ItemLayout.headTexture(@Nullable String texture)` each give
+  a copy with that value replaced, and `itemModel()`, `reference()` and `headTexture()` give it back, `null` when the
+  item has none, as `ItemLayout.of` gives. `Menus.Parts.itemSource(@Nullable ItemSource itemSource)` gives a copy of
+  the parts with the `ItemSource` of `taffy-platform` that builds the item of each reference, such as the plugin's
+  `CustomItems` of `taffy-hooks`, and `Menus.Parts.itemSource()` gives it back, `null` from `Menus.Parts.of`. While
+  the parts have no item source, `Menus.register(Menu)` throws `IllegalArgumentException` for an item with a reference
+  in the layout of the menu it registers, and `Menus.reload(Map)` for one in the layout of a registered menu, as in
+  `item buy of the shop menu has the item reference nexo:ruby, but the menus have no item source`, with a reference
+  longer than 100 characters written as its first 100 characters followed by `...`, and a refused reload leaves the
+  layouts as they were.
+  - `itemModel` sets the model through `ItemMeta.setItemModel` on the item shown: its material, the item its
+    reference names or its head. The server does not check that a resource pack defines the model, and a client
+    without such a model shows the missing model.
+  - Each time the menus draw an item with a `reference`, once per item at each render, they ask their item source for
+    it on the viewer's entity thread, which on Folia is the region thread that owns the viewer, so draws of several
+    viewers may ask the source at once. Nothing is cached, and the item shown is a copy of the item the source gives.
+    An item that a spec icon (`Frame.Spec.icon`) replaces is drawn without asking the source.
+    The reference is passed to the source as given, and `reference` throws `IllegalArgumentException` for a blank
+    one. The menus keep the source for as long as they exist, so a plugin that detects its custom items again, as
+    after `CustomItems.close()` and a new `CustomItems.detect`, passes a source that reads the one it holds at each
+    call, such as a lambda over a volatile field.
+  - `headTexture` shows a player head with that texture, whatever the item's material. A texture that starts with
+    `http://` or `https://`, in any letter case, is the URL of a skin, such as
+    `http://textures.minecraft.net/texture/<hash>`, and any other texture is the base64 value of a `textures`
+    property, the `eyJ0ZXh0...` form. The head is built as `SkullBuilder.fromUrl` or `SkullBuilder.fromTexture`
+    builds it, with no network call: the client fetches the skin, and shows a default skin for a texture it cannot
+    read. `headTexture` throws `IllegalArgumentException` for a blank texture, a URL holding a double quote or a
+    backslash, a texture that is neither such a URL nor text that `Base64.getDecoder()` decodes into text that starts
+    with `{` and holds `"textures"`, and a texture that makes a `textures` property of more than 32767 characters.
+    `reference` and `headTexture` each throw `IllegalArgumentException` for a value while the item has the other one.
+  - An item that names none of the three is drawn as the `Icon.Button` it was drawn as before, and so is an item whose
+    reference gives no item while it has no item model. Any other item that names one is drawn as an `Icon.Real`. The
+    item of a reference keeps its own text unless the layout or the lang sets it. To tell whether the lang sets it, the
+    menus ask `TextSource.has` of the parts, at each draw of an action item with a reference, for the `<base>.name` key
+    of each of its lang key bases unless the layout sets a name, and for each `<base>.lore` key unless the layout sets
+    lore; for an item without a reference they ask nothing new. A plugin `TextSource` that keeps the default `has`,
+    which answers `true` for every key, makes such an item read as one whose lang sets its name and lore. A name that
+    `ItemLayout.name` or a lang key of the item sets becomes the custom name of the item shown, in place of the name it
+    had. Lore set the same way, followed by the spec's `Frame.Spec.extraLore()`, replaces the item's lore, and empty
+    lore removes it. When a name or lore is set, the item's attribute, enchantment and similar detail lines are hidden
+    and its tooltip is shown. With neither set the item keeps the name, lore, detail lines and tooltip the source built,
+    and with no lore set the extra lore goes under the item's own lore after a blank line, as under any `Icon.Real`. So
+    a button with a reference and no name key in the lang shows the item's own name, where a button of a material shows
+    the missing-key marker. A player head, a material that takes an item model, and the material that a reference of an
+    item with an item model falls back to read like the `Icon.Button` of an item that names none: the name becomes the
+    custom name of the item shown, the lore replaces its own, its detail lines are hidden, and an item drawn without a
+    name hides its whole tooltip. In every case a spec that glints sets the glint override of the item shown, and an
+    action item shows the amount of its spec.
+  - When the source gives no item for a reference, the item is drawn as if it had no reference: its material, with its
+    item model when it has one, and as the `Icon.Button` of its material otherwise. A miss of
+    `ItemSource.Miss.NOT_READY`, as from a custom item plugin that is still loading its items, is not logged, and the
+    next draw asks again. Any other miss, an empty stack and a source that throws a `RuntimeException` or returns `null`
+    are each logged as a warning that starts with `gui: item <id> of the <menu> menu shows <MATERIAL>:` and goes on with
+    `the item reference <reference> gives no item (<MISS>)`, `the item reference <reference> gives an empty stack` or
+    `the item source failed on the item reference <reference>: <exception>`, where a colon, a space and the detail
+    follow the name of the miss when the lookup has a detail. A source that throws is logged with its stack trace and
+    reported to the `ErrorReports` under the new source `gui.item`. Each is logged once for each menu, item and
+    reference until `Menus.reload` next accepts layouts, and a reference or detail longer than 100 characters is written
+    as its first 100 characters followed by `...`. A `null` result is logged and reported as a `NullPointerException`
+    with the message `the item source gave no result for <reference>`. An `Error` the source throws is not caught and
+    fails the draw.
+- `taffy-gui`: the menus of `MenuTesting` draw a layout item that names an item model, an item reference or a head
+  texture as the `Icon.Button` of its material, as they draw an item that names none, because its stack needs a
+  running server, and never ask the item source of the parts. Their `Menus.register` and `Menus.reload` refuse an
+  item with a reference while the parts have no item source, as the menus of `new Menus(parts)` do.
+
+### Changed
+- `taffy-gui`: `ItemLayout.toString()` ends with `, itemModel=<key>, reference=<reference>, headTexture=<texture>]`
+  after the lore, with `null` for each value the item does not set, and `equals` and `hashCode` take the three values
+  in. Two items that set none of them are equal as before.
+
 ## [0.4.20] - 2026-12-08
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
