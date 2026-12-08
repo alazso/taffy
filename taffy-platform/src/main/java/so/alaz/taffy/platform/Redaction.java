@@ -85,7 +85,8 @@ import java.util.regex.Pattern;
  *       {@code #} comment after the {@code :}, as in a tab-indented {@code token: |} inside the block, with the
  *       blank lines and comment lines between these lines. Any other line ends the block, also one whose
  *       indentation mixes tabs and spaces with the key's so that it looks deeper. The block is hidden as one, from
- *       the first character of its first line to the end of its last. When a block key has no block and the first
+ *       the first character after the indentation of its first line to the end of its last. When a block key has
+ *       no block and the first
  *       line below it that is neither blank nor a comment line has an indentation that is no start of the key's,
  *       with a space in place of the {@code -} of a list item, and is neither a list item nor a key that a space or
  *       the end of its line follows, that line is the value and is hidden with the comment lines above it, as

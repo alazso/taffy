@@ -155,7 +155,7 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   `taffy-metrics`. When a key that holds a secret word starts its line, also in quotes and after the `-` of a
   list item, and only a `|` or `>` block indicator, a `#` comment or nothing follows its `:`, the lines below it
   that are indented deeper than the key are hidden as one `[redacted]`, with the blank lines and the `#` comment
-  lines at any indentation between them, so a commented-out item does not end a list of tokens. The comment lines
+  lines at any indentation between them. The comment lines
   between the key and its first deeper line are hidden with the block, and so is a comment on the line of a key
   that ends in `password`, `passwd`, `pwd` or `passphrase`. When the first deeper line is a list item, each later
   `- ` line at any indentation belongs to the block too, and a line whose indentation holds a tab belongs to it
