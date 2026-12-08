@@ -65,15 +65,20 @@ import java.util.stream.Stream;
  *       file outside it, so the {@code Config} lines hold no absolute path. A file of more than
  *       {@value #MAX_CONFIG_BYTES} bytes is cut after the last {@code \n} among its first
  *       {@value #MAX_CONFIG_BYTES} bytes, so the line the cut falls in is left out whole, as is all of a file with
- *       no {@code \n} there, and its text is followed by the line {@code cut after the first 256 KiB} behind two
+ *       no {@code \n} there. The blank lines and the lines that hold only a {@code #} comment at the end of what is
+ *       kept are left out too, since {@link Redaction#hide} hides such lines below a secret key only with the block
+ *       that follows them. The text is followed by the line {@code cut after the first 256 KiB} behind two
  *       spaces. A byte order mark at the start of the file is left out. A file that cannot be read, or whose bytes
  *       before the cut are not UTF-8, has the one line {@code could not be read: <exception class>} behind two
  *       spaces instead of its text. The bytes from the cut on are not checked;</li>
  *   <li>when a {@link RecentLog} was given, the line {@code Recent log} and each of its entries, the oldest first,
  *       or the line {@code none} behind two spaces when it holds none. The first line of an entry follows behind
  *       two spaces and each further line behind four, and an empty line stays empty. Each entry is passed whole
- *       through {@link Redaction#hide}, except the date and time at its start, whose time {@link Redaction#hide}
- *       would read as an IPv6 address.</li>
+ *       through {@link Redaction#hide}, except the date, time and level at its start, which stay as they are, so
+ *       the message starts its line for the rules of {@link Redaction#hide} that read a key at the start of a line,
+ *       and the time is not read as an IPv6 address. Of a level name that holds a space, the part before that space
+ *       stays. The date and time of an entry carry no offset from UTC and can have been taken at another offset
+ *       than the one on the first line, such as before a change to or from daylight saving time.</li>
  * </ol>
  *
  * <p>The file is written to a new temporary file in the same folder, whose name is the file's name followed by
@@ -113,7 +118,9 @@ public final class DiagnosticFile {
     private static final DateTimeFormatter HEADER_TIME =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx", Locale.ROOT);
 
-    private static final Pattern ENTRY_TIME = Pattern.compile("\\+?\\d{4,}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} ");
+    /** The date, time and level at the start of a {@link RecentLog} entry, up to the space after the level. */
+    private static final Pattern ENTRY_HEAD =
+        Pattern.compile("\\+?\\d{4,}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} [^ \\n]+ ");
 
     private static final Object WRITING = new Object();
 
@@ -332,10 +339,10 @@ public final class DiagnosticFile {
         }
     }
 
-    /** {@code entry} as {@link Redaction#hide} returns it, with the date and time at its start kept. */
+    /** {@code entry} as {@link Redaction#hide} returns it, with the date, time and level at its start kept. */
     private static String hidden(String entry) {
-        Matcher time = ENTRY_TIME.matcher(entry);
-        int start = time.lookingAt() ? time.end() : 0;
+        Matcher head = ENTRY_HEAD.matcher(entry);
+        int start = head.lookingAt() ? head.end() : 0;
         return entry.substring(0, start) + Redaction.hide(entry.substring(start));
     }
 
@@ -360,7 +367,8 @@ public final class DiagnosticFile {
 
     /**
      * The text of {@code file}, cut after the last {@code \n} among its first {@value #MAX_CONFIG_BYTES} bytes when
-     * it is longer, without a byte order mark.
+     * it is longer, without the blank lines and lines that hold only a {@code #} comment before that cut, and
+     * without a byte order mark.
      */
     private static Text read(Path file) throws IOException {
         byte[] bytes;
@@ -370,9 +378,12 @@ public final class DiagnosticFile {
         boolean cut = bytes.length > MAX_CONFIG_BYTES;
         int kept = Math.min(bytes.length, MAX_CONFIG_BYTES);
         if (cut) {
-            // The byte of a line break is never part of a longer UTF-8 character.
+            // The bytes of a line break, a space, a tab and a # are never part of a longer UTF-8 character.
             while (kept > 0 && bytes[kept - 1] != '\n') {
                 kept--;
+            }
+            while (kept > 0 && blankOrComment(bytes, lineStart(bytes, kept - 1), kept - 1)) {
+                kept = lineStart(bytes, kept - 1);
             }
         }
         String decoded = StandardCharsets.UTF_8.newDecoder()
@@ -381,6 +392,31 @@ public final class DiagnosticFile {
             .decode(ByteBuffer.wrap(bytes, 0, kept))
             .toString();
         return new Text(decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded, cut);
+    }
+
+    /** The index of the first byte of the line whose line break is at {@code end}. */
+    private static int lineStart(byte[] bytes, int end) {
+        int start = end;
+        while (start > 0 && bytes[start - 1] != '\n') {
+            start--;
+        }
+        return start;
+    }
+
+    /**
+     * Whether the bytes from {@code start} to {@code end} hold only spaces, tabs and carriage returns, or a
+     * {@code #} after spaces and tabs.
+     */
+    private static boolean blankOrComment(byte[] bytes, int start, int end) {
+        for (int i = start; i < end; i++) {
+            if (bytes[i] == '#') {
+                return true;
+            }
+            if (bytes[i] != ' ' && bytes[i] != '\t' && bytes[i] != '\r') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private record Taken(String stamp, int number) {

@@ -28,18 +28,23 @@ import java.util.logging.Logger;
  *
  * <p>Every record that reaches the handlers of that logger is kept, also one that another plugin logs: Paper gives
  * two plugins of the same logger prefix the same logger, and a logger named {@code <name>.<more>}, such as the
- * logger of a plugin named {@code Shop.Addon}, hands its records to the handlers of the logger {@code <name>} too.
+ * logger of a plugin named {@code Shop.Addon}, hands its records to the handlers of the logger {@code <name>} too
+ * when the logger {@code <name>} was created first, as when the plugin {@code <name>} loads before it, since Paper
+ * sets the parent of a plugin's logger only once.
  *
  * <p>An entry is the local date and time of the record as {@code yyyy-MM-dd HH:mm:ss}, in the time zone the JVM had
- * when the log was attached, a space, the name of the record's level, such as {@code WARNING}, a space and the
- * record's message, formatted as {@link Formatter#formatMessage} formats it, which gives the message as it was
- * logged when a parameter throws an exception while it is formatted. When the record carries a throwable, more lines
- * follow, each after a {@code \n}: the throwable's {@code toString()}, up to {@value #MAX_FRAMES} of its stack frames
- * as {@code at <frame>} and, when it has more, the line {@code ... <n> more}, then for each cause in turn
+ * when the log was attached and with no offset from UTC, a space, the name of the record's level, such as
+ * {@code WARNING}, a space and the record's message, formatted as {@link Formatter#formatMessage} formats it, which
+ * writes a number among the parameters with the grouping separators and digits of the JVM's default locale, such
+ * as {@code 123,456} for {@code 123456}, and gives the message as it was logged when a parameter throws an
+ * exception while it is formatted. When the record carries a throwable, more lines follow, each after a
+ * {@code \n}: the throwable's {@code toString()}, up to {@value #MAX_FRAMES} of its stack frames as
+ * {@code at <frame>} and, when it has more, the line {@code ... <n> more}, then for each cause in turn
  * {@code Caused by: <cause>} and up to {@value #MAX_FRAMES} of the cause's frames in the same way. An entry longer
- * than {@value #MAX_ENTRY} characters is cut after the last space, tab or line break that leaves room for a
- * {@code ...} within {@value #MAX_ENTRY} characters, and ends in {@code ...}, so it holds no part of the word the cut
- * falls in, such as the start of a URI whose password {@link Redaction} would then not find. When anything else
+ * than {@value #MAX_ENTRY} characters is cut after the last {@code \n} that leaves room for a {@code ...} within
+ * {@value #MAX_ENTRY} characters, or after the space after its level when no such {@code \n} follows it, and ends in
+ * {@code ...}, so it holds no part of the line the cut falls in, such as the start of a quoted password whose end
+ * {@link Redaction} would then not find. When anything else
  * throws while a record is formatted, such as a parameter that throws an {@link Error} or a throwable whose
  * {@code toString()} throws, the entry is {@code <date> <time> <level> could not be formatted: <exception class>},
  * or {@code could not be formatted: <exception class>} alone when the date and time or the level cannot be read, and
@@ -181,7 +186,7 @@ public final class RecentLog implements AutoCloseable {
             entry.setLength(head);
             entry.append("could not be formatted: ").append(failure.getClass().getName());
         }
-        return cut(entry);
+        return cut(entry, head);
     }
 
     private static void frames(StringBuilder entry, StackTraceElement[] frames) {
@@ -203,19 +208,23 @@ public final class RecentLog implements AutoCloseable {
         }
     }
 
-    private static String cut(StringBuilder entry) {
+    /**
+     * {@code entry}, or when it is longer than {@value #MAX_ENTRY} characters, its text up to the last {@code \n}
+     * after its first {@code head} characters that leaves room for {@code ...}, or up to its first {@code head}
+     * characters when there is no such {@code \n}, followed by {@code ...}.
+     */
+    private static String cut(StringBuilder entry, int head) {
         if (entry.length() <= MAX_ENTRY) {
             return entry.toString();
         }
         int end = MAX_ENTRY - CUT.length();
-        while (end > 0 && !breaks(entry.charAt(end - 1))) {
+        while (end > head && entry.charAt(end - 1) != '\n') {
+            end--;
+        }
+        if (end > 0 && Character.isHighSurrogate(entry.charAt(end - 1))) {
             end--;
         }
         return entry.substring(0, end) + CUT;
-    }
-
-    private static boolean breaks(char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 
     /** Keeps each record it is handed as an entry, until the log is closed. */

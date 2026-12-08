@@ -50,16 +50,19 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   line indented two spaces and its further lines four, or the one line `none` when the log holds no entry. Each
   config text is passed whole through `Redaction.hide`, so the items of a YAML list, the text of a block scalar and
   the keys of a section below a secret key such as `tokens:` or `private-key: |` are hidden with it. Each log entry
-  goes through `Redaction.hide` too, except the date and time at its start, whose time `Redaction.hide` would read
-  as an IPv6 address. `Redaction.hide` is no proof that nothing personal is left, such as a player name in a log
-  line, so the owner reads the file before sharing it.
+  goes through `Redaction.hide` too, except the date, time and level at its start, so the message starts its line
+  for the rules that read a key at the start of a line, and the time is not read as an IPv6 address. Of a level
+  name with a space in it, the part before the space stays out. The date and time of an entry carry no offset from
+  UTC and can have been taken at another offset than the first line's. `Redaction.hide` is no proof that nothing
+  personal is left, such as a player name in a log line, so the owner reads the file before sharing it.
   - A config path is shown inside the data folder with `/` between its names, such as `lang/en.yml`, and as its
     file name alone outside it, so the `Config` lines hold no absolute path. A config file of more than 256 KiB is
     cut after the last `\n` among its first 256 KiB, followed by the line `cut after the first 256 KiB`. The line
     the cut falls in is left out whole, so no part of it, such as the start of a URI whose password
-    `Redaction.hide` would then not find, is shown, and a file with no `\n` there shows no text. A config file that
-    cannot be read, or that is not UTF-8 in the bytes it keeps, shows the one line
-    `could not be read: <exception class>`. A byte order mark is left out.
+    `Redaction.hide` would then not find, is shown, and a file with no `\n` there shows no text. The blank lines and
+    `#` comment lines at the end of what is kept are left out too, since `Redaction.hide` hides such lines below a
+    secret key only with the block that follows them. A config file that cannot be read, or that is not UTF-8 in
+    the bytes it keeps, shows the one line `could not be read: <exception class>`. A byte order mark is left out.
   - When the name is taken, `-2`, `-3` and so on is added before `.txt`. A name is taken when an entry of that
     name or of its temporary name exists, and a write also takes a number above that of each earlier write to the
     folder in the same second, so no two writes take the same name, also once the retention has deleted the file
@@ -80,13 +83,15 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   (`RecentLog.DEFAULT_CAPACITY`), and `attach(Plugin, int capacity)` keeps 1 to 1000 (`RecentLog.MAX_CAPACITY`).
   A capacity outside that range throws `IllegalArgumentException` before the logger is read. Each record the
   logger hands to its handlers becomes one entry when it is published, since a record's parameters can change
-  later: the local date and time as `yyyy-MM-dd HH:mm:ss`, the level name and the message as
-  `java.util.logging.Formatter.formatMessage` formats it. For a throwable the entry goes on with its
+  later: the local date and time as `yyyy-MM-dd HH:mm:ss` with no offset from UTC, the level name and the message
+  as `java.util.logging.Formatter.formatMessage` formats it, which writes a number parameter with the grouping
+  separators and digits of the JVM's default locale, such as `123,456`. For a throwable the entry goes on with its
   `toString()`, up to 8 stack frames as `at <frame>` lines and `... <n> more` when it has more, and each cause as
-  `Caused by: <cause>` with up to 8 frames. An entry over 4096 characters is cut after the last space, tab or line
-  break that leaves room for a closing `...` within 4096 characters, and then ends in `...`, so it keeps no part of
-  the word the cut falls in, such as the start of a URI whose password `Redaction.hide` would then not find, and
-  no half of a character. A record whose formatting throws anyway, such as a parameter that throws an `Error` or a
+  `Caused by: <cause>` with up to 8 frames. An entry over 4096 characters is cut after the last `\n` that leaves
+  room for a closing `...` within 4096 characters, or after the space after its level when no such `\n` follows
+  it, and then ends in `...`, so it keeps no part of the line the cut falls in, such as the start of a quoted
+  password whose end `Redaction.hide` would then not find, and no half of a character. A record whose formatting
+  throws anyway, such as a parameter that throws an `Error` or a
   throwable whose `toString()` throws, becomes the entry
   `<date> <time> <level> could not be formatted: <exception class>`, or `could not be formatted: <exception class>`
   alone when its date and time or level cannot be read, and nothing reaches the code that logged it. `entries()`
@@ -99,7 +104,8 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   kept catches them in the listener and logs them through `getLogger()`. Every record that reaches the handlers of
   the plugin's logger is kept, also one that another plugin logs: Paper gives plugins of the same logger prefix the
   same logger, and a logger named `<name>.<more>`, such as that of a plugin named `Shop.Addon`, hands its records
-  to the handlers of the logger `<name>` too.
+  to the handlers of the logger `<name>` too when that logger was created first, as when the plugin `<name>` loads
+  before it, since Paper sets the parent of a plugin's logger only once.
 
 ### Changed
 - `taffy-storage`: the Javadoc of `Params.decimal` states that the value is unbounded: the method sets no limit on

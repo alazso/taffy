@@ -366,6 +366,25 @@ final class DiagnosticFileTest {
     }
 
     @Test
+    void aConfigFileCutBelowTheCommentLinesOfASecretKeyLeavesThemOut() throws Exception {
+        int limit = DiagnosticFile.MAX_CONFIG_BYTES;
+        String key = "tokens:\n#    - old789xyz\n\n  \t# retired\r\n";
+        String filler = "x".repeat(limit - 1 - key.length() - 5);
+        Path config = config("tokens.yml", filler + "\n" + key + "    - abc123def\n");
+        Path comments = config("comments.yml", "# a\n\n# b\n" + "z".repeat(limit));
+
+        Path file = write(builder().config(config).config(comments));
+
+        assertThat(added(file)).containsExactly(
+            "Config tokens.yml",
+            "  " + filler,
+            "  tokens:",
+            "  cut after the first 256 KiB",
+            "Config comments.yml",
+            "  cut after the first 256 KiB");
+    }
+
+    @Test
     void aConfigFileThatCannotBeReadOrIsNotUtf8HasOneLine() throws Exception {
         Path missing = dataFolder.resolve("missing.yml");
         Path directory = Files.createDirectories(dataFolder.resolve("folder.yml"));
@@ -569,7 +588,7 @@ final class DiagnosticFileTest {
     }
 
     @Test
-    void theRecentLogSectionHidesEachEntryButItsDateAndTime() throws Exception {
+    void theRecentLogSectionHidesEachEntryButItsDateTimeAndLevel() throws Exception {
         RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
         logger.log(record(Level.INFO, "Next reset at 04:00:00 with password=hunter2", 0));
         logger.log(record(Level.INFO, "first\n\nthird", 1));
@@ -579,6 +598,11 @@ final class DiagnosticFileTest {
                 throw new IllegalStateException("no time");
             }
         });
+        logger.log(record(Level.INFO, "token: hunter", 2));
+        logger.log(record(Level.WARNING, "password: my pass word", 3));
+        logger.log(record(Level.SEVERE, "private-key: |\n  MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n  line2line2", 4));
+        logger.log(record(Level.INFO, "token:\n  value: s3cr3tvalue", 5));
+        logger.log(record(Level.INFO, "Invalid token: expected ;", 6));
 
         Path file = write(builder().log(log));
 
@@ -588,7 +612,14 @@ final class DiagnosticFileTest {
             "  2026-12-07 01:00:01 INFO first",
             "",
             "    third",
-            "  could not be formatted: java.lang.IllegalStateException");
+            "  could not be formatted: java.lang.IllegalStateException",
+            "  2026-12-07 01:00:02 INFO token: [redacted]",
+            "  2026-12-07 01:00:03 WARNING password: [redacted]",
+            "  2026-12-07 01:00:04 SEVERE private-key: |",
+            "      [redacted]",
+            "  2026-12-07 01:00:05 INFO token:",
+            "      [redacted]",
+            "  2026-12-07 01:00:06 INFO Invalid token: expected ;");
     }
 
     @Test

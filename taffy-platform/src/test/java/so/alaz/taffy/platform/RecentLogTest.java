@@ -138,29 +138,38 @@ final class RecentLogTest {
     }
 
     @Test
-    void anEntryOverItsLimitIsCutAfterTheLastSpaceTabOrLineBreakThatLeavesRoomForTheDots() {
+    void anEntryOverItsLimitIsCutAfterTheLastLineBreakThatLeavesRoomForTheDots() {
         String head = "2026-12-07 01:02:03 INFO ";
         String whole = "x".repeat(RecentLog.MAX_ENTRY - head.length());
         assertThat(entry(record(Level.INFO, whole))).isEqualTo(head + whole);
 
-        String words = "x ".repeat(2000) + "y\t".repeat(30) + "z".repeat(100);
-        assertThat(entry(record(Level.INFO, words))).isEqualTo(head + "x ".repeat(2000) + "y\t".repeat(30) + "...");
+        String lines = "x x\n".repeat(1000) + "y\ty z".repeat(30);
+        assertThat(entry(record(Level.INFO, lines))).isEqualTo(head + "x x\n".repeat(1000) + "...");
 
-        String spaceAtTheEdge = "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + " " + "y".repeat(10);
-        assertThat(entry(record(Level.INFO, spaceAtTheEdge)))
-            .isEqualTo(head + "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + " ...")
+        String breakAtTheEdge = "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + "\n" + "y".repeat(10);
+        assertThat(entry(record(Level.INFO, breakAtTheEdge)))
+            .isEqualTo(head + "x".repeat(RecentLog.MAX_ENTRY - 3 - head.length() - 1) + "\n...")
             .hasSize(RecentLog.MAX_ENTRY);
 
-        assertThat(entry(record(Level.INFO, "x".repeat(RecentLog.MAX_ENTRY)))).isEqualTo(head + "...");
+        assertThat(entry(record(Level.INFO, "a\n" + "x".repeat(5000)))).isEqualTo(head + "a\n...");
+        assertThat(entry(record(Level.INFO, "a\r\n" + "x".repeat(5000)))).isEqualTo(head + "a\r\n...");
 
-        String emoji = "x ".repeat(2000) + "\uD83D\uDE00".repeat(100);
-        assertThat(entry(record(Level.INFO, emoji))).isEqualTo(head + "x ".repeat(2000) + "...");
+        String emoji = "x\n".repeat(2000) + "\uD83D\uDE00".repeat(100);
+        assertThat(entry(record(Level.INFO, emoji))).isEqualTo(head + "x\n".repeat(2000) + "...");
 
         RuntimeException thrown = new RuntimeException("y".repeat(RecentLog.MAX_ENTRY));
         thrown.setStackTrace(frames(8));
         LogRecord withThrown = record(Level.INFO, "x".repeat(4000));
         withThrown.setThrown(thrown);
-        assertThat(entry(withThrown)).isEqualTo(head + "x".repeat(4000) + "\njava.lang.RuntimeException: ...");
+        assertThat(entry(withThrown)).isEqualTo(head + "x".repeat(4000) + "\n...");
+    }
+
+    @Test
+    void anEntryWhoseFirstLineIsOverItsLimitKeepsItsDateTimeAndLevel() {
+        String head = "2026-12-07 01:02:03 INFO ";
+
+        assertThat(entry(record(Level.INFO, "x".repeat(RecentLog.MAX_ENTRY)))).isEqualTo(head + "...");
+        assertThat(entry(record(Level.INFO, "x ".repeat(2100) + "\ny"))).isEqualTo(head + "...");
     }
 
     @Test
@@ -168,11 +177,20 @@ final class RecentLogTest {
         String head = "2026-12-07 01:02:03 WARNING ";
         String uri = "redis://default:hunter2@cache:6379";
         int before = RecentLog.MAX_ENTRY - 3 - head.length() - 1 - "redis://default:hun".length();
-        String message = "x".repeat(before) + " " + uri + " refused";
+        String message = "Connecting\n" + "x".repeat(before - "Connecting\n".length()) + " " + uri + " refused";
 
         String entry = entry(record(Level.WARNING, message));
 
-        assertThat(entry).isEqualTo(head + "x".repeat(before) + " ...");
+        assertThat(entry).isEqualTo(head + "Connecting\n...");
+    }
+
+    @Test
+    void anEntryCutInsideAQuotedPasswordKeepsNoPartOfIt() {
+        String head = "2026-12-07 01:02:03 WARNING ";
+        String message = "x".repeat(4043) + " password=\"correct horse battery staple\"";
+
+        assertThat(entry(record(Level.WARNING, message))).isEqualTo(head + "...");
+        assertThat(entry(record(Level.WARNING, "Login failed\n" + message))).isEqualTo(head + "Login failed\n...");
     }
 
     @Test
