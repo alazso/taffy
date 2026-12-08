@@ -26,6 +26,8 @@ import java.util.Objects;
  * <p>A pattern is immutable, and every method may be called on any thread. It calls no server API.
  *
  * <p>Two patterns are equal when their rows are equal.
+ *
+ * @since 0.4.21
  */
 public final class SlotPattern {
 
@@ -54,6 +56,7 @@ public final class SlotPattern {
      * @throws NullPointerException if {@code rows} or a row is {@code null}
      * @throws IllegalArgumentException if the pattern does not have 1 to 6 rows, a row holds a character outside
      *     U+0020 to U+007E, or a row does not hold exactly 9 characters
+     * @since 0.4.21
      */
     public static SlotPattern of(List<String> rows) {
         Objects.requireNonNull(rows, "rows");
@@ -92,6 +95,7 @@ public final class SlotPattern {
      * Gives the rows.
      *
      * @return the rows, top row first, 1 to 6 of 9 characters each; unmodifiable
+     * @since 0.4.21
      */
     public List<String> rows() {
         return rows;
@@ -103,6 +107,7 @@ public final class SlotPattern {
      * @param symbol the character
      * @return the slots {@code symbol} is drawn in, in reading order; unmodifiable, and empty when the pattern does
      *     not hold {@code symbol}
+     * @since 0.4.21
      */
     public List<Integer> slots(char symbol) {
         return slots.getOrDefault(symbol, List.of());
@@ -130,6 +135,7 @@ public final class SlotPattern {
      * @throws NullPointerException if {@code order} is {@code null}
      * @throws IllegalArgumentException if {@code order} is empty, names a character the pattern does not hold, or
      *     names a character twice
+     * @since 0.4.21
      */
     public List<Integer> ordered(String order) {
         Objects.requireNonNull(order, "order");

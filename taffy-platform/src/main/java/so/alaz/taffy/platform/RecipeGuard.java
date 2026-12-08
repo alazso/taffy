@@ -84,13 +84,16 @@ import java.util.logging.Logger;
  *
  * <p>Not covered: the furnace, smoker, blast furnace and campfire, as food or as fuel, the stonecutter, the loom,
  * the cartography table, the anvil, the grindstone, the brewing stand, the composter and villager trades, and a
- * craft that fires none of the events above, such as one through {@code Server.craftItem} or another plugin's
- * auto-crafter. A plugin that keeps its items out of one of these blocks them there itself, as by cancelling the
- * click that places one.
+ * craft that fires none of the events above, such as one through the forms of {@code Server.craftItem} and
+ * {@code Server.craftItemResult} that take no player, or another plugin's auto-crafter. A plugin that keeps its items
+ * out of one of these blocks them there itself, as by cancelling the click that places one. The forms of
+ * {@code Server.craftItem} and {@code Server.craftItemResult} that take a player fire a
+ * {@code PrepareItemCraftEvent}, so the guard clears their result as in the crafting grid.
  *
  * <p>{@link #protect} is called while the plugin is enabled, such as in {@code onEnable}, on the thread that
  * enables it. {@code isMine} is called on the thread that fires the event: the thread that owns the player for the
- * crafting grid and the smithing table, and the thread that owns the crafter's block for the crafter. On Paper that
+ * crafting grid and the smithing table, the thread that owns the crafter's block for the crafter, and the thread
+ * that calls a form of {@code Server.craftItem} or {@code Server.craftItemResult} that takes a player. On Paper that
  * is the main thread. On Folia it is a region thread, and several region threads can call it at once, so
  * {@code isMine} is thread-safe, does not block, does not change the stack and reads nothing but the stack, as a
  * read of the stack's persistent data does. It is called only with a non-empty stack, at most once per stack of
@@ -104,22 +107,32 @@ import java.util.logging.Logger;
  * <p>The guard ends when the plugin disables, since the server then unregisters every listener of the plugin, or
  * at {@link #close()}. A plugin needs no disable step for it. To change {@code isMine} or the stations, close the
  * guard and call {@link #protect} again.
+ *
+ * @since 0.4.21
  */
 public final class RecipeGuard implements AutoCloseable {
 
-    /** The {@link ErrorReports} source of an {@code isMine} that throws a {@link RuntimeException}. */
+    /**
+     * The {@link ErrorReports} source of an {@code isMine} that throws a {@link RuntimeException}.
+     *
+     * @since 0.4.21
+     */
     public static final String SOURCE = "recipe-guard.check";
 
     /**
      * A station the guard covers on request, beyond the crafting grid and the crafter, which it always covers.
      *
      * <p>The enum may gain a constant in any release, so a {@code switch} over it needs a {@code default} branch.
+     *
+     * @since 0.4.21
      */
     public enum Station {
 
         /**
          * The smithing table. Its inputs are the template, the equipment and the mineral, and a smithing recipe asks
          * for a stack through a {@link RecipeChoice.ExactChoice} template, base or addition.
+         *
+         * @since 0.4.21
          */
         SMITHING
     }
@@ -168,6 +181,7 @@ public final class RecipeGuard implements AutoCloseable {
      * @throws NullPointerException if an argument is {@code null}
      * @throws org.bukkit.plugin.IllegalPluginAccessException if the plugin is not enabled, as the server refuses a
      *     listener of such a plugin; nothing is registered then
+     * @since 0.4.21
      */
     public static RecipeGuard protect(Plugin plugin, ErrorReports errors, Predicate<ItemStack> isMine) {
         return protect(plugin, errors, isMine, Set.of());
@@ -190,6 +204,7 @@ public final class RecipeGuard implements AutoCloseable {
      *     registered then
      * @throws org.bukkit.plugin.IllegalPluginAccessException if the plugin is not enabled, as the server refuses a
      *     listener of such a plugin; nothing is registered then
+     * @since 0.4.21
      */
     public static RecipeGuard protect(Plugin plugin, ErrorReports errors, Predicate<ItemStack> isMine,
                                       Set<Station> stations) {
@@ -206,6 +221,8 @@ public final class RecipeGuard implements AutoCloseable {
      * Unregisters the guard's listeners, so no event that reaches them afterwards is guarded. An event being handled
      * on another thread while this runs may still have its recipe blocked. A second call does nothing more. A plugin
      * need not call it at disable, where the server unregisters the listeners itself.
+     *
+     * @since 0.4.21
      */
     @Override
     public void close() {
