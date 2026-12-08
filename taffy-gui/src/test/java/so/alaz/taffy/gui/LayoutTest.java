@@ -6,8 +6,10 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -20,6 +22,7 @@ final class LayoutTest {
     // The base64 of {"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/abc"}}}, which ends in padding.
     private static final String PADDED = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3J"
         + "hZnQubmV0L3RleHR1cmUvYWJjIn19fQ==";
+    private static final String TOO_LONG = "item buy has a head texture that is too long";
     private static final String BOTH = "item buy has both an item reference and a head texture";
     private static final String NOT_A_TEXTURE =
         "item buy has a head texture that is neither an http or https URL nor the base64 of a textures property";
@@ -245,6 +248,26 @@ final class LayoutTest {
             "ew==", "eyJhIjoxfQ==", "eyJ0ZXh0dXJlIjp7fX0=", "e3" + "a1b2".repeat(15) + "c4"))
             .allSatisfy(texture -> assertThatThrownBy(() -> item.headTexture(texture))
                 .isInstanceOf(IllegalArgumentException.class).hasMessage(NOT_A_TEXTURE));
+    }
+
+    @Test
+    void aHeadTextureMakesATexturesPropertyOfAtMost32767Characters() {
+        ItemLayout item = ItemLayout.of("buy", List.of(13), Material.EMERALD);
+        // SkullBuilder wraps a URL in 32 bytes of JSON and encodes it as base64 with padding.
+        String longestUrl = "http://x/" + "a".repeat(24532);
+        String longestBase64 = unpadded("{\"textures\":\"" + "a".repeat(24560) + "\"}");
+
+        assertThat(longestBase64).hasSize(32767);
+        assertThat(item.headTexture(longestUrl).headTexture()).isEqualTo(longestUrl);
+        assertThat(item.headTexture(longestBase64).headTexture()).isEqualTo(longestBase64);
+        assertThat(Stream.of(longestUrl + "a", "http://x/" + "é".repeat(12267),
+                unpadded("{\"textures\":\"" + "a".repeat(24561) + "\"}")))
+            .allSatisfy(texture -> assertThatThrownBy(() -> item.headTexture(texture))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(TOO_LONG));
+    }
+
+    private static String unpadded(String json) {
+        return Base64.getEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

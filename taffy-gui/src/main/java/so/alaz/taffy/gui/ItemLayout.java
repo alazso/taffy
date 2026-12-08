@@ -45,6 +45,9 @@ public final class ItemLayout {
 
     private static final String HTTP = "http://";
     private static final String HTTPS = "https://";
+    // The longest value a profile property holds, and the bytes SkullBuilder wraps around a skin URL to make one.
+    private static final int PROPERTY_LIMIT = Short.MAX_VALUE;
+    private static final int URL_WRAP = "{\"textures\":{\"SKIN\":{\"url\":\"\"}}}".length();
 
     private final String id;
     private final List<Integer> slots;
@@ -315,8 +318,8 @@ public final class ItemLayout {
      * @return a copy of this item with {@code headTexture} replaced
      * @throws IllegalArgumentException if {@code texture} is blank, is such a URL holding a double quote or a
      *     backslash, is neither such a URL nor text that {@link Base64#getDecoder()} decodes into text that starts
-     *     with an opening brace and holds {@code "textures"}, or is not {@code null} while this item has a
-     *     {@link #reference()}
+     *     with an opening brace and holds {@code "textures"}, makes a {@code textures} property of more than 32767
+     *     characters, or is not {@code null} while this item has a {@link #reference()}
      * @since 0.4.21
      */
     public ItemLayout headTexture(@Nullable String texture) {
@@ -345,7 +348,14 @@ public final class ItemLayout {
                 throw new IllegalArgumentException("item " + id
                     + " has a head texture URL with a double quote or a backslash");
             }
+            int wrapped = URL_WRAP + texture.getBytes(StandardCharsets.UTF_8).length;
+            if (4L * ((wrapped + 2) / 3) > PROPERTY_LIMIT) {
+                throw tooLong();
+            }
             return;
+        }
+        if (texture.length() > PROPERTY_LIMIT) {
+            throw tooLong();
         }
         byte[] decoded;
         try {
@@ -358,6 +368,10 @@ public final class ItemLayout {
             throw new IllegalArgumentException("item " + id
                 + " has a head texture that is neither an http or https URL nor the base64 of a textures property");
         }
+    }
+
+    private IllegalArgumentException tooLong() {
+        return new IllegalArgumentException("item " + id + " has a head texture that is too long");
     }
 
     private IllegalArgumentException both() {
