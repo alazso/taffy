@@ -694,6 +694,17 @@ class AnonymizersTest {
     }
 
     @Test
+    void aCommentLineThatHoldsASecretKeyWithAListContinuesTheListAbove() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "tokens: - tokA111\n# retired\n# tokens: - tokOld000\nnext: 1"))
+            .isEqualTo("tokens: [redacted]\nnext: 1");
+        assertThat(apply(SECRET_KEY, "tokens:\n- tokA111\n# tokens: - tokOld000\n- tokB222\nnext: 1"))
+            .isEqualTo("tokens:\n[redacted]\nnext: 1");
+        assertThat(apply(SECRET_KEY, "# tokens: - tokA111\n# note\n")).isEqualTo("# tokens: [redacted]\n# note\n");
+        assertThat(sent("tokens: - tokA111\n# retired\n# tokens: - tokOld000"))
+            .doesNotContain("tokA111", "retired", "tokOld000");
+    }
+
+    @Test
     void aSecretWordWithoutAValueIsLeftAsWritten() {
         assertThat(apply(SECRET_KEY, "Access denied for user (using password: YES)"))
             .isEqualTo("Access denied for user (using password: YES)");
@@ -1450,6 +1461,7 @@ class AnonymizersTest {
         "token:\n#\n", "token:\n  #\n", "token:\n# c\n  x\n", "\ttoken:\n  x\n", "- token:\n\tx\n",
         "token:\n  a:\n\t", "tokens:\n- a\n  b\n", "a.B.token:\n", "password: # c\n  x\n", "token:\r\n#\r\n",
         "token:\n\n  # c\n", "- token:\n#\n    ", "  token:\n\t- a\n  b:\n", ":\n\t",
+        "#\rtoken:\n", "#\u2028token:\n", "#\rpassword: #\n", "# tokens: - a\n", "#token: - a\n# x\n",
     })
     void aLongAdversarialTextIsAnonymizedQuickly(String unit) {
         String text = unit.repeat(100_000 / unit.length() + 1);
@@ -1470,6 +1482,13 @@ class AnonymizersTest {
             Anonymizers.anonymize("," + text + "token:");
             Anonymizers.anonymize("token" + text + ":");
         });
+    }
+
+    @Test
+    void manyKeysAfterLoneCarriageReturnsOnOneLineAreAnonymizedQuickly() {
+        String text = "\rtoken: #".repeat(10_000) + "\n".repeat(50_000) + "x";
+
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> Anonymizers.anonymize(text));
     }
 
     @Test

@@ -54,17 +54,23 @@ import java.util.regex.Pattern;
  *       line that starts with {@code -} and a space after any spaces and tabs, that starts with the indentation
  *       of the first {@code -} of a list below its key and then a space or tab, such as a line below a
  *       {@code - token:} in that list, or whose indentation holds a tab when the line before it ends in a
- *       {@code :}, together with the blank lines and lines that hold only a {@code #} comment between them. A key
- *       that starts its line, also in quotes and after the {@code -} of a list item, with up to 64 letters,
- *       digits, {@code _}, {@code .} and {@code -} before one of the words of the first sentence but {@code pass}
- *       and up to 20 after it, and whose {@code :} only a {@code |} or {@code >} with up to two of {@code 1} to
- *       {@code 9}, {@code +} and {@code -}, a {@code #} comment or nothing follows on its line, is a block key,
- *       unless an upper case letter follows the last {@code .} of its name, as in the class name
- *       {@code so.alaz.shop.TokenException} that starts a stack trace. Its value is the block below it: the text
- *       of a YAML block scalar, as below {@code private-key: |}, or a section, as below {@code token:}. A line is
- *       deeper than the key when its indentation starts with the key's and then a space or tab, where the
- *       {@code -} of a list item counts as a space or tab. The key has a block when, past blank lines and
- *       {@code #} comment lines that are not deeper than the key, the first line below it is deeper than the key.
+ *       {@code :}, together with the blank lines and lines that hold only a {@code #} comment between them. A
+ *       comment line in which one of the words of the first sentence or {@code pass}, up to 20 letters, digits,
+ *       {@code _} and {@code -}, a quote or none, whitespace, a {@code :}, {@code =} or {@code =>}, spaces and
+ *       tabs, and {@code -} and a space follow each other, as in {@code # tokens: - abc}, continues the list too,
+ *       also when no line that continues it follows. A key that starts its line, also in quotes and after the
+ *       {@code -} of a list item, with up to 64 letters, digits, {@code _}, {@code .} and {@code -} before one of
+ *       the words of the first sentence but {@code pass} and up to 20 after it, and whose {@code :} only a
+ *       {@code |} or {@code >} with up to two of {@code 1} to {@code 9}, {@code +} and {@code -}, a {@code #}
+ *       comment or nothing follows on its line, is a block key, unless an upper case letter follows the last
+ *       {@code .} of its name, as in the class name {@code so.alaz.shop.TokenException} that starts a stack trace.
+ *       Its value is the block below it: the text of a YAML block scalar, as below {@code private-key: |}, or a
+ *       section, as below {@code token:}. For a block key and its block, a line starts at the start of the text
+ *       or after a {@code \n}, so a key after a lone carriage return, U+0085, U+2028 or U+2029 on its line is no
+ *       block key. A line is deeper than the key when its indentation starts with the key's and then a space or
+ *       tab, where the {@code -} of a list item counts as a space or tab. The key has a block when, past blank
+ *       lines and {@code #} comment lines that are not deeper than the key, the first line below it is deeper than
+ *       the key.
  *       The block is that line, the comment lines above it, and each later line that is deeper than the key,
  *       that is a list item at any indentation when that first deeper line is a list item, or whose indentation
  *       holds a tab when the line of the block before it ends in a {@code :}, with the blank lines and comment
@@ -227,11 +233,31 @@ public final class Redaction {
 
     private static final String SPACED_SECRET_NAMES = "password|passwd|pwd|passphrase";
 
+    /**
+     * The start of the text or the position after a {@code \n}. A lone carriage return, U+0085, U+2028 and U+2029
+     * start no line here, as they do for {@code ^} in {@link Pattern#MULTILINE} mode.
+     */
+    private static final String LINE_START = "(?<![^\\n])";
+
     /** Blank lines, each with its line break. */
     private static final String BLANK_LINES = "(?:[ \\t]*+\\r?\\n)*+";
 
     /** Blank lines and lines that hold only a {@code #} comment, each with its line break. */
     private static final String SKIPPED_LINES = "(?:[ \\t]*+(?:#[^\\n]*+)?\\r?\\n)*+";
+
+    /** A {@code #} comment, up to its line break. */
+    private static final String COMMENT = "#[^\\n]*+";
+
+    /**
+     * A {@code #} comment, up to its line break, that holds no key that a list value of rule 10 may follow on that
+     * line. A comment line that holds one continues a list of rule 10 as an item does, so the lines a list skips
+     * hold no start of another list, and no line is read by two lists.
+     */
+    private static final String LIST_COMMENT = "#(?:(?!(?:" + SECRET_NAMES + "|" + SECRET_WORDS
+        + "|pass)[\\w-]{0,20}+[\"']?[^\\S\\n]*+(?::|=>?)[ \\t]*+-[ \\t])[^\\n])*+";
+
+    /** The end of a line, before its line break, after a {@code :} that up to 64 spaces and tabs follow. */
+    private static final String AFTER_COLON = "(?<=:[ \\t]{0,64}\\r?)";
 
     /** The spaces after the {@code :} of a block key, and a block indicator with the spaces after it. */
     private static final String BLOCK_INDICATOR = "[ \\t]*+(?:[|>][1-9+-]{0,2}[ \\t]*+)?";
@@ -272,15 +298,16 @@ public final class Redaction {
      * item ({@code bi}). Every group in a lookahead of a rule is set on each path through it, since
      * {@link java.util.regex.Matcher} keeps what a lookahead captured in a failed attempt at an earlier position.
      */
-    private static final String TOP_BLOCK = "(?<block>^(?=(?<bk>[ \\t]*+)" + BLOCK_KEY + firstLine("\\k<bk>[ \\t]")
-        + "\\k<bk>[ \\t]++(?<bi>-(?=[ \\t])|))\\k<bk>" + BLOCK_KEY_KEPT + ")" + blockLines("\\k<bk>[ \\t]", "\\k<bi>");
+    private static final String TOP_BLOCK = "(?<block>" + LINE_START + "(?=(?<bk>[ \\t]*+)" + BLOCK_KEY
+        + firstLine("\\k<bk>[ \\t]") + "\\k<bk>[ \\t]++(?<bi>-(?=[ \\t])|))\\k<bk>" + BLOCK_KEY_KEPT + ")"
+        + blockLines("\\k<bk>[ \\t]", "\\k<bi>");
 
     /**
      * As {@link #TOP_BLOCK}, for a key after the {@code -} of a list item. The group {@code item} holds what stays.
      * The lookahead reads the indentation before the {@code -} ({@code ik}), the spaces after it ({@code im}) and
      * a {@code -} when the first line below that is deeper than the key is a list item ({@code ii}).
      */
-    private static final String ITEM_BLOCK = "(?<item>^(?=(?<ik>[ \\t]*+)-(?<im>[ \\t]++)" + BLOCK_KEY
+    private static final String ITEM_BLOCK = "(?<item>" + LINE_START + "(?=(?<ik>[ \\t]*+)-(?<im>[ \\t]++)" + BLOCK_KEY
         + firstLine("\\k<ik>[ \\t]\\k<im>[ \\t]") + "\\k<ik>[ \\t]\\k<im>[ \\t]++(?<ii>-(?=[ \\t])|))\\k<ik>-\\k<im>"
         + BLOCK_KEY_KEPT + ")" + blockLines("\\k<ik>[ \\t]\\k<im>[ \\t]", "\\k<ii>");
 
@@ -289,7 +316,7 @@ public final class Redaction {
      * comment has an indentation that is no start of the key's and holds plain text. The group {@code mixed}
      * holds what stays. The lookahead reads the key's indentation ({@code mk}) and that line's ({@code ml}).
      */
-    private static final String TOP_MIXED = "(?<mixed>^(?=(?<mk>[ \\t]*+)" + BLOCK_KEY + SKIPPED_LINES
+    private static final String TOP_MIXED = "(?<mixed>" + LINE_START + "(?=(?<mk>[ \\t]*+)" + BLOCK_KEY + SKIPPED_LINES
         + "(?=(?<ml>[ \\t]++)[^ \\t\\r\\n])[ \\t]*+" + PLAIN_LINE + ")(?!\\k<ml>)\\k<mk>" + BLOCK_KEY_KEPT + ")"
         + MIXED_LINE;
 
@@ -300,8 +327,9 @@ public final class Redaction {
      * the indentation before the {@code -} with a space when that line's starts with them ({@code ns}) and the rest
      * of that line's indentation ({@code nc}).
      */
-    private static final String ITEM_MIXED = "(?<mixeditem>^(?=(?<nk>[ \\t]*+)-(?<nm>[ \\t]++)" + BLOCK_KEY
-        + SKIPPED_LINES + "(?=(?<nl>[ \\t]++)[^ \\t\\r\\n])(?<ns>\\k<nk> |)(?<nc>[ \\t]*+)" + PLAIN_LINE + ")"
+    private static final String ITEM_MIXED = "(?<mixeditem>" + LINE_START + "(?=(?<nk>[ \\t]*+)-(?<nm>[ \\t]++)"
+        + BLOCK_KEY + SKIPPED_LINES + "(?=(?<nl>[ \\t]++)[^ \\t\\r\\n])(?<ns>\\k<nk> |)(?<nc>[ \\t]*+)" + PLAIN_LINE
+        + ")"
         + "(?!\\k<nl>)(?:(?=\\k<ns>)|(?=\\k<nk>-(?!\\k<nc>)))\\k<nk>-\\k<nm>" + BLOCK_KEY_KEPT + ")" + MIXED_LINE;
 
     private static final String DETERMINERS = "(?:the|an|this|that|these|those|your|my|our|their)(?=[ \\t]+[a-z])"
@@ -366,7 +394,7 @@ public final class Redaction {
             + "|(?<=[^\\w\\s][ \\t]{0,8})(?:" + SECRET_WORDS + ")s?\\s*:"
             + "|(?:" + SECRET_WORDS + ")s?:(?=[ \\t]{0,8}[\"']?(?=[^\\s\"'&,;)]{6})[^\\s\"'&,;)\\d]{0,64}\\d))"
             + "[ \\t]*+(?:\\r?\\n" + BLANK_LINES + "(?<li>[ \\t]*+)(?=-[ \\t]))?)"
-            + "(?!(?:yes|no)\\b)(?:-[ \\t]" + blockLines("\\k<li>[ \\t]", "-")
+            + "(?!(?:yes|no)\\b)(?:-[ \\t]" + listLines("\\k<li>[ \\t]")
             + "|\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"'&,;)]+)",
             "${block}${item}${mixed}${mixeditem}${spaced}${key}[redacted]"),
         new Rule("(?i)\\b(?:SELECT\\s(?!(?:[a-z]+\\s){1,8}FROM\\s" + DETERMINERS + ")[^\\n]{0,200}?\\sFROM\\s"
@@ -419,9 +447,20 @@ public final class Redaction {
      * line that continues it follows them.
      */
     private static String blockLines(String deeper, String item) {
-        String skipped = shallowLines(deeper);
+        String skipped = shallowLines(deeper, COMMENT);
         return "[^\\n]*+(?:(?:\\r?\\n" + skipped + "(?:" + deeper + "|[ \\t]*+" + item + "[ \\t])"
-            + "|(?<=:[ \\t]{0,64}\\r?)\\r?\\n" + skipped + " *+\\t)[^\\n]*+)*+";
+            + "|" + AFTER_COLON + "\\r?\\n" + skipped + " *+\\t)[^\\n]*+)*+";
+    }
+
+    /**
+     * The hidden value of a list of rule 10 that starts with {@code -} and a space: the lines of
+     * {@link #blockLines} with {@code -} as the item, and also a comment line that {@link #LIST_COMMENT} does not
+     * match, which holds a key that a list value may follow.
+     */
+    private static String listLines(String deeper) {
+        String skipped = shallowLines(deeper, LIST_COMMENT);
+        return "[^\\n]*+(?:(?:\\r?\\n" + skipped + "(?:" + deeper + "|[ \\t]*+(?:-[ \\t]|#))"
+            + "|" + AFTER_COLON + "\\r?\\n" + skipped + " *+\\t)[^\\n]*+)*+";
     }
 
     /**
@@ -429,15 +468,15 @@ public final class Redaction {
      * line that {@code deeper} starts and that is not blank.
      */
     private static String firstLine(String deeper) {
-        return shallowLines(deeper) + "(?=" + deeper + "[ \\t]*+[^ \\t\\r\\n])";
+        return shallowLines(deeper, COMMENT) + "(?=" + deeper + "[ \\t]*+[^ \\t\\r\\n])";
     }
 
     /**
-     * Blank lines and lines that hold only a {@code #} comment that {@code deeper} does not start, each with its
-     * line break.
+     * Blank lines and lines that hold only a {@code #} comment that {@code comment} matches whole and that
+     * {@code deeper} does not start, each with its line break.
      */
-    private static String shallowLines(String deeper) {
-        return "(?:(?!" + deeper + "[ \\t]*+#)[ \\t]*+(?:#[^\\n]*+)?\\r?\\n)*+";
+    private static String shallowLines(String deeper, String comment) {
+        return "(?:(?!" + deeper + "[ \\t]*+#)[ \\t]*+(?:" + comment + ")?\\r?\\n)*+";
     }
 
     /**

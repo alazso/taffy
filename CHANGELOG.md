@@ -158,11 +158,19 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   before: `[redacted]` took the place of the `|` and the lines below it were kept. The values of a section were
   shown too: `value: s3cr3tvalue` below `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word
   hides its whole section, as it hides a value on its own line, so the section below a key such as
-  `tokens-per-player:` is hidden as well.
+  `tokens-per-player:` is hidden as well. For a block key and its block a line starts at the start of the text or
+  after a `\n`, so a key that follows a lone carriage return, U+0085, U+2028 or U+2029 on its line has no block,
+  and the time stays linear in the length of the text, also when many `#` comment lines hold such a key.
 - `taffy-platform`: `Redaction.hide` no longer takes the carriage return of a CRLF line break as the value of a key
   that ends in `password`, `passwd`, `pwd` or `passphrase` and ends its line, and neither do the error reports of
   `taffy-metrics`. `[redacted]` took the place of the carriage return, and the `-` items of a list below such a key
   were shown. They are now hidden as below a key whose line ends in `\n`.
+- `taffy-platform`: `Redaction.hide`, and the error reports of `taffy-metrics`, no longer take time that grows with
+  the square of the text's length when many `#` comment lines each hold a secret key with a list on their line,
+  such as `# tokens: - abc` on each line, which took over 3 seconds for 100,000 characters. The items of a list
+  could continue past such comment lines, so each list read all of the comment lines after it. A comment line in
+  which a secret word, a `:`, `=` or `=>` and a `- ` follow each other now continues the list above it as an item
+  does, also when no item follows it, so the comment lines between the list and it are hidden with the list.
 
 ## [0.4.19] - 2026-12-03
 
