@@ -255,8 +255,8 @@ final class FrameTest {
         assertThat(call.described()).isFalse();
         Call back = icons.calls.get(1);
         assertThat(MenuHarness.plain(back.button().name())).isEqualTo("Back");
-        assertThat(back.named()).isTrue();
-        assertThat(back.described()).isTrue();
+        assertThat(back.named()).isFalse();
+        assertThat(back.described()).isFalse();
         assertThat(viewer.icon(11)).isEqualTo(Recording.marker(buy));
         assertThat(viewer.icon(13)).isEqualTo(Recording.marker(buy));
         assertThat(viewer.session().buttons()).containsOnlyKeys(11, 13);
@@ -373,7 +373,7 @@ final class FrameTest {
 
         assertThat(icons.calls).extracting(call -> call.item().id()).containsExactly("close");
         assertThat(MenuHarness.plain(icons.calls.getFirst().button().name())).isEqualTo("Close");
-        assertThat(icons.calls.getFirst().named()).isTrue();
+        assertThat(icons.calls.getFirst().named()).isFalse();
         assertThat(icons.calls.getFirst().described()).isFalse();
         assertThat(viewer.icon(53)).isEqualTo(Recording.marker(icons.calls.getFirst().item()));
         assertThat(viewer.session().buttons()).containsOnlyKeys(53);

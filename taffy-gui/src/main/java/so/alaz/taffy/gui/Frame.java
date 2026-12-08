@@ -278,15 +278,18 @@ public final class Frame<S> {
         return buttons;
     }
 
-    // The icon a layout item shows for the button built from its text, as the menus' layout icons give it.
+    // The icon a layout item shows for the button built from its text, as the menus' layout icons give it. The lang
+    // is asked only for an item with a reference.
     private Icon icon(ItemLayout item, Icon.Button button, List<String> bases) {
-        return menus.icons().icon(session.id(), item, button, sets(item.name() != null, bases, ".name"),
-            sets(item.lore() != null, bases, ".lore"));
+        boolean reference = item.reference() != null;
+        return menus.icons().icon(session.id(), item, button, sets(item.name() != null, reference, bases, ".name"),
+            sets(item.lore() != null, reference, bases, ".lore"));
     }
 
-    // Whether the layout sets a text of an item, or a lang key of one of the bases with the suffix holds it.
-    private boolean sets(boolean layout, List<String> bases, String suffix) {
-        return layout || bases.stream().anyMatch(base -> text().has(locale, base + suffix));
+    // Whether the layout sets a text of an item, or, when lang is true, a lang key of one of the bases with the
+    // suffix holds it.
+    private boolean sets(boolean layout, boolean lang, List<String> bases, String suffix) {
+        return layout || lang && bases.stream().anyMatch(base -> text().has(locale, base + suffix));
     }
 
     private boolean shown(ItemLayout item) {
