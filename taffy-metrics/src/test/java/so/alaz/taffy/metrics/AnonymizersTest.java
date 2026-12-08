@@ -696,6 +696,21 @@ class AnonymizersTest {
     }
 
     @Test
+    void aTabIndentedKeyWithABlockIndicatorOrACommentInsideABlockKeepsItsBlockInTheBlock()
+        throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "storage:\n  secrets:\n    discord:\n\ttoken: |\n\t  abcSECRET123\n"
+            + "  timeout: 30\n")).isEqualTo("storage:\n  secrets:\n    [redacted]\n  timeout: 30\n");
+        assertThat(apply(SECRET_KEY, "  secrets:\n    db:\n\tpassword: # set me\n\t  hunter2\n  next: 1\n"))
+            .isEqualTo("  secrets:\n    [redacted]\n  next: 1\n");
+        assertThat(apply(SECRET_KEY, " token:\n    name:\n\ttoken: >+\n\t pass: V123\n"))
+            .isEqualTo(" token:\n    [redacted]\n");
+        assertThat(apply(SECRET_KEY, "tokens: - a: |\n\tabcSECRET123\nnext: 1"))
+            .isEqualTo("tokens: [redacted]\nnext: 1");
+        assertThat(sent("storage:\n  secrets:\n    discord:\n\ttoken: |\n\t  abcSECRET123"))
+            .doesNotContain("abcSECRET123");
+    }
+
+    @Test
     void aKeyWhoseLastPartStartsWithAnUpperCaseLetterHasItsBlockHidden() throws ReflectiveOperationException {
         assertThat(apply(SECRET_KEY, "Bot.Token:\n  abcSECRET123\n")).isEqualTo("Bot.Token:\n  [redacted]\n");
         assertThat(apply(SECRET_KEY, "MySQL.Password:\n  hunter2\n")).isEqualTo("MySQL.Password:\n  [redacted]\n");

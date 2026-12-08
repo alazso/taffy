@@ -150,7 +150,8 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   between the key and its first deeper line are hidden with the block, and so is a comment on the line of a key
   that ends in `password`, `passwd`, `pwd` or `passphrase`. When the first deeper line is a list item, each later
   `- ` line at any indentation belongs to the block too, and a line whose indentation holds a tab belongs to it
-  when the line of the block before it ends in a `:`. When the first line below the key mixes tabs and spaces with
+  when the line of the block before it ends in a `:`, also with a block indicator or a `#` comment after the `:`,
+  so a tab-indented `token: |` inside a section keeps the text below it in the block. When the first line below the key mixes tabs and spaces with
   the key's indentation so that neither starts the other, and holds plain text rather than a list item or a key,
   that line alone is hidden. Any other line ends the block. A key whose part after its last `.` starts with an
   upper case letter and ends in `Exception`, `Error` or `Throwable`, such as the class name

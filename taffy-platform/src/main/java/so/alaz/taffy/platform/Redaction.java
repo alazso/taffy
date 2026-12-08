@@ -54,7 +54,8 @@ import java.util.regex.Pattern;
  *       line that starts with {@code -} and a space after any spaces and tabs, that starts with the indentation
  *       of the first {@code -} of a list below its key and then a space or tab, such as a line below a
  *       {@code - token:} in that list, or whose indentation holds a tab when the line before it ends in a
- *       {@code :}, together with the blank lines and lines that hold only a {@code #} comment between them. A
+ *       {@code :}, also with a block indicator or a {@code #} comment after the {@code :}, together with the blank
+ *       lines and lines that hold only a {@code #} comment between them. A
  *       comment line in which one of the words of the first sentence or {@code pass}, up to 20 letters, digits,
  *       {@code _} and {@code -}, a quote or none, whitespace, a {@code :}, {@code =} or {@code =>}, spaces and
  *       tabs, and {@code -} and a space follow each other, as in {@code # tokens: - abc}, continues the list too,
@@ -74,17 +75,19 @@ import java.util.regex.Pattern;
  *       {@code #} comment lines that are not deeper than the key, the first line below it is deeper than the key.
  *       The block is that line, the comment lines above it, and each later line that is deeper than the key,
  *       that is a list item at any indentation when that first deeper line is a list item, or whose indentation
- *       holds a tab when the line of the block before it ends in a {@code :}, with the blank lines and comment
- *       lines between these lines. Any other line ends the block, also one whose indentation mixes tabs and
- *       spaces with the key's so that it looks deeper. The block is hidden as one, from the first character of
- *       its first line to the end of its last. When a block key has no block and the first line below it that is
- *       neither blank nor a comment line has an indentation that is no start of the key's, with a space in place
- *       of the {@code -} of a list item, and is neither a list item nor a key that a space or the end of its line
- *       follows, that line is the value and is hidden with the comment lines above it, as below a {@code token:}
- *       indented with spaces and a line indented with a tab. The value of a block key that ends in
- *       {@code password}, {@code passwd}, {@code pwd} or {@code passphrase} starts at a {@code #} comment on the
- *       key's line, so that comment is hidden too. Any other key that ends its line has no value, and the line
- *       below it is read on its own, so an empty {@code password:} above {@code username: root} hides nothing.
+ *       holds a tab when the line of the block before it ends in a {@code :}, also with a block indicator or a
+ *       {@code #} comment after the {@code :}, as in a tab-indented {@code token: |} inside the block, with the
+ *       blank lines and comment lines between these lines. Any other line ends the block, also one whose
+ *       indentation mixes tabs and spaces with the key's so that it looks deeper. The block is hidden as one, from
+ *       the first character of its first line to the end of its last. When a block key has no block and the first
+ *       line below it that is neither blank nor a comment line has an indentation that is no start of the key's,
+ *       with a space in place of the {@code -} of a list item, and is neither a list item nor a key that a space or
+ *       the end of its line follows, that line is the value and is hidden with the comment lines above it, as
+ *       below a {@code token:} indented with spaces and a line indented with a tab. The value of a block key that
+ *       ends in {@code password}, {@code passwd}, {@code pwd} or {@code passphrase} starts at a {@code #} comment
+ *       on the key's line, so that comment is hidden too. Any other key that ends its line has no value, and the
+ *       line below it is read on its own, so an empty {@code password:} above {@code username: root} hides
+ *       nothing.
  *       The value {@code YES} or {@code NO} on the key's line stays, so {@code (using password: YES)}
  *       reads as the driver wrote it. The plain word {@code token}, {@code tokens}, {@code secret} or
  *       {@code secrets} before a {@code :} is no key when a letter, a digit or a {@code _} and whitespace come
@@ -257,8 +260,12 @@ public final class Redaction {
     private static final String LIST_COMMENT = "#(?:(?!(?:" + SECRET_NAMES + "|" + SECRET_WORDS
         + "|pass)[\\w-]{0,20}+[\"']?[^\\S\\n]*+(?::|=>?)[ \\t]*+-[ \\t])[^\\n])*+";
 
-    /** The end of a line, before its line break, after a {@code :} that up to 64 spaces and tabs follow. */
-    private static final String AFTER_COLON = "(?<=:[ \\t]{0,64}\\r?)";
+    /**
+     * The end of a line, before its line break, after a {@code :} that only up to 64 spaces and tabs, a block
+     * indicator with up to 64 spaces and tabs after it, and a {@code #} comment of up to 256 characters follow.
+     */
+    private static final String AFTER_COLON =
+        "(?<=:[ \\t]{0,64}(?:[|>][1-9+-]{0,2}[ \\t]{0,64})?(?:#[^\\n]{0,256})?\\r?)";
 
     /** The spaces after the {@code :} of a block key, and a block indicator with the spaces after it. */
     private static final String BLOCK_INDICATOR = "[ \\t]*+(?:[|>][1-9+-]{0,2}[ \\t]*+)?";
@@ -445,8 +452,8 @@ public final class Redaction {
      * The hidden value of a block key or a list: the rest of the line it starts on and each later line that
      * continues it, which is a line that {@code deeper} starts, a line that spaces and tabs, the {@code -} that
      * {@code item} matches and a space or tab start, and a line whose indentation holds a tab when the line of the
-     * value before it ends in a {@code :}. The lines that {@link #shallowLines} reads are part of the value when a
-     * line that continues it follows them.
+     * value before it ends as {@link #AFTER_COLON} reads. The lines that {@link #shallowLines} reads are part of
+     * the value when a line that continues it follows them.
      */
     private static String blockLines(String deeper, String item) {
         String skipped = shallowLines(deeper, COMMENT);
