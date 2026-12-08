@@ -15,10 +15,12 @@
  * a page holds.
  *
  * <p>An {@link so.alaz.taffy.gui.Icon} describes what one slot shows: a button, a filler, a copy of a real item or an
- * item drawn from its saved description. {@link so.alaz.taffy.gui.MenuText} gives a menu's title and each item's name
- * and lore, from the layout when it sets them and from the plugin's lang files otherwise. The menus draw each icon
- * into an inventory the server creates, through the item meta: the name, lore, tooltip, hidden detail lines, glint and
- * amount the icon describes. Every stack a menu or prompt anvil shows carries the plugin's preview key
+ * item drawn from its saved description. A layout item shows its material, or names an item model, an item reference
+ * that the item source of the parts builds, or a player head texture, as {@link so.alaz.taffy.gui.ItemLayout} states.
+ * {@link so.alaz.taffy.gui.MenuText} gives a menu's title and each item's name and lore, from the layout when it sets
+ * them and from the plugin's lang files otherwise. The menus draw each icon into an inventory the server creates,
+ * through the item meta: the name, lore, tooltip, hidden detail lines, glint and amount the icon describes. Every
+ * stack a menu or prompt anvil shows carries the plugin's preview key
  * ({@link so.alaz.taffy.gui.Menus.Parts#preview()}), so a copy that leaves the menu can be told apart from a real
  * item.
  *
@@ -31,12 +33,13 @@
  * {@link so.alaz.taffy.gui.Menus.Parts}. {@code Menus.Parts.of} takes the plugin, its text, the entity-thread
  * seams ({@code scheduler::entity} and {@code EntityThread.on(scheduler, server)}) and its {@code ErrorReports}; the
  * layout of each menu keyed by its id, the {@link so.alaz.taffy.gui.MenuSettings}, how a player's locale is chosen, a
- * supplier of the sounds and the id of the home menu are set on the result and default to no layouts,
- * {@code MenuSettings.DEFAULTS}, {@code Player::locale}, no sounds and no home menu. The server, the logger and the
- * preview key default to the plugin's own, the key being {@code new NamespacedKey(plugin, "preview")}. The text is a
- * {@link so.alaz.taffy.gui.TextSource}, a function from a locale, a lang key and its values to a component;
- * {@code Menus.Parts.of} also takes Taffy's {@code Messages} in its place. It then registers each
- * {@link so.alaz.taffy.gui.Menu}; a menu with no layout, or with a layout that does not fit its kind, is refused.
+ * supplier of the sounds, the id of the home menu and the item source that builds the items of layout references are
+ * set on the result and default to no layouts, {@code MenuSettings.DEFAULTS}, {@code Player::locale}, no sounds, no
+ * home menu and no item source. The server, the logger and the preview key default to the plugin's own, the key being
+ * {@code new NamespacedKey(plugin, "preview")}. The text is a {@link so.alaz.taffy.gui.TextSource}, a function from a
+ * locale, a lang key and its values to a component; {@code Menus.Parts.of} also takes Taffy's {@code Messages} in
+ * its place. It then registers each {@link so.alaz.taffy.gui.Menu}; a menu with no layout, or with a layout that does
+ * not fit its kind, is refused.
  *
  * <p>A menu opens on the viewer's entity thread: {@link so.alaz.taffy.gui.Menus#open(org.bukkit.entity.Player,
  * so.alaz.taffy.gui.Route)} opens it now, and {@code openLater} on the next tick, which is how a

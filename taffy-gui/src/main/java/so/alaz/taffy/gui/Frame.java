@@ -119,7 +119,9 @@ public final class Frame<S> {
     /**
      * Places every enabled layout item with this action that the viewer has the permission for. The text comes from
      * the action's lang key bases with the spec's placeholders, then the spec's extra lore; a spec icon replaces the
-     * whole icon.
+     * whole icon. A layout item that names an item model, an item reference or a head texture is drawn as an
+     * {@link Icon.Real}, as {@link ItemLayout} states, and its reference is asked of the menus' item source here, once
+     * per item and render.
      *
      * @param action one of the menu's actions
      * @param spec how the action renders
@@ -139,8 +141,8 @@ public final class Frame<S> {
                 List<String> bases = kind().textBases(action);
                 List<Component> lore = new ArrayList<>(text().lore(locale, item, bases, placeholders));
                 lore.addAll(spec.extraLore());
-                icon = new Icon.Button(item.material(), spec.amount(), text().name(locale, item, bases, placeholders),
-                    lore, spec.glint());
+                icon = icon(item, new Icon.Button(item.material(), spec.amount(),
+                    text().name(locale, item, bases, placeholders), lore, spec.glint()), bases);
             }
             for (int slot : item.slots()) {
                 place(slot, icon, spec.handler() == null ? null
@@ -259,8 +261,8 @@ public final class Frame<S> {
             if (item.action() != null || !shown(item)) {
                 continue;
             }
-            Icon icon = new Icon.Button(item.material(), 1, text().name(locale, item, List.of()),
-                text().lore(locale, item, List.of()), false);
+            Icon icon = icon(item, new Icon.Button(item.material(), 1, text().name(locale, item, List.of()),
+                text().lore(locale, item, List.of()), false), List.of());
             for (int slot : item.slots()) {
                 place(slot, icon, null);
             }
@@ -274,6 +276,17 @@ public final class Frame<S> {
             canvas.put(slot, icons[slot] == null ? blank : icons[slot]);
         }
         return buttons;
+    }
+
+    // The icon a layout item shows for the button built from its text, as the menus' layout icons give it.
+    private Icon icon(ItemLayout item, Icon.Button button, List<String> bases) {
+        return menus.icons().icon(session.id(), item, button, sets(item.name() != null, bases, ".name"),
+            sets(item.lore() != null, bases, ".lore"));
+    }
+
+    // Whether the layout sets a text of an item, or a lang key of one of the bases with the suffix holds it.
+    private boolean sets(boolean layout, List<String> bases, String suffix) {
+        return layout || bases.stream().anyMatch(base -> text().has(locale, base + suffix));
     }
 
     private boolean shown(ItemLayout item) {

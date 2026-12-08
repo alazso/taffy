@@ -25,7 +25,8 @@ class PublicApiRulesTest {
                 Answer.Accept.class, Answer.Retry.class, Answer.Later.class, CancelLink.class, BedrockPlayers.class,
                 Pending.class, Prompts.class, PaperCancelLink.class, AnvilInput.class,
                 AnvilInput.Open.class, PaperPromptListener.class, TextRequest.class, Ask.class, Dialogs.class,
-                Dialogs.Form.class, DialogPrompt.class, PaperDialogs.class, MenuTesting.class)
+                Dialogs.Form.class, DialogPrompt.class, PaperDialogs.class, MenuTesting.class, LayoutIcons.class,
+                PaperLayoutIcons.class)
             .allSatisfy(type -> assertThat(type.getPackageName()).startsWith(getClass().getPackageName()));
     }
 

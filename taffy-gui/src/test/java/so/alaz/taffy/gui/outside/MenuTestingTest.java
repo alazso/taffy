@@ -3,6 +3,7 @@ package so.alaz.taffy.gui.outside;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
@@ -68,6 +69,7 @@ final class MenuTestingTest {
     private final Map<UUID, Player> online = new HashMap<>();
     private final List<Runnable> timers = new ArrayList<>();
     private final List<Boolean> closes = new ArrayList<>();
+    private final Menus.Parts base;
     private final MenuTesting testing;
     private final Menus menus;
     private Consumer<InventoryClickEvent> duringBuy = event -> {
@@ -89,8 +91,8 @@ final class MenuTestingTest {
         };
         MenuLayout layout = MenuLayout.of(SHOP.id(), 3)
             .items(List.of(ItemLayout.of("buy", List.of(13), Material.DIAMOND).action("buy")));
-        testing = new MenuTesting(Menus.Parts.of(plugin, text, (player, task) -> ticks.add(task), entity,
-            new ErrorReports()).layouts(Map.of(SHOP.id(), layout)));
+        base = Menus.Parts.of(plugin, text, (player, task) -> ticks.add(task), entity, new ErrorReports());
+        testing = new MenuTesting(base.layouts(Map.of(SHOP.id(), layout)));
         menus = testing.menus();
         menus.register(new Menu<Integer>() {
             @Override
@@ -304,6 +306,72 @@ final class MenuTestingTest {
         };
 
         assertThatThrownBy(() -> alex.click(13)).isInstanceOf(AssertionError.class).hasMessage("from the button");
+    }
+
+    @Test
+    void aLayoutItemWithAModelReferenceOrHeadShowsTheButtonOfItsMaterial() {
+        List<String> asked = new ArrayList<>();
+        MenuLayout layout = MenuLayout.of(SHOP.id(), 3).items(List.of(
+            ItemLayout.of("buy", List.of(13), Material.DIAMOND).action("buy").reference("nexo:ruby")
+                .itemModel(new NamespacedKey("shop", "ruby")),
+            ItemLayout.of("head", List.of(4), Material.STONE).headTexture("http://textures.minecraft.net/texture/abc"),
+            ItemLayout.of("info", List.of(22), Material.PAPER).name("Info").itemModel(new NamespacedKey("shop", "i"))));
+        MenuTesting other = new MenuTesting(base.layouts(Map.of(SHOP.id(), layout)).itemSource(reference -> {
+            asked.add(reference);
+            throw new AssertionError("asked for " + reference);
+        }));
+        other.menus().register(display());
+        Viewer alex = new Viewer();
+
+        other.menus().open(alex.player, SHOP.id(), null);
+
+        Inventory top = alex.top();
+        assertThat(other.icon(top, 13)).isInstanceOfSatisfying(Icon.Button.class, button -> {
+            assertThat(button.material()).isEqualTo(Material.DIAMOND);
+            assertThat(PlainTextComponentSerializer.plainText().serialize(button.name()))
+                .isEqualTo("gui.shop.buy.name");
+        });
+        assertThat(other.icon(top, 4)).isEqualTo(new Icon.Button(Material.STONE, 1, null, List.of(), false));
+        assertThat(other.icon(top, 22)).isInstanceOfSatisfying(Icon.Button.class, button -> {
+            assertThat(button.material()).isEqualTo(Material.PAPER);
+            assertThat(PlainTextComponentSerializer.plainText().serialize(button.name())).isEqualTo("Info");
+        });
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    void menuTestingRefusesAReferenceWithoutAnItemSourceAsTheMenusDo() {
+        MenuLayout layout = MenuLayout.of(SHOP.id(), 3)
+            .item(ItemLayout.of("buy", List.of(13), Material.DIAMOND).action("buy").reference("nexo:ruby"));
+        MenuTesting other = new MenuTesting(base.layouts(Map.of(SHOP.id(), layout)));
+        String refused =
+            "item buy of the shop menu has the item reference nexo:ruby, but the menus have no item source";
+
+        assertThatThrownBy(() -> other.menus().register(display())).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage(refused);
+        assertThat(other.menus().registered(SHOP.id())).isFalse();
+        assertThatThrownBy(() -> menus.reload(Map.of(SHOP.id(), layout))).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage(refused);
+    }
+
+    // The shop menu with its buy action shown and taking no click.
+    private static Menu<Integer> display() {
+        return new Menu<>() {
+            @Override
+            public MenuKind kind() {
+                return SHOP;
+            }
+
+            @Override
+            public Integer initial(Player viewer) {
+                return 1;
+            }
+
+            @Override
+            public void render(Frame<Integer> frame) {
+                frame.action("buy", Frame.Spec.display());
+            }
+        };
     }
 
     private void tick() {

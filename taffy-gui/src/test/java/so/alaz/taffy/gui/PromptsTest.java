@@ -1751,7 +1751,7 @@ final class PromptsTest {
                 if (listener instanceof PaperPromptListener) {
                     throw new IllegalStateException("refused");
                 }
-            });
+            }, LayoutIcons.PLAIN);
 
         assertThatIllegalStateException().isThrownBy(() -> new Prompts(menus, PromptMode.CHAT, BedrockPlayers.NONE,
             timer)).withMessage("refused");

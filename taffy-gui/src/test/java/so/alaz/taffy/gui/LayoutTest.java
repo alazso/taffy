@@ -1,6 +1,7 @@
 package so.alaz.taffy.gui;
 
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class LayoutTest {
+
+    private static final NamespacedKey MODEL = new NamespacedKey("myshop", "ruby_button");
+    // The base64 of {"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/abc"}}}, which ends in padding.
+    private static final String PADDED = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3J"
+        + "hZnQubmV0L3RleHR1cmUvYWJjIn19fQ==";
+    private static final String BOTH = "item buy has both an item reference and a head texture";
+    private static final String NOT_A_TEXTURE =
+        "item buy has a head texture that is neither an http or https URL nor the base64 of a textures property";
 
     private static ItemLayout item(String id, @Nullable String action, Integer... slots) {
         return ItemLayout.of(id, List.of(slots), Material.STONE).action(action);
@@ -121,6 +130,9 @@ final class LayoutTest {
         assertThat(item.permission()).isNull();
         assertThat(item.name()).isNull();
         assertThat(item.lore()).isNull();
+        assertThat(item.itemModel()).isNull();
+        assertThat(item.reference()).isNull();
+        assertThat(item.headTexture()).isNull();
     }
 
     @Test
@@ -159,6 +171,97 @@ final class LayoutTest {
         assertThat(item.enabled()).isFalse();
         assertThat(item.name()).isEqualTo("Pick");
         assertThat(item.lore()).containsExactly("one");
+    }
+
+    @Test
+    void theModelReferenceAndHeadTextureMethodsReplaceOnlyTheirOwnValueAndTheOthersCarryThem() {
+        ItemLayout item = ItemLayout.of("pick", List.of(1), Material.STONE).action("browse")
+            .permission("menus.pick").enabled(false).name("Pick").lore(List.of("one")).itemModel(MODEL)
+            .reference("nexo:ruby");
+        ItemLayout head = item.reference(null).headTexture(PADDED);
+        NamespacedKey other = new NamespacedKey("myshop", "other");
+
+        assertThat(item.itemModel()).isEqualTo(MODEL);
+        assertThat(item.reference()).isEqualTo("nexo:ruby");
+        assertThat(item.headTexture()).isNull();
+        assertThat(item.itemModel(other).itemModel()).isEqualTo(other);
+        assertThat(item.itemModel(other).itemModel(MODEL)).isEqualTo(item);
+        assertThat(item.itemModel(null).itemModel()).isNull();
+        assertThat(item.itemModel(null).reference()).isEqualTo("nexo:ruby");
+        assertThat(item.reference("nexo:other").reference()).isEqualTo("nexo:other");
+        assertThat(item.reference("nexo:other").reference("nexo:ruby")).isEqualTo(item);
+        assertThat(head.headTexture()).isEqualTo(PADDED);
+        assertThat(head.reference()).isNull();
+        assertThat(head.itemModel()).isEqualTo(MODEL);
+        assertThat(head.headTexture(null).reference("nexo:ruby")).isEqualTo(item);
+        assertThat(List.of(item.action("close"), item.permission("menus.other"), item.name("Other"),
+            item.lore(List.of("two")), item.enabled(true))).allSatisfy(copy -> {
+                assertThat(copy.itemModel()).isEqualTo(MODEL);
+                assertThat(copy.reference()).isEqualTo("nexo:ruby");
+                assertThat(copy.headTexture()).isNull();
+            });
+        assertThat(List.of(head.action("close"), head.permission("menus.other"), head.name("Other"),
+            head.lore(List.of("two")), head.enabled(true))).allSatisfy(copy -> {
+                assertThat(copy.itemModel()).isEqualTo(MODEL);
+                assertThat(copy.reference()).isNull();
+                assertThat(copy.headTexture()).isEqualTo(PADDED);
+            });
+        assertThat(item.action()).isEqualTo("browse");
+        assertThat(item.permission()).isEqualTo("menus.pick");
+        assertThat(item.enabled()).isFalse();
+        assertThat(item.name()).isEqualTo("Pick");
+        assertThat(item.lore()).containsExactly("one");
+    }
+
+    @Test
+    void aReferenceIsKeptAsGivenAndABlankOneIsRefused() {
+        ItemLayout item = ItemLayout.of("buy", List.of(13), Material.EMERALD);
+
+        assertThat(item.reference(" nexo:ruby ").reference()).isEqualTo(" nexo:ruby ");
+        assertThat(item.reference("NEXO:Ruby").reference()).isEqualTo("NEXO:Ruby");
+        assertThat(item.reference("nexo:ruby").reference(null).reference()).isNull();
+        assertThatThrownBy(() -> item.reference("")).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("item buy has a blank item reference");
+        assertThatThrownBy(() -> item.reference("   ")).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("item buy has a blank item reference");
+    }
+
+    @Test
+    void aHeadTextureIsAnHttpUrlOrTheBase64OfATexturesProperty() {
+        ItemLayout item = ItemLayout.of("buy", List.of(13), Material.EMERALD);
+        String unpadded = PADDED.substring(0, PADDED.indexOf('='));
+
+        assertThat(PADDED).endsWith("==");
+        assertThat(List.of("http://textures.minecraft.net/texture/abc", "HTTPS://Textures.Minecraft.net/texture/abc",
+            "hTtP://x", PADDED, unpadded, "eyJ0ZXh0dXJlcyI6e319"))
+            .allSatisfy(texture -> assertThat(item.headTexture(texture).headTexture()).isEqualTo(texture));
+        assertThat(item.headTexture(PADDED).headTexture(null).headTexture()).isNull();
+        assertThat(Stream.of("", "  ")).allSatisfy(blank -> assertThatThrownBy(() -> item.headTexture(blank))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("item buy has a blank head texture"));
+        assertThat(Stream.of("https://x/\"a", "http://x\\a", "HTTP://x/\"")).allSatisfy(url ->
+            assertThatThrownBy(() -> item.headTexture(url)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("item buy has a head texture URL with a double quote or a backslash"));
+        assertThat(Stream.of("not base64!", "eyJ0 ZXh0", "a1b2".repeat(16), "dGV4dHVyZXM=", "ftp://x", "http:/x",
+            "ew==", "eyJhIjoxfQ==", "eyJ0ZXh0dXJlIjp7fX0=", "e3" + "a1b2".repeat(15) + "c4"))
+            .allSatisfy(texture -> assertThatThrownBy(() -> item.headTexture(texture))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(NOT_A_TEXTURE));
+    }
+
+    @Test
+    void anItemShowsAReferenceOrAHeadTextureNotBoth() {
+        ItemLayout item = ItemLayout.of("buy", List.of(13), Material.EMERALD);
+
+        assertThatThrownBy(() -> item.reference("nexo:ruby").headTexture(PADDED))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage(BOTH);
+        assertThatThrownBy(() -> item.headTexture(PADDED).reference("nexo:ruby"))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage(BOTH);
+        assertThat(item.reference("nexo:ruby").reference(null).headTexture(PADDED).headTexture()).isEqualTo(PADDED);
+        assertThat(item.headTexture(PADDED).headTexture(null).reference("nexo:ruby").reference())
+            .isEqualTo("nexo:ruby");
+        assertThat(item.headTexture(PADDED).reference(null).headTexture()).isEqualTo(PADDED);
+        assertThat(item.reference("nexo:ruby").headTexture(null).reference()).isEqualTo("nexo:ruby");
+        assertThat(item.reference("nexo:ruby").itemModel(MODEL).itemModel()).isEqualTo(MODEL);
+        assertThat(item.itemModel(MODEL).headTexture(PADDED).itemModel()).isEqualTo(MODEL);
     }
 
     @Test
@@ -299,8 +402,38 @@ final class LayoutTest {
             .hasSameHashCodeAs(item("pick", "browse", 1)).isNotEqualTo(item("pick", "close", 1));
         assertThat(layout).hasToString("MenuLayout[menu=entries, rows=2, filler=null, "
             + "pager=PagerLayout[slots=[9], emptySlot=9, emptyMaterial=null], items={pick=ItemLayout[id=pick, "
-            + "slots=[1], material=STONE, action=browse, permission=null, enabled=true, name=null, lore=null]}, "
-            + "title=null]");
+            + "slots=[1], material=STONE, action=browse, permission=null, enabled=true, name=null, lore=null, "
+            + "itemModel=null, reference=null, headTexture=null]}, title=null]");
+    }
+
+    @Test
+    void itemsThatDifferOnlyInTheirModelReferenceOrHeadTextureAreNotEqual() {
+        ItemLayout plain = item("pick", "browse", 1);
+        ItemLayout modelled = plain.itemModel(MODEL);
+        ItemLayout referenced = plain.reference("nexo:ruby");
+        ItemLayout head = plain.headTexture(PADDED);
+        MenuLayout layout = MenuLayout.of("entries", 1).items(List.of(modelled.reference("nexo:ruby")));
+
+        assertThat(List.of(modelled, referenced, head)).allSatisfy(changed -> assertThat(changed)
+            .isNotEqualTo(plain));
+        assertThat(modelled).isNotEqualTo(referenced).isNotEqualTo(head);
+        assertThat(referenced).isNotEqualTo(head);
+        assertThat(modelled).isEqualTo(plain.itemModel(new NamespacedKey("myshop", "ruby_button")))
+            .hasSameHashCodeAs(plain.itemModel(new NamespacedKey("myshop", "ruby_button")))
+            .isNotEqualTo(plain.itemModel(new NamespacedKey("myshop", "other")));
+        assertThat(referenced).isEqualTo(item("pick", "browse", 1).reference("nexo:ruby"))
+            .hasSameHashCodeAs(item("pick", "browse", 1).reference("nexo:ruby"))
+            .isNotEqualTo(plain.reference("nexo:other"));
+        assertThat(head).isEqualTo(item("pick", "browse", 1).headTexture(PADDED))
+            .hasSameHashCodeAs(item("pick", "browse", 1).headTexture(PADDED));
+        assertThat(layout).isEqualTo(MenuLayout.of("entries", 1).items(List.of(modelled.reference("nexo:ruby"))))
+            .isNotEqualTo(MenuLayout.of("entries", 1).items(List.of(modelled)))
+            .isNotEqualTo(MenuLayout.of("entries", 1).items(List.of(referenced)));
+        assertThat(head).hasToString("ItemLayout[id=pick, slots=[1], material=STONE, action=browse, permission=null, "
+            + "enabled=true, name=null, lore=null, itemModel=null, reference=null, headTexture=" + PADDED + "]");
+        assertThat(modelled.reference("nexo:ruby")).hasToString("ItemLayout[id=pick, slots=[1], material=STONE, "
+            + "action=browse, permission=null, enabled=true, name=null, lore=null, itemModel=myshop:ruby_button, "
+            + "reference=nexo:ruby, headTexture=null]");
     }
 
     @Test

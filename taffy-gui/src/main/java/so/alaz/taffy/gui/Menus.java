@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.EntityThread;
 import so.alaz.taffy.platform.EntityUnavailableException;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.ItemSource;
 import so.alaz.taffy.platform.Messages;
 
 import java.time.Duration;
@@ -74,8 +75,10 @@ import java.util.logging.Logger;
  * scheduled, or a {@link Menu#closed(MenuSession, boolean)} that throws is logged with its stack through the plugin's
  * logger and reported to its {@link ErrorReports} under {@code gui.load}, {@code gui.render} or {@code gui.close}. A
  * step or a draw of {@link #animate(MenuSession, Duration, Predicate)} that fails is logged and reported under
- * {@code gui.render} too. A failed load also tells the viewer the lang key {@link #ERROR} and plays
- * {@link Cue#FAIL} while its session is open. {@link #keys(Collection)} lists the lang keys the menus read.
+ * {@code gui.render} too. An item source that throws while a layout item is drawn is logged once and reported under
+ * {@code gui.item}, as {@link ItemLayout#reference(String)} states. A failed load also tells the viewer the lang key
+ * {@link #ERROR} and plays {@link Cue#FAIL} while its session is open. {@link #keys(Collection)} lists the lang keys
+ * the menus read.
  */
 public final class Menus {
 
@@ -109,11 +112,12 @@ public final class Menus {
         private final @Nullable String home;
         private final Logger logger;
         private final ErrorReports errors;
+        private final @Nullable ItemSource itemSource;
 
         private Parts(Plugin plugin, Map<String, MenuLayout> layouts, MenuSettings settings, TextSource text,
                       Function<Player, Locale> locales, Server server, NamespacedKey preview,
                       BiConsumer<Player, Runnable> tasks, EntityThread entity, Supplier<Map<Cue, Sound>> sounds,
-                      @Nullable String home, Logger logger, ErrorReports errors) {
+                      @Nullable String home, Logger logger, ErrorReports errors, @Nullable ItemSource itemSource) {
             this.plugin = plugin;
             this.layouts = layouts;
             this.settings = Objects.requireNonNull(settings, "settings");
@@ -127,12 +131,13 @@ public final class Menus {
             this.home = home;
             this.logger = Objects.requireNonNull(logger, "logger");
             this.errors = Objects.requireNonNull(errors, "errors");
+            this.itemSource = itemSource;
         }
 
         /**
          * Gives the parts of menus with no layouts, {@link MenuSettings#DEFAULTS}, each player's own client locale
-         * ({@code Player::locale}), no sounds and no home menu, on the plugin's server, with the plugin's logger and
-         * the preview key {@code new NamespacedKey(plugin, "preview")}.
+         * ({@code Player::locale}), no sounds, no home menu and no item source, on the plugin's server, with the
+         * plugin's logger and the preview key {@code new NamespacedKey(plugin, "preview")}.
          *
          * @param plugin the plugin that owns the menus: the menus and their prompts register their listeners
          *     as its listeners
@@ -149,7 +154,7 @@ public final class Menus {
                                EntityThread entity, ErrorReports errors) {
             Objects.requireNonNull(plugin, "plugin");
             return new Parts(plugin, Map.of(), MenuSettings.DEFAULTS, text, Player::locale, plugin.getServer(),
-                new NamespacedKey(plugin, "preview"), tasks, entity, Map::of, null, plugin.getLogger(), errors);
+                new NamespacedKey(plugin, "preview"), tasks, entity, Map::of, null, plugin.getLogger(), errors, null);
         }
 
         /**
@@ -289,6 +294,16 @@ public final class Menus {
         }
 
         /**
+         * Gives what builds the item of each layout item's {@link ItemLayout#reference()}.
+         *
+         * @return the item source, or {@code null} for none
+         * @since 0.4.21
+         */
+        public @Nullable ItemSource itemSource() {
+            return itemSource;
+        }
+
+        /**
          * Gives these parts with other layouts.
          *
          * @param layouts the layout of each menu, keyed by menu id; each key equals its layout's
@@ -299,7 +314,7 @@ public final class Menus {
          */
         public Parts layouts(Map<String, MenuLayout> layouts) {
             return new Parts(plugin, checked(layouts), settings, text, locales, server, preview, tasks, entity, sounds,
-                home, logger, errors);
+                home, logger, errors, itemSource);
         }
 
         /**
@@ -311,7 +326,7 @@ public final class Menus {
          */
         public Parts settings(MenuSettings settings) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
         }
 
         /**
@@ -323,7 +338,7 @@ public final class Menus {
          */
         public Parts locales(Function<Player, Locale> locales) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
         }
 
         /**
@@ -335,7 +350,7 @@ public final class Menus {
          */
         public Parts sounds(Supplier<Map<Cue, Sound>> sounds) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
         }
 
         /**
@@ -348,7 +363,7 @@ public final class Menus {
          */
         public Parts server(Server server) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
         }
 
         /**
@@ -361,7 +376,7 @@ public final class Menus {
          */
         public Parts preview(NamespacedKey preview) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
         }
 
         /**
@@ -373,7 +388,7 @@ public final class Menus {
          */
         public Parts logger(Logger logger) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
         }
 
         /**
@@ -385,7 +400,26 @@ public final class Menus {
          */
         public Parts home(@Nullable String home) {
             return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
-                logger, errors);
+                logger, errors, itemSource);
+        }
+
+        /**
+         * Gives these parts with another item source. The menus ask it for the reference of a layout item each time
+         * they draw the item, on the viewer's entity thread, which on Folia is the region thread that owns the
+         * viewer, so the source builds the item on the calling thread, and draws of several viewers may ask it at
+         * once. The menus keep the source for as long as they exist: a plugin that detects its custom items again, as
+         * after {@code CustomItems.close()} and a new {@code CustomItems.detect} of {@code taffy-hooks}, passes a
+         * source that reads the one it holds at each call, such as a lambda over a volatile field.
+         *
+         * @param itemSource builds the item a reference names, such as the plugin's {@code CustomItems}, or
+         *     {@code null} for none, in which case {@link Menus#register(Menu)} and {@link Menus#reload(Map)} refuse
+         *     a layout item with a reference
+         * @return a copy of these parts with {@code itemSource} replaced
+         * @since 0.4.21
+         */
+        public Parts itemSource(@Nullable ItemSource itemSource) {
+            return new Parts(plugin, layouts, settings, text, locales, server, preview, tasks, entity, sounds, home,
+                logger, errors, itemSource);
         }
     }
 
@@ -406,6 +440,7 @@ public final class Menus {
     private volatile boolean stopping;
     private final MenuListener listener;
     private final Consumer<Listener> registrar;
+    private final LayoutIcons icons;
 
     /**
      * Creates the menus with no menu registered and registers their listener with the plugin manager of
@@ -422,13 +457,15 @@ public final class Menus {
     public Menus(Parts parts) {
         this(parts, marker -> new PaperInventories(parts.server(), marker),
             player -> parts.server().isOwnedByCurrentRegion(player), Menus::showable, System::nanoTime,
-            listener -> parts.server().getPluginManager().registerEvents(listener, parts.plugin()));
+            listener -> parts.server().getPluginManager().registerEvents(listener, parts.plugin()),
+            new PaperLayoutIcons(Objects.requireNonNull(parts, "parts").itemSource(), parts.logger(), parts.errors()));
     }
 
     Menus(Parts parts, Function<PreviewMarker, Inventories> inventories, Predicate<Player> ownedHere,
-          Predicate<Material> item, LongSupplier nanos, Consumer<Listener> registrar) {
+          Predicate<Material> item, LongSupplier nanos, Consumer<Listener> registrar, LayoutIcons icons) {
         this.parts = Objects.requireNonNull(parts, "parts");
         this.registrar = registrar;
+        this.icons = icons;
         this.item = item;
         this.nanos = nanos;
         this.marker = new PreviewMarker(parts.preview());
@@ -497,7 +534,8 @@ public final class Menus {
      *     kind (a kind that shows a list with a layout that has none, or an item whose action is neither one of the
      *     kind's actions nor a footer action), a material is not an item a slot can show (the material of a layout
      *     item, the layout's filler or empty state, or the filler or loading item of the {@link MenuSettings}; air
-     *     is no such item), or a menu is already registered under it
+     *     is no such item), an item has an item reference while {@link Parts#itemSource()} is {@code null}, or a
+     *     menu is already registered under it
      */
     public void register(Menu<?> menu) {
         String id = menu.kind().id();
@@ -507,6 +545,7 @@ public final class Menus {
         }
         fit(menu.kind(), layout);
         materials(layout);
+        references(layout);
         if (menus.putIfAbsent(id, menu) != null) {
             throw new IllegalArgumentException("the " + id + " menu is already registered");
         }
@@ -843,13 +882,16 @@ public final class Menus {
 
     /**
      * Replaces the layouts. Open sessions keep the layout they opened with; the next open uses the new one. The
-     * {@link MenuSettings} stay the ones given in {@link Parts}. A refused map leaves the layouts as they were.
+     * {@link MenuSettings} stay the ones given in {@link Parts}. A refused map leaves the layouts as they were. A map
+     * it accepts also forgets which item references it logged, so a reference that still gives no item is logged
+     * again at its next draw.
      *
      * @param layouts the layout of each menu, keyed by menu id
      * @throws NullPointerException if {@code layouts}, a key or a layout is {@code null}
      * @throws IllegalArgumentException if a key differs from its layout's {@link MenuLayout#menu()}, a registered
-     *     menu has no layout, or a registered menu's layout does not fit its kind or holds a material that is not
-     *     an item, as {@link #register(Menu)} requires
+     *     menu has no layout, or a registered menu's layout does not fit its kind, holds a material that is not an
+     *     item, or has an item with an item reference while {@link Parts#itemSource()} is {@code null}, as
+     *     {@link #register(Menu)} requires
      */
     public void reload(Map<String, MenuLayout> layouts) {
         Map<String, MenuLayout> copy = checked(layouts);
@@ -860,8 +902,10 @@ public final class Menus {
             }
             fit(menu.kind(), layout);
             materials(layout);
+            references(layout);
         }
         this.layouts = copy;
+        icons.forget();
     }
 
     /** Tells whether {@link #shutdown()} ran. */
@@ -953,6 +997,10 @@ public final class Menus {
 
     PreviewMarker marker() {
         return marker;
+    }
+
+    LayoutIcons icons() {
+        return icons;
     }
 
     TextSource source() {
@@ -1128,6 +1176,20 @@ public final class Menus {
         }
         for (ItemLayout placed : layout.items().values()) {
             item("item " + placed.id() + " of " + menu, placed.material());
+        }
+    }
+
+    private void references(MenuLayout layout) {
+        if (parts.itemSource() != null) {
+            return;
+        }
+        for (ItemLayout placed : layout.items().values()) {
+            String reference = placed.reference();
+            if (reference != null) {
+                throw new IllegalArgumentException("item " + placed.id() + " of the " + layout.menu()
+                    + " menu has the item reference " + PaperLayoutIcons.shown(reference)
+                    + ", but the menus have no item source");
+            }
         }
     }
 

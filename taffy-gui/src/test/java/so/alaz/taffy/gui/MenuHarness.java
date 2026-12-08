@@ -20,6 +20,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.ItemSource;
 import so.alaz.taffy.platform.Messages;
 import so.alaz.taffy.test.CapturedLog;
 
@@ -55,7 +56,8 @@ import static org.mockito.Mockito.when;
 // the previous view with OPEN_NEW first. Clicks and drags are real events passed to the listener. With listening false the close event
 // reaches no listener, as on a server while the plugin is disabled. registered holds the listeners the menus and
 // their prompts registered, in order. Every click, drag and close goes to the listener of these menus and then to
-// the listener of each menus another() built.
+// the listener of each menus another() built. Layout items are drawn through icons, LayoutIcons.PLAIN unless a test
+// passes its own, over parts with no item source unless a test passes one.
 final class MenuHarness {
 
     static final MenuKind MAIN = MenuKind.of("main", false, MenuKind.BACK, MenuKind.CLOSE);
@@ -121,6 +123,7 @@ final class MenuHarness {
     final MenuListener listener;
     final List<MenuListener> listeners = new ArrayList<>();
     private final Menus.Parts parts;
+    private final LayoutIcons icons;
     Predicate<Player> owned = player -> true;
     final Set<Material> notItems = new HashSet<>(Set.of(Material.AIR, Material.WATER, Material.WALL_TORCH));
     boolean listening = true;
@@ -146,6 +149,18 @@ final class MenuHarness {
     // With text null, the menus read the messages.
     MenuHarness(Path folder, MenuSettings settings, Map<String, MenuLayout> extra, @Nullable String home,
                 @Nullable Messages messages, @Nullable TextSource text) {
+        this(folder, settings, extra, home, messages, text, LayoutIcons.PLAIN, null);
+    }
+
+    // Menus that draw layout items through icons, over parts whose item source is source.
+    MenuHarness(Path folder, Map<String, MenuLayout> extra, LayoutIcons icons, @Nullable ItemSource source) {
+        this(folder, MenuSettings.DEFAULTS, extra, MAIN.id(), null, null, icons, source);
+    }
+
+    private MenuHarness(Path folder, MenuSettings settings, Map<String, MenuLayout> extra, @Nullable String home,
+                        @Nullable Messages messages, @Nullable TextSource text, LayoutIcons icons,
+                        @Nullable ItemSource items) {
+        this.icons = icons;
         this.messages = messages != null ? messages : Messages.load(folder,
             () -> new ByteArrayInputStream(ENGLISH.getBytes(StandardCharsets.UTF_8)), log.logger);
         Map<String, MenuLayout> all = new HashMap<>(LAYOUTS);
@@ -156,7 +171,7 @@ final class MenuHarness {
         Menus.Parts parts = text == null
             ? Menus.Parts.of(plugin, this.messages, tasks, entity, errors)
             : Menus.Parts.of(plugin, text, tasks, entity, errors);
-        this.parts = parts.layouts(layouts).settings(settings).sounds(() -> SOUNDS).home(home);
+        this.parts = parts.layouts(layouts).settings(settings).sounds(() -> SOUNDS).home(home).itemSource(items);
         menus = build();
         marker = menus.marker();
         menus.prompts(prompts);
@@ -184,7 +199,7 @@ final class MenuHarness {
 
     private Menus build(Function<PreviewMarker, Inventories> inventories) {
         return new Menus(parts, inventories, player -> owned.test(player),
-            material -> !notItems.contains(material), clock, registered::add);
+            material -> !notItems.contains(material), clock, registered::add, icons);
     }
 
     // A mocked plugin named TaffyTest, so its preview key is taffytest:preview.

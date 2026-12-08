@@ -23,9 +23,12 @@ import org.bukkit.entity.Player;
 import so.alaz.taffy.platform.EntityThread;
 import so.alaz.taffy.platform.EntityUnavailableException;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.ItemSource;
 import so.alaz.taffy.platform.Messages;
+import so.alaz.taffy.test.CapturedLog;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -55,6 +58,11 @@ final class MenuLifecycleTest {
     private static final MenuKind PLAIN = MenuKind.of("plain", false, "show", MenuKind.CLOSE);
 
     private static final MenuLayout PLAIN_LAYOUT = plainLayout();
+
+    private static final MenuKind SHOP = MenuKind.of("shop", false, "buy");
+    private static final ItemSource UNKNOWN = reference -> ItemSource.Lookup.missed(ItemSource.Miss.UNKNOWN_ID, null);
+    private static final String NO_SOURCE =
+        "item buy of the shop menu has the item reference nexo:ruby, but the menus have no item source";
 
     @TempDir
     Path folder;
@@ -438,6 +446,116 @@ final class MenuLifecycleTest {
         assertThat(changed.tasks()).isSameAs(parts.tasks());
         assertThat(changed.entity()).isSameAs(parts.entity());
         assertThat(changed.errors()).isSameAs(parts.errors());
+        assertThat(parts.itemSource()).isNull();
+        assertThat(changed.itemSource()).isNull();
+        assertThat(Menus.Parts.of(parts.plugin(), parts.text(), parts.tasks(), parts.entity(), parts.errors())
+            .itemSource()).isNull();
+        Menus.Parts sourced = changed.itemSource(UNKNOWN);
+        assertThat(sourced.itemSource()).isSameAs(UNKNOWN);
+        assertThat(sourced.itemSource(null).itemSource()).isNull();
+        assertThat(sourced.home()).isEqualTo("main");
+        assertThat(sourced.settings()).isSameAs(settings);
+        assertThat(sourced.layouts()).isEqualTo(MenuHarness.LAYOUTS);
+        assertThat(List.of(sourced.layouts(Map.of()), sourced.settings(MenuSettings.DEFAULTS),
+            sourced.locales(Player::locale), sourced.sounds(Map::of), sourced.server(mock(Server.class)),
+            sourced.preview(new NamespacedKey("taffytest", "copy")), sourced.logger(Logger.getAnonymousLogger()),
+            sourced.home(null))).allSatisfy(copy -> assertThat(copy.itemSource()).isSameAs(UNKNOWN));
+    }
+
+    @Test
+    void registerRefusesAnItemReferenceWithoutAnItemSource() {
+        ItemLayout buy = ItemLayout.of("buy", List.of(13), Material.EMERALD).action("buy").reference("nexo:ruby");
+        String reference = "serialized:" + "A".repeat(200);
+        List<MenuLayout> refused = List.of(shopLayout(buy), shopLayout(buy.enabled(false)),
+            shopLayout(buy.permission("shop.buy")), shopLayout(buy.action(null)));
+
+        for (MenuLayout layout : refused) {
+            MenuHarness harness = new MenuHarness(folder, MenuSettings.DEFAULTS, Map.of(SHOP.id(), layout));
+            assertThatThrownBy(() -> harness.menus.register(new TestMenu(SHOP)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(NO_SOURCE);
+            assertThat(harness.menus.registered(SHOP.id())).isFalse();
+        }
+        MenuHarness cut = new MenuHarness(folder, MenuSettings.DEFAULTS,
+            Map.of(SHOP.id(), shopLayout(buy.reference(reference))));
+        assertThatThrownBy(() -> cut.menus.register(new TestMenu(SHOP))).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("item buy of the shop menu has the item reference " + reference.substring(0, 100)
+                + "..., but the menus have no item source");
+        MenuHarness sourced = new MenuHarness(folder, Map.of(SHOP.id(), shopLayout(buy)), LayoutIcons.PLAIN,
+            UNKNOWN);
+        sourced.menus.register(new TestMenu(SHOP));
+        assertThat(sourced.menus.registered(SHOP.id())).isTrue();
+        MenuHarness plain = new MenuHarness(folder, MenuSettings.DEFAULTS,
+            Map.of(SHOP.id(), shopLayout(buy.reference(null).itemModel(new NamespacedKey("myshop", "ruby")))));
+        plain.menus.register(new TestMenu(SHOP));
+        assertThat(plain.menus.registered(SHOP.id())).isTrue();
+    }
+
+    @Test
+    void reloadRefusesAnItemReferenceWithoutAnItemSourceAndKeepsTheLayouts() {
+        ItemLayout buy = ItemLayout.of("buy", List.of(13), Material.EMERALD).action("buy");
+        MenuLayout before = shopLayout(buy);
+        MenuHarness harness = new MenuHarness(folder, MenuSettings.DEFAULTS, Map.of(SHOP.id(), before));
+        harness.menus.register(new TestMenu(SHOP));
+        Map<String, MenuLayout> layouts = new LinkedHashMap<>(harness.layouts);
+        layouts.put(SHOP.id(), shopLayout(buy.reference("nexo:ruby").enabled(false)));
+
+        assertThatThrownBy(() -> harness.menus.reload(layouts)).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage(NO_SOURCE);
+        MenuHarness.Viewer viewer = harness.viewer("Alex");
+        harness.open(viewer, SHOP.id());
+        assertThat(viewer.session().layout()).isSameAs(before);
+    }
+
+    @Test
+    void anAcceptedReloadForgetsTheLoggedReferencesAndARefusedOneDoesNot() {
+        FrameTest.Recording icons = new FrameTest.Recording();
+        MenuHarness harness = new MenuHarness(folder, Map.of(SHOP.id(), shopLayout(ItemLayout.of("buy", List.of(13),
+            Material.EMERALD).action("buy").reference("nexo:ruby"))), icons, UNKNOWN);
+        harness.menus.register(new TestMenu(SHOP));
+
+        assertThatThrownBy(() -> harness.menus.reload(Map.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(icons.forgets).isZero();
+        harness.menus.reload(harness.layouts);
+        assertThat(icons.forgets).isEqualTo(1);
+    }
+
+    @Test
+    void thePublicConstructorDrawsThroughThePartsItemSource() {
+        Server server = mock(Server.class);
+        when(server.getPluginManager()).thenReturn(mock(PluginManager.class));
+        CapturedLog log = new CapturedLog();
+        List<String> asked = new ArrayList<>();
+        ItemSource source = reference -> {
+            asked.add(reference);
+            return UNKNOWN.lookup(reference);
+        };
+        ItemLayout buy = ItemLayout.of("buy", List.of(13), Material.EMERALD).action("buy").reference("nexo:ruby");
+        Icon.Button button = new Icon.Button(Material.EMERALD, 1, null, List.of(), false);
+
+        IllegalStateException broken = new IllegalStateException("broken");
+        Menus.Parts throwing = parts(server).logger(log.logger).itemSource(reference -> {
+            throw broken;
+        });
+        List<String> reported = new ArrayList<>();
+        throwing.errors().install((from, error) -> reported.add(from + " " + error.getMessage()));
+
+        Menus sourced = new Menus(parts(server).logger(log.logger).itemSource(source));
+        Menus bare = new Menus(parts(server).logger(log.logger));
+        Menus failing = new Menus(throwing);
+
+        assertThat(sourced.icons()).isInstanceOf(PaperLayoutIcons.class);
+        assertThat(sourced.icons().icon("shop", buy, button, false, false)).isSameAs(button);
+        assertThat(bare.icons().icon("shop", buy, button, false, false)).isSameAs(button);
+        assertThat(failing.icons().icon("shop", buy, button, false, false)).isSameAs(button);
+        assertThat(asked).containsExactly("nexo:ruby");
+        assertThat(log.lines()).containsExactly(
+            "WARNING gui: item buy of the shop menu shows EMERALD: the item reference nexo:ruby gives no item "
+                + "(UNKNOWN_ID)",
+            "WARNING gui: item buy of the shop menu shows EMERALD: the item reference nexo:ruby gives no item "
+                + "(the menus have no item source)",
+            "WARNING gui: item buy of the shop menu shows EMERALD: the item source failed on the item reference "
+                + "nexo:ruby: java.lang.IllegalStateException: broken");
+        assertThat(reported).containsExactly("gui.item broken");
     }
 
     @Test
@@ -542,7 +660,7 @@ final class MenuLifecycleTest {
         Menus menus = new Menus(Menus.Parts.of(harness.plugin, harness.messages, harness.tasks, harness.entity,
             harness.errors).layouts(harness.layouts).sounds(() -> sounds), marker -> harness.inventories,
             player -> true, material -> true, harness.clock, listener -> {
-            });
+            }, LayoutIcons.PLAIN);
         MenuHarness.Viewer viewer = harness.viewer("Alex");
 
         menus.play(viewer.player, Cue.SUCCESS);
@@ -1193,6 +1311,10 @@ final class MenuLifecycleTest {
         assertThat(session.openedAt()).isEqualTo(GuiFakes.Ticker.START + Sample.SETTLED.toNanos());
         assertThat(session.menu()).isSameAs(sample.menu);
         assertThatThrownBy(() -> new Route("main", null, null)).isInstanceOf(NullPointerException.class);
+    }
+
+    private static MenuLayout shopLayout(ItemLayout item) {
+        return MenuLayout.of(SHOP.id(), 3).item(item);
     }
 
     private MenuHarness plainHarness() {

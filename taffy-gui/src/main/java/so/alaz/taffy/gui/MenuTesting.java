@@ -48,6 +48,11 @@ import java.util.function.Predicate;
  * registered with no plugin manager: the {@code deliver} methods and {@link #chat(Player, String)} pass an event to
  * them as the server does. {@link Menus.Parts#server()} is not used.
  *
+ * <p>A layout item that names an item model, an item reference or a head texture is drawn as the
+ * {@link Icon.Button} of its material, as an item that names none is, because its stack needs a running server, and
+ * the item source of the parts is never asked. {@link Menus#register(Menu)} and {@link Menus#reload(java.util.Map)}
+ * refuse a reference without an item source as {@code new Menus(parts)} does.
+ *
  * <p>A fake menu inventory answers {@link Inventory#getHolder()}, {@link Inventory#getHolder(boolean)},
  * {@link Inventory#getSize()} and {@link Inventory#clear()}, which empties its slots, and equals only itself. Every
  * other method of it throws an {@link UnsupportedOperationException}.
@@ -75,7 +80,7 @@ public final class MenuTesting {
      */
     public MenuTesting(Menus.Parts parts) {
         menus = new Menus(parts, marker -> this::create, player -> owned.test(player),
-            material -> !AIR.contains(material), nanos::get, listeners::add);
+            material -> !AIR.contains(material), nanos::get, listeners::add, LayoutIcons.PLAIN);
     }
 
     /**

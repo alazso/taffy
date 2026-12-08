@@ -2,9 +2,11 @@ package so.alaz.taffy.gui;
 
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
@@ -41,6 +43,54 @@ final class IconStacks {
     static ItemStack named(Material material, Component name) {
         ItemStack stack = new ItemStack(material);
         stack.editMeta(meta -> meta.itemName(name));
+        return stack;
+    }
+
+    // Writes on stack, which the caller owns, the look of a layout item that shows stack in place of its material, as
+    // a stack of the material reads its button: a named button's name as the custom name, its lore in place of the
+    // stack's own, an empty lore removing it, the detail lines hidden and the tooltip shown; a button without a name
+    // hides the whole tooltip and writes no text. model replaces the stack's own model when not null, and a glinting
+    // button sets the glint override. Returns stack.
+    static ItemStack dressed(ItemStack stack, Icon.Button look, @Nullable NamespacedKey model) {
+        boolean named = look.name() != null;
+        return look(stack, look, model, named, named, !named);
+    }
+
+    // Writes on stack, which the caller owns, the text a layout or lang sets over the item of a reference: the
+    // button's name as the custom name when named, its lore in place of the stack's own when described, an empty lore
+    // removing it, and with either the detail lines hidden and the tooltip shown. Text that is not set stays as the
+    // stack has it. model and the glint are written as dressed writes them. Returns stack.
+    static ItemStack kept(ItemStack stack, Icon.Button look, @Nullable NamespacedKey model, boolean named,
+                          boolean described) {
+        return look(stack, look, model, named, described, false);
+    }
+
+    private static ItemStack look(ItemStack stack, Icon.Button look, @Nullable NamespacedKey model, boolean named,
+                                  boolean described, boolean hidden) {
+        if (model == null && !named && !described && !hidden && !look.glint()) {
+            return stack;
+        }
+        stack.editMeta(meta -> {
+            if (model != null) {
+                meta.setItemModel(model);
+            }
+            if (named) {
+                meta.displayName(look.name());
+            }
+            if (described) {
+                meta.lore(look.lore().isEmpty() ? null : look.lore());
+            }
+            if (named || described) {
+                meta.addItemFlags(DETAIL_FLAGS);
+                meta.setHideTooltip(false);
+            }
+            if (hidden) {
+                meta.setHideTooltip(true);
+            }
+            if (look.glint()) {
+                meta.setEnchantmentGlintOverride(true);
+            }
+        });
         return stack;
     }
 

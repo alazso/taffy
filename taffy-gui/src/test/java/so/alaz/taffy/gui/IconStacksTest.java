@@ -2,6 +2,7 @@ package so.alaz.taffy.gui;
 
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -31,6 +32,7 @@ final class IconStacksTest {
 
     private static final Component NAME = Component.text("Browse");
     private static final List<Component> LORE = List.of(Component.text("first"), Component.text("second"));
+    private static final NamespacedKey MODEL = new NamespacedKey("myshop", "ruby_button");
 
     private final ItemMeta meta = mock(ItemMeta.class);
     private final List<List<?>> constructorArguments = new ArrayList<>();
@@ -173,6 +175,131 @@ final class IconStacksTest {
         verify(meta).itemName(Component.text("Type here"));
         verifyNoMoreInteractions(meta);
         verify(stack, never()).setAmount(anyInt());
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void aDressedStackTakesTheModelNameLoreAndHiddenDetailsOfItsButton() {
+        ItemStack stack = edited();
+
+        assertThat(IconStacks.dressed(stack, new Icon.Button(Material.EMERALD, 1, NAME, LORE, false), MODEL))
+            .isSameAs(stack);
+
+        verify(meta).setItemModel(MODEL);
+        verify(meta).displayName(NAME);
+        verify(meta).lore(LORE);
+        verify(meta).addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_STORED_ENCHANTS,
+            ItemFlag.HIDE_DYE, ItemFlag.HIDE_ARMOR_TRIM, ItemFlag.HIDE_UNBREAKABLE, ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+        verify(meta).setHideTooltip(false);
+        verify(meta, never()).itemName(any());
+        verify(meta, never()).setEnchantmentGlintOverride(any());
+        verify(stack).editMeta(any());
+        assertThat(stacks.constructed()).isEmpty();
+    }
+
+    @Test
+    void aDressedStackWithoutANameHidesItsWholeTooltipAndWritesNoText() {
+        IconStacks.dressed(edited(), new Icon.Button(Material.STONE, 1, null, LORE, false), null);
+
+        verify(meta).setHideTooltip(true);
+        verifyNoMoreInteractions(meta);
+    }
+
+    @Test
+    void aDressedStackWithEmptyLoreRemovesTheStacksOwnLore() {
+        IconStacks.dressed(edited(), new Icon.Button(Material.STONE, 1, NAME, List.of(), false), null);
+
+        verify(meta).lore(null);
+        verify(meta).displayName(NAME);
+    }
+
+    @Test
+    void aDressedStackWithoutAModelKeepsItsOwnModel() {
+        IconStacks.dressed(edited(), new Icon.Button(Material.STONE, 1, NAME, LORE, false), null);
+
+        verify(meta, never()).setItemModel(any());
+    }
+
+    @Test
+    void aGlintingButtonSetsTheOverrideAndAPlainOneLeavesTheStacksOwn() {
+        IconStacks.dressed(edited(), new Icon.Button(Material.STONE, 1, null, List.of(), true), null);
+        verify(meta).setEnchantmentGlintOverride(true);
+
+        ItemMeta plain = mock(ItemMeta.class);
+        ItemStack other = mock(ItemStack.class);
+        when(other.editMeta(any())).thenAnswer(call -> {
+            Consumer<ItemMeta> edit = call.getArgument(0);
+            edit.accept(plain);
+            return true;
+        });
+        IconStacks.dressed(other, new Icon.Button(Material.STONE, 1, NAME, List.of(), false), null);
+        verify(plain, never()).setEnchantmentGlintOverride(any());
+    }
+
+    @Test
+    void aRealOfADressedStackWritesOnlyItsAmount() {
+        ItemStack dressed = IconStacks.dressed(edited(), new Icon.Button(Material.STONE, 1, NAME, LORE, false), MODEL);
+        ItemStack copy = mock(ItemStack.class);
+        when(dressed.clone()).thenReturn(copy);
+        when(copy.getMaxStackSize()).thenReturn(16);
+        when(copy.lore()).thenReturn(LORE);
+
+        ItemStack drawn = IconStacks.stack(new Icon.Real(dressed, 40, List.of()));
+
+        assertThat(drawn).isSameAs(copy);
+        verify(copy).setAmount(16);
+        verify(copy, never()).editMeta(any());
+        assertThat(stacks.constructed()).isEmpty();
+    }
+
+    @Test
+    void aKeptStackWithNoTextSetWritesNothingAndIsNotEdited() {
+        ItemStack stack = edited();
+
+        assertThat(IconStacks.kept(stack, new Icon.Button(Material.STONE, 1, NAME, LORE, false), null, false, false))
+            .isSameAs(stack);
+        IconStacks.kept(stack, new Icon.Button(Material.STONE, 1, null, List.of(), false), null, false, false);
+
+        verify(stack, never()).editMeta(any());
+        verifyNoInteractions(meta);
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void aKeptStackTakesOnlyTheNameThatIsSetAndKeepsItsOwnLore() {
+        IconStacks.kept(edited(), new Icon.Button(Material.STONE, 1, NAME, LORE, false), null, true, false);
+
+        verify(meta).displayName(NAME);
+        verify(meta).addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_STORED_ENCHANTS,
+            ItemFlag.HIDE_DYE, ItemFlag.HIDE_ARMOR_TRIM, ItemFlag.HIDE_UNBREAKABLE, ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+        verify(meta).setHideTooltip(false);
+        verifyNoMoreInteractions(meta);
+    }
+
+    @Test
+    void aKeptStackTakesOnlyTheLoreThatIsSetAndKeepsItsOwnName() {
+        IconStacks.kept(edited(), new Icon.Button(Material.STONE, 1, NAME, List.of(), false), null, false, true);
+
+        verify(meta).lore(null);
+        verify(meta).addItemFlags(any(ItemFlag[].class));
+        verify(meta).setHideTooltip(false);
+        verifyNoMoreInteractions(meta);
+    }
+
+    @Test
+    void aKeptStackTakesTheModelAndTheGlintWithNoTextSet() {
+        IconStacks.kept(edited(), new Icon.Button(Material.STONE, 1, NAME, LORE, true), MODEL, false, false);
+
+        verify(meta).setItemModel(MODEL);
+        verify(meta).setEnchantmentGlintOverride(true);
+        verifyNoMoreInteractions(meta);
+    }
+
+    // A mocked stack whose editMeta runs the edit against the shared meta.
+    private ItemStack edited() {
+        ItemStack stack = mock(ItemStack.class);
+        answerEditMeta(stack);
+        return stack;
     }
 
     private ItemStack real(@Nullable List<Component> lore) {
