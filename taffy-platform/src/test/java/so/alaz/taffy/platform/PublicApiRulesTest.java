@@ -11,7 +11,8 @@ class PublicApiRulesTest {
     @Test
     void scanFindsTheModuleClasses() throws Exception {
         assertThat(ApiRules.classes(TaskGate.class))
-            .contains(TaskGate.class, Scheduler.class, Messages.class)
+            .contains(TaskGate.class, Scheduler.class, Messages.class, ItemSource.class, ItemSource.Lookup.class,
+                ItemSource.Miss.class, VanillaItems.class)
             .allSatisfy(type -> assertThat(type.getPackageName()).startsWith(getClass().getPackageName()));
     }
 

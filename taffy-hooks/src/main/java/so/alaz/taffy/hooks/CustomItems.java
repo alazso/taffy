@@ -6,6 +6,8 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.ItemBuilder;
+import so.alaz.taffy.platform.ItemSource;
 import so.alaz.taffy.platform.ThrowLog;
 
 import java.util.ArrayList;
@@ -39,8 +41,13 @@ import java.util.logging.Logger;
  * them. Each call runs the integration plugins on the calling thread,
  * so call on the thread that owns the item. {@link #close} unregisters the listeners detection registered, before the
  * owner detects again.
+ *
+ * <p>As an {@link ItemSource}, {@link #lookup} reads any reference a plugin reads from its files: a blank reference
+ * and a {@code serialized:} or {@code minecraft:} reference go to {@link ItemSource#vanilla()} and to no item
+ * plugin, and a custom item reference is built as {@link #build} builds it. {@link #build} and {@link #create} offer
+ * every reference, those two forms included, to the item plugins.
  */
-public final class CustomItems {
+public final class CustomItems implements ItemSource {
 
     /**
      * The id read from an item.
@@ -110,17 +117,21 @@ public final class CustomItems {
 
     private static final Resolution NONE_FOUND = new Resolution(null, false);
     private static final Resolution FAILED = new Resolution(null, true);
+    private static final String MINECRAFT = "minecraft:";
 
     private final List<Active> active;
     private final List<HookStatus> statuses;
     private final ThrowLog throwLog;
     private final ErrorReports errors;
+    private final ItemSource vanilla;
 
-    private CustomItems(List<Active> active, List<HookStatus> statuses, ThrowLog throwLog, ErrorReports errors) {
+    private CustomItems(List<Active> active, List<HookStatus> statuses, ThrowLog throwLog, ErrorReports errors,
+                        ItemSource vanilla) {
         this.active = List.copyOf(active);
         this.statuses = List.copyOf(statuses);
         this.throwLog = throwLog;
         this.errors = errors;
+        this.vanilla = vanilla;
     }
 
     /**
@@ -236,6 +247,12 @@ public final class CustomItems {
 
     static CustomItems detect(Plugin owner, ErrorReports errors, Set<CustomItemPlugin> switchedOn, Presence presence,
                               Map<CustomItemPlugin, Function<Plugin, CustomItemProvider>> factories) {
+        return detect(owner, errors, switchedOn, presence, factories, ItemSource.vanilla());
+    }
+
+    static CustomItems detect(Plugin owner, ErrorReports errors, Set<CustomItemPlugin> switchedOn, Presence presence,
+                              Map<CustomItemPlugin, Function<Plugin, CustomItemProvider>> factories,
+                              ItemSource vanilla) {
         Objects.requireNonNull(errors, "errors");
         Objects.requireNonNull(switchedOn, "switchedOn");
         Logger logger = owner.getLogger();
@@ -255,7 +272,7 @@ public final class CustomItems {
             statuses.add(status);
         }
         logger.info(HookStatus.summary("Custom item plugins", statuses));
-        return new CustomItems(active, statuses, new ThrowLog(logger), errors);
+        return new CustomItems(active, statuses, new ThrowLog(logger), errors, vanilla);
     }
 
     /**
@@ -347,7 +364,10 @@ public final class CustomItems {
      * @throws IllegalArgumentException if {@code reference} is {@code null} or its id is blank
      */
     public Built build(String reference) {
-        CustomItemRef ref = CustomItemRef.parse(reference);
+        return build(reference, CustomItemRef.parse(reference));
+    }
+
+    private Built build(String reference, CustomItemRef ref) {
         CustomItemPlugin named = ref.provider();
         if (named != null) {
             for (Active hook : active) {
@@ -403,11 +423,66 @@ public final class CustomItems {
     }
 
     /**
+     * Builds the item a reference names, as {@link ItemSource#lookup} states, reading the forms of
+     * {@link ItemSource#vanilla()} as well as the references of the custom item plugins.
+     *
+     * <p>A blank reference, and one that starts with {@code serialized:} or with {@code minecraft:} in any case, goes
+     * to {@link ItemSource#vanilla()} and to no item plugin, so an item plugin's own id that starts with either is
+     * written with the plugin's key, as in {@code itemsadder:minecraft:ruby}. Any other reference is built as
+     * {@link #build} builds it, and each {@link Built.Reason} is given as the {@link ItemSource.Miss} of the same name,
+     * with no detail. An empty stack an item plugin builds is {@link ItemSource.Miss#UNKNOWN_ID}. A reference that
+     * {@link CustomItemRef#parse} refuses, such as {@code nexo:} with nothing after the key, is
+     * {@link ItemSource.Miss#INVALID} with the message of that exception as the detail, where {@link #build} throws
+     * it.
+     *
+     * <p>A custom item reference keeps the thread rule, logging and reporting of {@link #build}; the other forms keep
+     * those of {@link ItemSource#vanilla()}.
+     *
+     * @param reference the reference, such as {@code ia:gems:ruby}, {@code minecraft:paper} or
+     *     {@code serialized:<base64>}
+     * @return the item, or the miss
+     * @throws NullPointerException if {@code reference} is {@code null}
+     * @since 0.4.21
+     */
+    @Override
+    public ItemSource.Lookup lookup(String reference) {
+        Objects.requireNonNull(reference, "reference");
+        if (reference.isBlank() || ItemBuilder.isSerialized(reference)
+            || reference.regionMatches(true, 0, MINECRAFT, 0, MINECRAFT.length())) {
+            return vanilla.lookup(reference);
+        }
+        CustomItemRef ref;
+        try {
+            ref = CustomItemRef.parse(reference);
+        } catch (IllegalArgumentException refused) {
+            return ItemSource.Lookup.missed(ItemSource.Miss.INVALID, refused.getMessage());
+        }
+        Built built = build(reference, ref);
+        ItemStack item = built.item();
+        if (item == null) {
+            return ItemSource.Lookup.missed(miss(Objects.requireNonNull(built.reason())), null);
+        }
+        return item.isEmpty() ? ItemSource.Lookup.missed(ItemSource.Miss.UNKNOWN_ID, null)
+            : ItemSource.Lookup.found(item);
+    }
+
+    private static ItemSource.Miss miss(Built.Reason reason) {
+        return switch (reason) {
+            case UNKNOWN_PLUGIN -> ItemSource.Miss.UNKNOWN_PLUGIN;
+            case PLUGIN_OFF -> ItemSource.Miss.PLUGIN_OFF;
+            case NOT_READY -> ItemSource.Miss.NOT_READY;
+            case UNKNOWN_ID -> ItemSource.Miss.UNKNOWN_ID;
+            case FAILED -> ItemSource.Miss.FAILED;
+        };
+    }
+
+    /**
      * Whether every plugin whose integration is on has loaded its items. A plugin that is no longer enabled does
      * not count.
      *
      * @return {@code true} when no enabled plugin is still loading its items, and when no integration is on
      */
+    @Override
     public boolean ready() {
         for (Active hook : active) {
             if (!hook.bound().isEnabled()) {

@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * A provider that knows the native ids set per {@link FakeItems} type, with a ready flag, a reads-ids flag, a
  * flag for reading ids while not ready, a throwable to throw (checked ones included) and a count of {@code create}
- * and {@code id} calls. {@code create} builds a new {@link FakeItems} item of the type set for the id, amount 1.
+ * and {@code id} calls. {@code create} builds a new {@link FakeItems} item of the type set for the id, of the amount
+ * set, 1 unless changed.
  */
 final class FakeProvider implements CustomItemProvider {
 
@@ -20,6 +21,7 @@ final class FakeProvider implements CustomItemProvider {
     volatile boolean readsIds = true;
     volatile boolean idsWhileLoading;
     volatile @Nullable Throwable failure;
+    volatile int amount = 1;
     private final Map<String, String> idsByType = new ConcurrentHashMap<>();
 
     FakeProvider id(String type, String id) {
@@ -47,7 +49,7 @@ final class FakeProvider implements CustomItemProvider {
         call();
         for (Map.Entry<String, String> entry : idsByType.entrySet()) {
             if (entry.getValue().equals(id)) {
-                return FakeItems.item(entry.getKey(), 1);
+                return FakeItems.item(entry.getKey(), amount);
             }
         }
         return null;

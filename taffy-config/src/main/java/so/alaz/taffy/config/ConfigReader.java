@@ -67,7 +67,7 @@ public final class ConfigReader {
     private static final Set<String> YAML_FALSE = Set.of("FALSE", "NO", "OFF");
     private static final String QUOTE_DATE_TIME =
         " must be in quotes, because YAML reads a date and time written without them in UTC";
-    private static final int DESCRIBE_LIMIT = 100;
+    static final int DESCRIBE_LIMIT = 100;
     private static final String WHOLE = "a whole number";
     private static final String INT_RANGE = WHOLE + " from " + Integer.MIN_VALUE + " to " + Integer.MAX_VALUE;
     private static final String LONG_RANGE = WHOLE + " from " + Long.MIN_VALUE + " to " + Long.MAX_VALUE;
@@ -869,8 +869,11 @@ public final class ConfigReader {
         return cut(written) + "...";
     }
 
-    /** The first {@code DESCRIBE_LIMIT} characters of {@code text}, one fewer where that splits a surrogate pair. */
-    private static String cut(String text) {
+    /**
+     * The first {@code DESCRIBE_LIMIT} characters of {@code text}, one fewer where that splits a surrogate pair.
+     * {@code text} is longer than {@code DESCRIBE_LIMIT}.
+     */
+    static String cut(String text) {
         int end = Character.isHighSurrogate(text.charAt(DESCRIBE_LIMIT - 1))
             && Character.isLowSurrogate(text.charAt(DESCRIBE_LIMIT)) ? DESCRIBE_LIMIT - 1 : DESCRIBE_LIMIT;
         return text.substring(0, end);

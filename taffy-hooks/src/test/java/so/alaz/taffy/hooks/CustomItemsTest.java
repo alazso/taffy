@@ -9,20 +9,24 @@ import me.arcaniax.hdb.api.DatabaseLoadEvent;
 import me.arcaniax.hdb.api.HeadDatabaseAPI;
 import net.Indyuce.mmoitems.api.event.MMOItemsReloadEvent;
 import net.momirealms.craftengine.bukkit.api.event.CraftEngineReloadEvent;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Server;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.inventory.ItemFactory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.ItemSource;
 import so.alaz.taffy.test.CapturedLog;
 import so.alaz.taffy.test.FakeItems;
 
@@ -64,6 +68,11 @@ final class CustomItemsTest {
     private final Map<CustomItemPlugin, Plugin> builtWith = new EnumMap<>(CustomItemPlugin.class);
     private final ItemStack gem = FakeItems.item(Material.EMERALD, 1);
     private final ItemStack dirt = FakeItems.item(Material.DIRT, 1);
+    private final List<String> vanillaReferences = new CopyOnWriteArrayList<>();
+    private final ItemSource vanilla = reference -> {
+        vanillaReferences.add(reference);
+        return vanillaRead(reference);
+    };
 
     @BeforeEach
     void owner() {
@@ -89,7 +98,12 @@ final class CustomItemsTest {
                 return provider(plugin);
             });
         }
-        return CustomItems.detect(owner, errors, switchedOn, presence, factories);
+        return CustomItems.detect(owner, errors, switchedOn, presence, factories, vanilla);
+    }
+
+    // What the fake vanilla source gives for a reference.
+    private static ItemSource.Lookup vanillaRead(String reference) {
+        return ItemSource.Lookup.missed(ItemSource.Miss.UNSUPPORTED, "vanilla read " + reference);
     }
 
     // Detects every plugin and forgets the detection log.
@@ -1261,6 +1275,166 @@ final class CustomItemsTest {
             assertThat(items.statuses().get(3)).isEqualTo(new HookStatus("HeadDatabase", HookState.ON, "2.0", null));
             assertThat(items.create("hdb:1234")).isSameAs(head);
             assertThat(items.build("1234").item()).isSameAs(head);
+        }
+    }
+
+    @Nested
+    class Lookup {
+
+        @Test
+        void aBlankSerializedOrMinecraftReferenceGoesToTheVanillaSourceAndToNoPlugin() {
+            CustomItems items = detected();
+            List<String> references = List.of("minecraft:paper", "MINECRAFT:paper", "Minecraft:stone[x]",
+                "serialized:abc", "", "   ");
+
+            for (String reference : references) {
+                assertThat(items.lookup(reference)).as(reference).isEqualTo(vanillaRead(reference));
+            }
+
+            assertThat(vanillaReferences).containsExactlyElementsOf(references);
+            for (CustomItemPlugin plugin : CustomItemPlugin.values()) {
+                assertThat(provider(plugin).calls).as(plugin.plugin()).hasValue(0);
+            }
+            assertThat(log.records).isEmpty();
+            assertThat(reports).isEmpty();
+        }
+
+        @Test
+        void aCustomItemReferenceThatIsBuiltIsFound() {
+            provider(CustomItemPlugin.NEXO).id("nexo_ruby", "ruby");
+            provider(CustomItemPlugin.ITEMSADDER).id("ia_ruby", "minecraft:ruby");
+            CustomItems items = detected();
+
+            ItemSource.Lookup nexo = items.lookup("nexo:ruby");
+            ItemSource.Lookup itemsAdder = items.lookup("itemsadder:minecraft:ruby");
+
+            assertThat(FakeItems.type(nexo.item())).isEqualTo("nexo_ruby");
+            assertThat(nexo.miss()).isNull();
+            assertThat(nexo.detail()).isNull();
+            assertThat(FakeItems.type(itemsAdder.item())).isEqualTo("ia_ruby");
+            assertThat(vanillaReferences).isEmpty();
+        }
+
+        @Test
+        void eachReasonOfBuildIsTheMissOfTheSameNameWithNoDetail() {
+            presence.missing.add("Oraxen");
+            provider(CustomItemPlugin.ITEMSADDER).ready = false;
+            CustomItems items = detected();
+
+            assertThat(items.lookup("oraxen:ruby"))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.PLUGIN_OFF, null));
+            assertThat(items.lookup("ia:gems:ruby"))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.NOT_READY, null));
+            assertThat(items.lookup("hdb:1234"))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.UNKNOWN_ID, null));
+            provider(CustomItemPlugin.ITEMSADDER).ready = true;
+            assertThat(items.lookup("gems:ruby"))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.UNKNOWN_PLUGIN, null));
+            assertThat(log.records).isEmpty();
+            assertThat(reports).isEmpty();
+        }
+
+        @Test
+        void aPluginThatThrowsIsAFailureReportedUnderItsKeyAndWarnedOnce() {
+            IllegalStateException failure = new IllegalStateException("broken");
+            provider(CustomItemPlugin.NEXO).failure = failure;
+            CustomItems items = detected();
+
+            assertThat(items.lookup("nexo:ruby")).isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.FAILED, null));
+            assertThat(items.lookup("nexo:ruby")).isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.FAILED, null));
+
+            assertThat(reports).containsExactly(Map.entry("hook.nexo", failure), Map.entry("hook.nexo", failure));
+            assertThat(log.lines()).containsExactly(
+                "WARNING Nexo could not create ruby (java.lang.IllegalStateException: broken).");
+        }
+
+        @Test
+        void anEmptyStackAPluginBuildsIsAnUnknownId() {
+            FakeProvider nexo = provider(CustomItemPlugin.NEXO).id("ruby", "ruby");
+            nexo.amount = 0;
+            CustomItems items = detected();
+
+            assertThat(items.lookup("nexo:ruby")).isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.UNKNOWN_ID, null));
+            assertThat(items.lookup("ruby")).isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.UNKNOWN_ID, null));
+            assertThat(nexo.calls).hasValue(2);
+        }
+
+        @Test
+        void aReferenceThatParseRefusesIsInvalidWithItsMessageWhereBuildThrows() {
+            CustomItems items = detected();
+
+            assertThat(items.lookup("nexo:")).isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.INVALID,
+                "invalid custom item id '': expected an id that is not blank"));
+            assertThat(items.lookup(":")).isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.INVALID,
+                "invalid custom item id '': expected an id that is not blank"));
+            assertThatThrownBy(() -> items.build("nexo:"))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("invalid custom item id '': expected an id that is not blank");
+            assertThat(vanillaReferences).isEmpty();
+        }
+
+        @Test
+        void buildAndCreateStillOfferAMinecraftOrSerializedReferenceToThePlugins() {
+            provider(CustomItemPlugin.NEXO).id("nexo_paper", "minecraft:paper").id("nexo_blob", "serialized:abc");
+            CustomItems items = detected();
+
+            assertThat(FakeItems.type(items.create("minecraft:paper"))).isEqualTo("nexo_paper");
+            assertThat(FakeItems.type(items.build("minecraft:paper").item())).isEqualTo("nexo_paper");
+            assertThat(FakeItems.type(items.create("serialized:abc"))).isEqualTo("nexo_blob");
+            assertThat(vanillaReferences).isEmpty();
+
+            assertThat(items.lookup("minecraft:paper")).isEqualTo(vanillaRead("minecraft:paper"));
+            assertThat(vanillaReferences).containsExactly("minecraft:paper");
+        }
+
+        @Test
+        void everyReasonOfBuildHasAMissOfTheSameName() {
+            for (CustomItems.Built.Reason reason : CustomItems.Built.Reason.values()) {
+                assertThat(ItemSource.Miss.valueOf(reason.name()).name()).isEqualTo(reason.name());
+            }
+        }
+
+        @Test
+        void asAnItemSourceItIsReadyWhenEveryPluginHasLoadedItsItems() {
+            CustomItems items = detected();
+            ItemSource source = items;
+
+            assertThat(source.ready()).isTrue();
+            provider(CustomItemPlugin.CRAFTENGINE).ready = false;
+            assertThat(source.ready()).isFalse().isEqualTo(items.ready());
+            assertThat(source.lookup("craftengine:default:topaz"))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.NOT_READY, null));
+            provider(CustomItemPlugin.CRAFTENGINE).ready = true;
+            assertThat(source.ready()).isTrue();
+        }
+
+        @Test
+        void aNullReferenceIsRefused() {
+            CustomItems items = detected();
+
+            assertThatThrownBy(() -> items.lookup(null))
+                .isExactlyInstanceOf(NullPointerException.class)
+                .hasMessage("reference");
+            assertThat(vanillaReferences).isEmpty();
+        }
+
+        @Test
+        void thePublicDetectReadsTheVanillaFormsThroughTheVanillaSource() {
+            server();
+            ItemFactory factory = mock(ItemFactory.class);
+            when(factory.createItemStack("minecraft:paper")).thenReturn(gem);
+            CustomItems items = CustomItems.detect(owner, errors, ALL);
+
+            try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+                bukkit.when(Bukkit::getItemFactory).thenReturn(factory);
+
+                assertThat(items.lookup("Minecraft:PAPER")).isEqualTo(ItemSource.Lookup.found(gem));
+            }
+            assertThat(items.lookup("   "))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.INVALID, "the reference is blank"));
+            assertThat(items.lookup("nexo:ruby"))
+                .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.PLUGIN_OFF, null));
+            assertThat(vanillaReferences).isEmpty();
         }
     }
 }

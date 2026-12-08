@@ -13,6 +13,7 @@ import org.bukkit.inventory.meta.trim.TrimMaterial;
 import org.bukkit.inventory.meta.trim.TrimPattern;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ItemBuilder;
+import so.alaz.taffy.platform.ItemSource;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -26,17 +27,18 @@ import java.util.logging.Logger;
 
 /**
  * An item as a configuration file defines it, read by {@link ConfigReader#item(String, ItemKeys)} without a
- * running server and turned into an {@link ItemBuilder} by {@link #overMaterial} or {@link #overStack} on one.
+ * running server and turned into an {@link ItemBuilder} by {@link #build}, {@link #overMaterial} or
+ * {@link #overStack} on one.
  *
  * <p>An instance holds what the file says and resolves nothing against the server: the name and the lore are the
- * MiniMessage texts as written, and the keys of the enchantments and of the trim are texts. The two build
+ * MiniMessage texts as written, and the keys of the enchantments and of the trim are texts. The three build
  * methods render the texts with the function the plugin passes and look the keys up in the registries of the
- * server. A key the server does not have is passed to the problem consumer and skipped. Neither method throws
- * for it.
+ * server. A key the server does not have is passed to the problem consumer and skipped. None of the three methods
+ * throws for it.
  *
- * <p>The reference is carried for the plugin: Taffy does not build an item from it. A plugin that reads one
- * builds the stack itself, a {@code serialized:} reference with {@link ItemBuilder#deserializeOrThrow} and a
- * {@code <plugin>:<id>} reference with {@code CustomItems} of {@code taffy-hooks}, and passes that stack to
+ * <p>{@link #build} builds the item from the reference through the {@link ItemSource} the plugin passes, such as
+ * {@code CustomItems} of {@code taffy-hooks} or {@link ItemSource#vanilla()}, so this module does not depend on
+ * {@code taffy-hooks}. A plugin that builds the stack of a reference itself passes that stack to
  * {@link #overStack}.
  *
  * <p>An instance is immutable and comes only from the reader, so a later release can add a part without changing
@@ -136,8 +138,9 @@ public final class ItemSpec {
     }
 
     /**
-     * The item reference, such as {@code serialized:<base64>} or {@code nexo:ruby_sword}, without surrounding
-     * whitespace, or {@code null} when the file names none.
+     * The item reference, such as {@code serialized:<base64>}, {@code nexo:ruby_sword} or
+     * {@code minecraft:diamond_sword[minecraft:max_stack_size=1]}, without surrounding whitespace, or {@code null}
+     * when the file names none.
      *
      * @since 0.4.14
      */
@@ -310,6 +313,88 @@ public final class ItemSpec {
         Objects.requireNonNull(logger, "logger");
         Objects.requireNonNull(problems, "problems");
         return apply(new ItemBuilder(base), renderer, logger, problems);
+    }
+
+    /**
+     * A builder for the item this spec defines, built from {@link #reference()} through {@code source} when the file
+     * names one.
+     *
+     * <p>Without a reference this is {@link #overMaterial}{@code (fallback, renderer, logger, problems)}, and
+     * {@code source} is not called. With one, {@code source.lookup(reference())} runs once on the calling thread. A
+     * found item gives {@link #overStack} over that item, and {@link #material()} is not used. A miss is passed to
+     * {@code problems} as a {@link ConfigProblem.Severity#WARNING} with {@link #file()}, {@link #path()} and no fix,
+     * and the result is {@link #overMaterial}{@code (fallback, renderer, logger, problems)}, which starts from the
+     * material of the file, or from {@code fallback} when the file names none or one that is not an item. The message
+     * is {@code <path> names the item <reference>, which <cause> (<miss>), so <material> is used.}, where
+     * {@code <reference>} is written as {@link ConfigReader#describe} writes a text, {@code <miss>} is the name of the
+     * {@link ItemSource.Miss} followed by a colon, a space and the detail when the lookup has one, the detail cut to
+     * its first 100 characters followed by {@code ...} when longer, {@code <material>} is the key of the material the
+     * builder starts from, such as {@code paper}, and {@code <cause>} is
+     * {@code is in a form this plugin does not read} for {@code UNSUPPORTED}, {@code is not valid} for
+     * {@code INVALID}, {@code names no item plugin} for {@code UNKNOWN_PLUGIN},
+     * {@code needs an item plugin that is not on} for {@code PLUGIN_OFF},
+     * {@code needs an item plugin that is still loading its items} for {@code NOT_READY}, {@code names no item} for
+     * {@code UNKNOWN_ID}, {@code an item plugin failed to build} for {@code FAILED} and {@code gives no item} for any
+     * later constant. Every other problem is one of {@link #overMaterial} or {@link #overStack}, after the miss.
+     *
+     * <p>The lookup runs under the thread rule of {@code source}: any thread with {@link ItemSource#vanilla()}, and
+     * for {@code CustomItems} of {@code taffy-hooks} the rule its Javadoc states. The rest of the call keeps the rule
+     * of {@link #overMaterial}.
+     *
+     * @param source builds the item the reference names
+     * @param fallback the material of an item whose reference gives none and whose file names no material, or names
+     *     one that cannot be used
+     * @param renderer turns a MiniMessage text of the file into a component
+     * @param logger the logger {@link ItemBuilder#customModelData} warns through
+     * @param problems receives each problem on the calling thread
+     * @return the builder, over the item the reference names or over a material
+     * @throws NullPointerException when an argument is {@code null}, or when the source returns {@code null}.
+     *     Anything else {@code source.lookup} throws passes on unchanged, and no problem is reported for it.
+     * @since 0.4.21
+     */
+    public ItemBuilder build(
+        ItemSource source, Material fallback, Function<String, Component> renderer, Logger logger,
+        Consumer<ConfigProblem> problems) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(fallback, "fallback");
+        Objects.requireNonNull(renderer, "renderer");
+        Objects.requireNonNull(logger, "logger");
+        Objects.requireNonNull(problems, "problems");
+        if (reference == null) {
+            return overMaterial(fallback, renderer, logger, problems);
+        }
+        ItemSource.Lookup found = Objects.requireNonNull(source.lookup(reference), "lookup");
+        ItemStack item = found.item();
+        if (item != null) {
+            return overStack(item, renderer, logger, problems);
+        }
+        ItemSource.Miss miss = Objects.requireNonNull(found.miss(), "miss");
+        Material used = material == null ? fallback : material;
+        if (!used.isItem() || used.isAir()) {
+            used = fallback;
+        }
+        String detail = found.detail();
+        report(problems, "names the item " + ConfigReader.describe(reference) + ", which " + cause(miss) + " ("
+            + miss.name() + (detail == null ? "" : ": " + shortened(detail)) + "), so " + written(used)
+            + " is used");
+        return overMaterial(fallback, renderer, logger, problems);
+    }
+
+    private static String cause(ItemSource.Miss miss) {
+        return switch (miss) {
+            case UNSUPPORTED -> "is in a form this plugin does not read";
+            case INVALID -> "is not valid";
+            case UNKNOWN_PLUGIN -> "names no item plugin";
+            case PLUGIN_OFF -> "needs an item plugin that is not on";
+            case NOT_READY -> "needs an item plugin that is still loading its items";
+            case UNKNOWN_ID -> "names no item";
+            case FAILED -> "an item plugin failed to build";
+            default -> "gives no item";
+        };
+    }
+
+    private static String shortened(String detail) {
+        return detail.length() > ConfigReader.DESCRIBE_LIMIT ? ConfigReader.cut(detail) + "..." : detail;
     }
 
     private ItemBuilder apply(

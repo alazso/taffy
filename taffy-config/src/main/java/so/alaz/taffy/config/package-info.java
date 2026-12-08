@@ -17,6 +17,8 @@
  * {@link so.alaz.taffy.config.ItemSpec} is an item read from a group of keys by
  * {@link so.alaz.taffy.config.ConfigReader#item(String)} under the key names a plugin passes as
  * {@link so.alaz.taffy.config.ItemKeys}, and applied to an {@code ItemBuilder} on a running server.
+ * {@link so.alaz.taffy.config.ItemSpec#build} starts that builder from the item its reference names, through an
+ * {@code ItemSource}.
  * {@link so.alaz.taffy.config.ConfigUpgrade} holds the steps that rename, move and remove keys when a file is
  * brought to a newer layout version, for {@link so.alaz.taffy.config.ConfigLoader#upgrades} and for a
  * {@link so.alaz.taffy.config.YamlFolder} of files that carry a version. {@link so.alaz.taffy.config.AtomicWriter}

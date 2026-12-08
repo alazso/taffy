@@ -15,6 +15,7 @@ import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.ServicePriority;
 import org.junit.jupiter.api.Test;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.ItemSource;
 import so.alaz.taffy.test.ApiRules;
 import so.alaz.taffy.test.CapturedLog;
 import so.alaz.taffy.test.FakeItems;
@@ -359,6 +360,8 @@ final class AbsentIntegrationsTest {
         MethodHandle available = lookup.findVirtual(items, "available", MethodType.methodType(boolean.class,
             String.class));
         MethodHandle active = lookup.findVirtual(items, "active", MethodType.methodType(List.class));
+        MethodHandle lookupItem = lookup.findVirtual(items, "lookup", MethodType.methodType(ItemSource.Lookup.class,
+            String.class));
         Set<?> all = allOf(Class.forName(CustomItemPlugin.class.getName(), true, loader));
         ItemStack gem = FakeItems.item(Material.EMERALD, 1);
 
@@ -392,6 +395,11 @@ final class AbsentIntegrationsTest {
         assertThat((boolean) ready.invoke(detected)).isTrue();
         assertThat((boolean) available.invoke(detected, "nexo")).isFalse();
         assertThat((List<?>) active.invoke(detected)).isEmpty();
+        assertThat(detected).isInstanceOf(ItemSource.class);
+        assertThat((ItemSource.Lookup) lookupItem.invoke(detected, "nexo:ruby"))
+            .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.PLUGIN_OFF, null));
+        assertThat((ItemSource.Lookup) lookupItem.invoke(detected, "ruby"))
+            .isEqualTo(ItemSource.Lookup.missed(ItemSource.Miss.PLUGIN_OFF, null));
     }
 
     @Test
