@@ -62,15 +62,16 @@ import java.util.regex.Pattern;
  *       {@code -} of a list item, with up to 64 letters, digits, {@code _}, {@code .} and {@code -} before one of
  *       the words of the first sentence but {@code pass} and up to 20 after it, and whose {@code :} only a
  *       {@code |} or {@code >} with up to two of {@code 1} to {@code 9}, {@code +} and {@code -}, a {@code #}
- *       comment or nothing follows on its line, is a block key, unless an upper case letter follows the last
- *       {@code .} of its name, as in the class name {@code so.alaz.shop.TokenException} that starts a stack trace.
- *       Its value is the block below it: the text of a YAML block scalar, as below {@code private-key: |}, or a
- *       section, as below {@code token:}. For a block key and its block, a line starts at the start of the text
- *       or after a {@code \n}, so a key after a lone carriage return, U+0085, U+2028 or U+2029 on its line is no
- *       block key. A line is deeper than the key when its indentation starts with the key's and then a space or
- *       tab, where the {@code -} of a list item counts as a space or tab. The key has a block when, past blank
- *       lines and {@code #} comment lines that are not deeper than the key, the first line below it is deeper than
- *       the key.
+ *       comment or nothing follows on its line, is a block key, unless the part of its name after the last
+ *       {@code .} starts with an upper case letter and ends in {@code Exception}, {@code Error} or
+ *       {@code Throwable}, as in the class name {@code so.alaz.shop.TokenException} that starts a stack trace. So
+ *       {@code Bot.Token:} and {@code Jwt.PrivateKey: |} are block keys. The value of a block key is the block
+ *       below it: the text of a YAML block scalar, as below {@code private-key: |}, or a section, as below
+ *       {@code token:}. For a block key and its block, a line starts at the start of the text or after a
+ *       {@code \n}, so a key after a lone carriage return, U+0085, U+2028 or U+2029 on its line is no block key.
+ *       A line is deeper than the key when its indentation starts with the key's and then a space or tab, where
+ *       the {@code -} of a list item counts as a space or tab. The key has a block when, past blank lines and
+ *       {@code #} comment lines that are not deeper than the key, the first line below it is deeper than the key.
  *       The block is that line, the comment lines above it, and each later line that is deeper than the key,
  *       that is a list item at any indentation when that first deeper line is a list item, or whose indentation
  *       holds a tab when the line of the block before it ends in a {@code :}, with the blank lines and comment
@@ -264,11 +265,12 @@ public final class Redaction {
 
     /**
      * The line of a secret key whose value is the block below it, after its indentation and the {@code -} of a
-     * list item, with its line break. A key whose last {@code .} an upper case letter follows is a class name.
+     * list item, with its line break. A key whose part after its last {@code .} starts with an upper case letter
+     * and ends in {@code Exception}, {@code Error} or {@code Throwable} is the class name of a throwable.
      */
-    private static final String BLOCK_KEY = "[\"']?(?![\\w.-]*\\.(?-i:[A-Z])[\\w-]*[\"']?[ \\t]*+:)[\\w.-]{0,64}?(?:"
-        + SECRET_NAMES + "|" + SECRET_WORDS + ")[\\w.-]{0,20}[\"']?[ \\t]*+:" + BLOCK_INDICATOR
-        + "(?:#[^\\n]*+)?\\r?\\n";
+    private static final String BLOCK_KEY = "[\"']?(?![\\w.-]*\\.(?-i:[A-Z][\\w-]*(?:Exception|Error|Throwable))"
+        + "[\"']?[ \\t]*+:)[\\w.-]{0,64}?(?:" + SECRET_NAMES + "|" + SECRET_WORDS + ")[\\w.-]{0,20}[\"']?[ \\t]*+:"
+        + BLOCK_INDICATOR + "(?:#[^\\n]*+)?\\r?\\n";
 
     /**
      * The rest of the line of a block key, from its text on, that stays: up to a comment of a key that ends in

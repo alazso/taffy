@@ -691,6 +691,21 @@ class AnonymizersTest {
             .isEqualTo("so.alaz.shop.TokenException: [redacted] failed" + frame);
         assertThat(apply(SECRET_KEY, "so.alaz.shop.token:\n  value: abc"))
             .isEqualTo("so.alaz.shop.token:\n  [redacted]");
+        String jwt = "io.jsonwebtoken.ExpiredJwtException: \n\tat io.jsonwebtoken.impl.Parser.parse(Parser.java:9)\n";
+        assertThat(apply(SECRET_KEY, jwt)).isEqualTo(jwt);
+    }
+
+    @Test
+    void aKeyWhoseLastPartStartsWithAnUpperCaseLetterHasItsBlockHidden() throws ReflectiveOperationException {
+        assertThat(apply(SECRET_KEY, "Bot.Token:\n  abcSECRET123\n")).isEqualTo("Bot.Token:\n  [redacted]\n");
+        assertThat(apply(SECRET_KEY, "MySQL.Password:\n  hunter2\n")).isEqualTo("MySQL.Password:\n  [redacted]\n");
+        assertThat(apply(SECRET_KEY, "discord:\n  Bot.Token:\n    abcSECRET123\n  channel: 1\n"))
+            .isEqualTo("discord:\n  Bot.Token:\n    [redacted]\n  channel: 1\n");
+        assertThat(apply(SECRET_KEY, "Jwt.PrivateKey: |\n  -----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANpkSECRET\n"
+            + "  -----END PRIVATE KEY-----\n")).isEqualTo("Jwt.PrivateKey: |\n  [redacted]\n");
+        assertThat(apply(SECRET_KEY, "\"Bot.Token\": >-\n  abcSECRET123\n"))
+            .isEqualTo("\"Bot.Token\": >-\n  [redacted]\n");
+        assertThat(sent("Jwt.PrivateKey: |\n  MIIEvQIBADANpkSECRET")).doesNotContain("MIIEvQIBADANpkSECRET");
     }
 
     @Test

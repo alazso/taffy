@@ -152,9 +152,10 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   `- ` line at any indentation belongs to the block too, and a line whose indentation holds a tab belongs to it
   when the line of the block before it ends in a `:`. When the first line below the key mixes tabs and spaces with
   the key's indentation so that neither starts the other, and holds plain text rather than a list item or a key,
-  that line alone is hidden. Any other line ends the block. A key whose last `.` an upper case letter follows,
-  such as the class name `so.alaz.shop.TokenException` at the start of a stack trace, starts no block, so the
-  frames below it stay. The text of a YAML block scalar, such as a private key below `private-key: |`, was shown
+  that line alone is hidden. Any other line ends the block. A key whose part after its last `.` starts with an
+  upper case letter and ends in `Exception`, `Error` or `Throwable`, such as the class name
+  `so.alaz.shop.TokenException` at the start of a stack trace, starts no block, so the frames below it stay, while
+  the blocks below `Bot.Token:` and `Jwt.PrivateKey: |` are hidden. The text of a YAML block scalar, such as a private key below `private-key: |`, was shown
   before: `[redacted]` took the place of the `|` and the lines below it were kept. The values of a section were
   shown too: `value: s3cr3tvalue` below `token:` came out as `[redacted] s3cr3tvalue`. A key with a secret word
   hides its whole section, as it hides a value on its own line, so the section below a key such as
