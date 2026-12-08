@@ -232,6 +232,9 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   item with a reference while the parts have no item source, as the menus of `new Menus(parts)` do.
 
 ### Changed
+- `taffy-platform`: the Javadoc of `SkullBuilder.fromTexture` and `SkullBuilder.fromUrl` states that the server's
+  `IllegalArgumentException` refuses a `textures` property of more than 32767 characters, which a run on Paper 26.3,
+  Folia 26.3, Paper 26.2 and Paper 26.1.2 showed. The behaviour is unchanged.
 - `taffy-gui`: `ItemLayout.toString()` ends with `, itemModel=<key>, reference=<reference>, headTexture=<texture>]`
   after the lore, with `null` for each value the item does not set, and `equals` and `hashCode` take the three values
   in. Two items that set none of them are equal as before.

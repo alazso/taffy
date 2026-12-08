@@ -77,7 +77,11 @@ public final class SkullBuilder {
         this.nanoClock = nanoClock;
     }
 
-    /** A head carrying the given base64 {@code textures} property value (the {@code eyJ0ZXh0...} form). */
+    /**
+     * A head carrying the given base64 {@code textures} property value (the {@code eyJ0ZXh0...} form).
+     * Throws the server's {@link IllegalArgumentException} when the value holds more than 32767 characters, the most
+     * a profile property holds.
+     */
     public static ItemStack fromTexture(String base64) {
         ItemStack item = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) item.getItemMeta();
@@ -92,7 +96,9 @@ public final class SkullBuilder {
 
     /**
      * A head for a Minecraft texture URL (e.g. {@code http://textures.minecraft.net/texture/...}).
-     * Throws {@link IllegalArgumentException} when the URL contains a double quote or a backslash.
+     * Throws {@link IllegalArgumentException} when the URL contains a double quote or a backslash, and the server's
+     * {@link IllegalArgumentException} when the {@code textures} property built from it, the base64 of
+     * {@code {"textures":{"SKIN":{"url":"<url>"}}}}, holds more than 32767 characters.
      */
     public static ItemStack fromUrl(String url) {
         return fromTexture(base64FromUrl(url));
