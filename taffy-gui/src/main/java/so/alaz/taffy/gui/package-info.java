@@ -3,8 +3,10 @@
  *
  * <p>A {@link so.alaz.taffy.gui.MenuLayout} describes how one menu looks: its rows, filler, the
  * {@link so.alaz.taffy.gui.PagerLayout} its list fills and the {@link so.alaz.taffy.gui.ItemLayout} items it places.
- * Each of these, the {@link so.alaz.taffy.gui.MenuSettings} and {@link so.alaz.taffy.gui.Menus.Parts} is built
- * through a static factory that takes what has no default ({@code MenuLayout.of}, {@code PagerLayout.of},
+ * A {@link so.alaz.taffy.gui.SlotPattern} reads a menu drawn as rows of characters and gives the slots of each
+ * character for these values, and the number of rows for {@code MenuLayout.of}. Each of these, the
+ * {@link so.alaz.taffy.gui.MenuSettings} and {@link so.alaz.taffy.gui.Menus.Parts} is built through a static factory
+ * that takes what has no default ({@code MenuLayout.of}, {@code PagerLayout.of},
  * {@code ItemLayout.of}, {@code Menus.Parts.of}, and {@code MenuSettings.DEFAULTS} as the settings to start from)
  * and methods named after each other value, which give a copy with that value replaced. None has a public
  * constructor. The plugin builds layouts in code or from files it reads itself; the library reads no file. A

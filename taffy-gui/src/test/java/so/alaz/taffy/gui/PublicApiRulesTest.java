@@ -17,7 +17,7 @@ class PublicApiRulesTest {
                 MenuKind.class, Icon.class, Icon.Button.class, Icon.Filler.class, Icon.Real.class, Icon.Saved.class,
                 StackPlan.class, StackPlan.Tooltip.class, MenuText.class, PreviewMarker.class, Canvas.class,
                 PaperCanvas.class, IconStacks.class, Inventories.class, Inventories.Surface.class,
-                PaperInventories.class, Route.class, MenuPrompts.class,
+                PaperInventories.class, Route.class, MenuPrompts.class, SlotPattern.class,
                 MenuSettings.class, ClickGuard.class, Debounce.class, Cue.class, Feedback.class,
                 ViewMemory.class, Menu.class, MenuSession.class, Menus.class, Menus.Parts.class, Frame.class,
                 Frame.Spec.class, Frame.Entry.class, Button.class, Click.class, ClickHandler.class, Footer.class,
@@ -37,7 +37,7 @@ class PublicApiRulesTest {
             .containsExactlyInAnyOrder("Answer", "BedrockPlayers", "Click", "ClickGuard", "ClickHandler",
                 "Cue", "Frame", "Icon", "ItemLayout", "Menu", "MenuKind", "MenuLayout", "MenuSession",
                 "MenuSettings", "MenuTesting", "MenuText", "Menus", "Pager", "PagerLayout", "PromptEnd", "PromptMode",
-                "PromptRequest", "Prompts", "Route", "TextRequest", "TextSource", "ViewMemory");
+                "PromptRequest", "Prompts", "Route", "SlotPattern", "TextRequest", "TextSource", "ViewMemory");
     }
 
     @Test

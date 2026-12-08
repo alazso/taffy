@@ -305,7 +305,8 @@ final class LayoutTest {
 
     @Test
     void noLayoutTypeIsARecordOrHasAPublicConstructor() {
-        assertThat(Stream.of(ItemLayout.class, MenuLayout.class, PagerLayout.class, Menus.Parts.class))
+        assertThat(Stream.of(ItemLayout.class, MenuLayout.class, PagerLayout.class, SlotPattern.class,
+                Menus.Parts.class))
             .allSatisfy(type -> {
                 assertThat(type.isRecord()).isFalse();
                 assertThat(Modifier.isFinal(type.getModifiers())).isTrue();
