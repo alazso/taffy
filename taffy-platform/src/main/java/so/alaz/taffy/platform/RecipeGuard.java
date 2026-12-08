@@ -54,9 +54,9 @@ import java.util.logging.Logger;
  * <p>The guard blocks a recipe when the recipe is a {@code minecraft} recipe and one of its non-empty input stacks
  * is one {@code isMine} accepts and the recipe does not ask for, whatever the recipe would do with that stack: take
  * it, keep it or copy it. A recipe is a {@code minecraft} recipe when it is {@link Keyed} and the namespace of its
- * key is {@link NamespacedKey#MINECRAFT}, as every built-in recipe is. In the crafting grid a repair of two damaged
- * items, {@link PrepareItemCraftEvent#isRepair()}, counts as one whatever its key. The inputs are every stack of
- * the crafting grid or the crafter, or the template, equipment and mineral of the smithing table.
+ * key is {@link NamespacedKey#MINECRAFT}, as every built-in recipe is. At {@link PrepareItemCraftEvent} a repair of
+ * two damaged items, {@link PrepareItemCraftEvent#isRepair()}, counts as one whatever its key. The inputs are every
+ * stack of the crafting grid or the crafter, or the template, equipment and mineral of the smithing table.
  *
  * <p>A recipe asks for a stack when one of its choices is a {@link RecipeChoice.ExactChoice} whose {@code test}
  * accepts the stack: a value of the choice map of a {@link ShapedRecipe}, an element of the choice list of a
