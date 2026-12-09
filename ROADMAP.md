@@ -1,6 +1,9 @@
 # Roadmap
 
-Taffy exists so the so.alaz Paper plugins stop carrying their own copies of the same infrastructure.
+Taffy provides reusable infrastructure for current and anticipated Paper plugin development. Capabilities may
+be developed proactively when they address a clearly defined development problem, have a stable architectural
+boundary, and provide meaningful value without imposing unnecessary dependencies on consumers.
+
 Each plugin shades and relocates the Taffy modules it uses, so a server owner still installs one jar per
 plugin.
 
@@ -8,8 +11,12 @@ Taffy is built out and made stable first. Plugins move onto it after that.
 
 ## Rules
 
-- Extract code that already runs in a plugin. Do not invent. One exception: a capability that a plugin has
-  written into a dated plan or card, or that the owner names as relied on, may be built before a plugin runs it.
+- A capability enters Taffy when it meets three conditions. It addresses a clearly defined development problem,
+  stated on its card. It has a stable architectural boundary: a public surface that the other rules below allow
+  and that is not expected to change shape. It gives meaningful value without imposing an unnecessary dependency
+  on the plugins that use it. Code that already runs in a plugin is one source of such a capability, and a
+  capability may also be built before any plugin runs it. Before 2026-12-09 the rule was to extract only code
+  that already ran in a plugin.
   A capability on an experimental Paper API ships marked `@ApiStatus.Experimental`, with no experimental type in
   a public signature.
 - Before a card's code is written, the same work is looked for on the other branches and worktrees of Taffy and
@@ -253,7 +260,8 @@ It runs in three phases:
    prompts first. Every release is a patch.
 3. **The rest of the gap list, 0.4.12 to 0.4.15.** Capabilities that wait on the TFY-96 answer or on a second
    plugin that runs them. A card the answer does not allow moves to Post-0.4 Candidates, which also holds the gap
-   items no plugin runs yet, each with the trigger that brings it in.
+   items no plugin runs yet, each with the trigger that brings it in. From 2026-12-09 a candidate comes in when it
+   meets the three conditions of the first rule, with or without that trigger.
 
 | Release | Delivers | Cards |
 |---|---|---|
@@ -398,7 +406,8 @@ own entry point (TFY-134), no built-in economy condition (TFY-140), and the deli
 Answered: TFY-96. "Do not invent" and the single-plugin rule stand, with one exception each, as Rules and Not
 planned state: a capability in a plugin's dated plan or card, or one the owner names as relied on, may be built
 first, and a single-plugin helper moves when a second plugin runs it or plans it in writing. The release plan
-stands as it is.
+stands as it is. From 2026-12-09 the three conditions of the first rule replace this answer for new work: a
+capability no plugin runs may be built when it meets them, and the releases already made are unchanged.
 
 Answered: TFY-191. A patch keeps consumer builds unchanged except for a new integration's entries and FastStats,
 bStats or security bumps, as the Patches row of Versioning and publishing states, and safety fixes are backported
@@ -687,8 +696,8 @@ plugins on a server.
 - Tradefloor's `ItemCodec`: it is the shape of one plugin's storage row.
 - A sign text prompt: Tradefloor is its only user. Prompts fall back to chat.
 - Single-plugin helpers (`InFlightGuard`, `ClaimLedger`, `ConfirmationTracker`, `CallGuard`,
-  `CommandAliases`, `Materials`, `Placeholders`): they stay in their plugin until a second plugin runs one or
-  writes it into a dated plan or card.
+  `CommandAliases`, `Materials`, `Placeholders`): each stays in its plugin until a card states the development
+  problem it solves outside that plugin and its boundary, as the first rule requires.
 - A Conduit backend for `EconomyProvider`, a Taffy Conduit module, or a second economy interface: Conduit is the
   economy standard, and a synchronous wrapper cannot keep the promise that `FAILED` means no money moved.
 - An `INDETERMINATE` status on `EconomyResult.Status`, or a higher `EconomyProvider.MAX_SCALE`: a thrown
