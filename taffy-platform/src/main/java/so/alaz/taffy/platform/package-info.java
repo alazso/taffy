@@ -1,8 +1,8 @@
 /**
  * The classes every other Taffy module builds on: scheduling, shutdown, text, items and a guard that keeps a
- * plugin's own items out of vanilla recipes, time, amounts of money, logging, a diagnostics report and its file form
- * with recent log lines, command helpers, the shape of an import from another plugin, an update check and a Discord
- * webhook.
+ * plugin's own items out of vanilla recipes, time, amounts of money, a leaderboard fed after commit, logging, a
+ * diagnostics report and its file form with recent log lines, command helpers, the shape of an import from another
+ * plugin, an update check and a Discord webhook.
  *
  * <p>The shutdown classes assume one order while the owning plugin disables, with each step run through
  * {@link so.alaz.taffy.platform.Shutdown#closeQuietly} so that a failing step does not stop the next:
@@ -27,5 +27,8 @@
  *   <li>the shutdown of the plugin's metrics, {@code Metrics.shutdown} of {@code taffy-metrics}, which stops
  *       reporting and makes the final send, so the reports raised by the steps before it are sent.</li>
  * </ol>
+ *
+ * <p>A {@link so.alaz.taffy.platform.Leaderboard} needs no step of its own: {@code Scheduler.close()} at step 5 ends
+ * its task.
  */
 package so.alaz.taffy.platform;
