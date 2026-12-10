@@ -66,6 +66,35 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
   `DEFAULTS.topSize(10)`, gives a copy with one value replaced. A value out of its range is refused with a message such
   as `top size is 1 to 1000, not 0` or `sort interval is 1s to 1h, not 999ms`. Settings are values with `equals` and
   a `toString` that names all six.
+- `taffy-platform`: `WeightedPicker` picks one entry of a list at random, each with a chance in proportion to its
+  weight, such as one reward set of a voucher or one prize of a crate.
+  `WeightedPicker.of(List<? extends T> entries, ToDoubleFunction<? super T> weight)` builds a picker once, such as
+  when a plugin reads its configuration, and `pick(RandomGenerator random)` picks from it as often as the plugin
+  needs, as in `WeightedPicker.of(sets, RewardSet::weight).pick(ThreadLocalRandom.current())`. A weight is a
+  `double` of 0 or more. An entry of weight 0 stays in `entries()` and is never picked, and `chance(int index)`
+  gives an entry's weight over the sum of the weights. Every pick gives an entry: a chance of nothing is an entry
+  that stands for nothing.
+  - Each pick draws one `nextDouble()` from the generator passed and gives the first entry with a weight above 0
+    whose running sum of weights is above the draw times the sum, so a seeded `java.util.Random` in a test gives the
+    same picks on every run.
+  - `of` copies the list, reads each weight once in list order, and throws `IllegalArgumentException` for the first
+    problem found, with `there are no entries to pick from`,
+    `the weight of entry <index> is <weight>, not a finite number`, `the weight of entry <index> is <weight>, below 0`,
+    `the sum of the weights is not finite` or `every weight is 0`. A `null` entry throws `NullPointerException` with
+    `entry <index>`.
+  - A picker is immutable and may be used from any thread, by several at once. It calls no server API.
+- `taffy-platform`: `WorldMatcher` tells whether a world's name matches one of a list of patterns, such as the worlds
+  an owner lists in configuration. `WorldMatcher.of(List<String> patterns)` reads the list and
+  `matches(String worldName)` tells, as in `WorldMatcher.of(List.of("spawn", "mine_*")).matches(world.getName())`.
+  `*` stands for any run of characters, none included, and `?` for exactly one, and every other character for
+  itself without regard to case, as `String.equalsIgnoreCase` compares, whatever the default locale. A pattern
+  matches the whole name. Only the name is compared: a world's key, such as `minecraft:overworld`, and its
+  environment are not. The `world` type of `ConditionRegistry` is unchanged and still matches the name exactly.
+  - `of` copies the list and throws `IllegalArgumentException` for the first problem found, with
+    `there are no patterns`, `pattern <index> is empty` or `pattern <index> starts with !, which is reserved`. A
+    `null` pattern throws `NullPointerException` with `pattern <index>`.
+  - A matcher is immutable and may be used from any thread. Two matchers are equal when their patterns are equal in
+    the same order, and `toString()` gives `WorldMatcher[patterns=<patterns>]`.
 - `taffy-hooks`: `PlaceholderExpansionBuilder.leaderboard(Leaderboard board, Function<BigDecimal, @Nullable String>
   value, String none)` adds the standard placeholders of a board, under names that start with its name: with the
   identifier `ledger` and the board `baltop`, `%ledger_baltop_rank%` (digits, or empty text past the exact ranks or
