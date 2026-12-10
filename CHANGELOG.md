@@ -23,6 +23,62 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 a
     at most 70 digits before its decimal point, as the value it shows: `1.2k` is 1200.
   - The amount is never read as a `double`, and both methods may be called from any thread. A `null` amount or
     locale throws `NullPointerException`.
+- `taffy-platform`: `Leaderboard` ranks ids by a `BigDecimal` value in memory, such as the balance top of an
+  economy or the kill count of a minigame, so a placeholder, a scoreboard or a menu reads it without waiting. A plugin
+  starts one with `Leaderboard.start(Scheduler scheduler, ErrorReports errors, Logger logger, String name,
+  LeaderboardSettings settings, BiPredicate<UUID, BigDecimal> filter,
+  Supplier<CompletableFuture<List<Leaderboard.Entry>>> reconcile)` while it is enabled, and feeds it each committed
+  change, as in
+  `tx.afterCommit(() -> board.record(id, name, value, version))`, and `remove(UUID id, long version)` for an id whose
+  value is gone. The board reads no database and stores nothing.
+  - A change is applied only when its version is larger than every version the board was given for that id, so on
+    MySQL, MariaDB and PostgreSQL, where the actions after commit run on several threads at once, a late change never
+    replaces a newer one. A version is a number that grows with each change of the id's value in commit order, such as
+    a version column, a journal sequence taken after the row lock, or a count that only grows. `Long.MIN_VALUE` is
+    refused with `version is Long.MIN_VALUE; expected a larger value`.
+  - The reconcile starts a read of every value the plugin keeps, with names, and returns its future. It runs when the
+    board starts and every reconcile interval, one at a time, and its result is applied in one step on the board's
+    next run: an id a record or remove reached during the read keeps what that call gave, any other id takes the
+    read's value, and an id the read leaves out is no longer ranked. No applied change is lost. The board ranks
+    nothing until its first reconcile is applied.
+  - `snapshot()` gives the ranking of the last sort, replaced as a whole and never waiting: `top()` lists the first
+    places, `rank(UUID)` gives an `OptionalInt` up to the exact ranks, `tracked(UUID)` says whether the id is ranked
+    at any depth, and `exactRanks()` the cutoff it was sorted with. A sort runs right after a reconcile, right after
+    `settings(LeaderboardSettings)`, and at most every sort interval while values change.
+  - Places are ordered by `BigDecimal.compareTo`, so 1.0 and 1.00 tie, and equal values by the text of their ids,
+    which is `ORDER BY value DESC, id` over the UUID text and not the order of `UUID.compareTo`. `Ties.ORDINAL` ranks
+    5, 3, 3, 1 as 1, 2, 3, 4 and `Ties.SHARED` as 1, 2, 2, 4.
+  - The board's work runs in one repeating async task of the `Scheduler`, every second, never in two runs at once.
+    `record` and `remove` take the board's lock for one map update and may be called from any thread.
+  - A failed reconcile (it throws, its future fails, completes with `null`, gives a `null` entry or one id twice, or
+    does not complete within one reconcile interval) changes no value, is reported as handled under
+    `leaderboard.reconcile` (`Leaderboard.RECONCILE_SOURCE`) and logged, and is retried after 30 seconds, then after
+    a delay that doubles up to one reconcile interval. A filter that throws keeps the last ranking, is reported under
+    `leaderboard.filter` (`Leaderboard.FILTER_SOURCE`) and is tried again one sort interval later.
+  - `start` throws `IllegalStateException` when the scheduler refuses the task, and `IllegalArgumentException` for a
+    name that is not lower-case letters, digits, `_` and `-` without a trailing `_`. The board needs no step of the
+    disable order: `Scheduler.close()` ends its task. `close()` ends a board the plugin replaces, and a record or remove
+    after it does nothing.
+- `taffy-platform`: `LeaderboardSettings` holds a board's order (`Order.HIGHEST_FIRST` or `LOWEST_FIRST`), ties
+  (`Ties.ORDINAL` or `SHARED`), top size (1 to 1000), exact ranks (1000 to 10000000), sort interval (1s to 1h) and
+  reconcile interval (1m to 1d). `LeaderboardSettings.DEFAULTS` is highest first, ordinal ties, a top of 10, exact
+  ranks to 10000, a sort at most every 5 seconds and a reconcile every 10 minutes, and each copy method, such as
+  `DEFAULTS.topSize(10)`, gives a copy with one value replaced. A value out of its range is refused with a message such
+  as `top size is 1 to 1000, not 0` or `sort interval is 1s to 1h, not 999ms`. Settings are values with `equals` and
+  a `toString` that names all six.
+- `taffy-hooks`: `PlaceholderExpansionBuilder.leaderboard(Leaderboard board, Function<BigDecimal, @Nullable String>
+  value, String none)` adds the standard placeholders of a board, under names that start with its name: with the
+  identifier `ledger` and the board `baltop`, `%ledger_baltop_rank%` (digits, or empty text past the exact ranks or
+  when not ranked), `%ledger_baltop_rank_display%` (digits, the exact ranks followed by `+`, or `none`),
+  `%ledger_baltop_tracked%` (`true` or `false`), and `%ledger_baltop_top_<N>_name%`, `_value` and `_rank` for the
+  places 1 to the top size, written `<ledger_baltop_top:<N>:name>` in MiniPlaceholders.
+  - The rank, rank display and tracked placeholders are added in the player and the offline form under one name. The
+    top placeholders are one global prefix placeholder. `_` or `:` separates the place and the field in either
+    backend. A place the ranking does not reach gives `none`; a place above the top size, another field, an upper
+    case letter, a sign or a leading zero gives no value, so the placeholder shows as written.
+  - A place without a name shows the first 8 characters of its id. Each placeholder reads the board's snapshot once
+    and never waits, and gives `none` or empty text before the board's first reconcile. `value` runs on the asking
+    thread; a `RuntimeException` from it gives no value and is logged as for any prefix placeholder.
 
 ## [0.4.21] - 2026-12-08
 
