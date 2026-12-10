@@ -17,10 +17,14 @@ import java.util.Objects;
  * number has grouped whole digits and exactly {@code scale} decimal places, as {@code #,##0.00} writes it for a
  * scale of 2.
  *
- * <p>A format holds no {@link DecimalFormat}: each call builds its own, so one format can be used from any
- * thread.
+ * <p>{@link #compactNumber} and {@link #compactFormat} write a compact form, such as {@code 1.2k}, with the
+ * suffixes {@link Amounts#parse} reads. The pattern and the scale do not apply to it.
  *
- * @param symbol the currency symbol {@link #format} writes directly before the number, or an empty text for none
+ * <p>A format holds no {@link DecimalFormat}: each call that needs one builds its own, so one format can be used
+ * from any thread.
+ *
+ * @param symbol the currency symbol {@link #format} and {@link #compactFormat} write directly before the number,
+ *     or an empty text for none
  * @param pattern the number pattern, as {@link #checkPattern} accepts it, or {@code null} for grouped whole
  *     digits with exactly {@code scale} decimal places
  * @param scale the decimal places an amount is shown to at least when it holds them, from 0 to
@@ -40,6 +44,11 @@ public record AmountFormat(String symbol, @Nullable String pattern, int scale) {
 
     // Percent, per mille (U+2030), the currency sign (U+00A4) and the exponent letter of a DecimalFormat pattern.
     private static final String REFUSED = "%‰¤E";
+
+    private static final BigDecimal TENTH = new BigDecimal("0.1");
+    private static final BigDecimal THOUSAND = BigDecimal.valueOf(1_000);
+    private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000);
+    private static final BigDecimal THOUSAND_MILLION = BigDecimal.valueOf(1_000_000_000);
 
     /**
      * Checks the parts.
@@ -116,6 +125,89 @@ public record AmountFormat(String symbol, @Nullable String pattern, int scale) {
      */
     public String format(BigDecimal amount, Locale locale) {
         return symbol + number(amount, locale);
+    }
+
+    /**
+     * Writes the amount in a compact form, without the symbol, for a top list, a scoreboard or a hologram:
+     * {@code 1.2k} for 1,299, {@code 3.4m} for 3,450,000 and {@code 999} for 999.
+     *
+     * <p>An amount below a thousand in magnitude has no suffix. From a thousand it is written in thousands with
+     * {@code k}, from a million in millions with {@code m}, and from a thousand million in thousand millions with
+     * {@code b}, which is the suffix of every larger amount too: 1,234,500,000,000 is {@code 1234.5b}. The suffix
+     * follows from the magnitude of the amount before its decimals are cut.
+     *
+     * <p>The number has at most one decimal place and is cut toward zero, as {@link RoundingMode#DOWN} does, and
+     * never rounded up, so its magnitude is never above that of the amount: 1,299 is {@code 1.2k}, never
+     * {@code 1.3k}, and 999,999 is {@code 999.9k}, never {@code 1000k} or {@code 1m}. A decimal place of zero is
+     * left out, so 1,000 and 1,099 are both {@code 1k}. An amount below 0.1 in magnitude is written {@code 0},
+     * without a minus sign.
+     *
+     * <p>The digits are {@code 0} to {@code 9} in every locale. The decimal separator is that of {@code locale}, as
+     * {@link DecimalFormatSymbols#getDecimalSeparator()} gives it, such as {@code 1,2k} for {@code de-DE}, and no
+     * grouping separator is written. A negative amount is a hyphen-minus (U+002D), in every locale, followed by the
+     * compact form of its magnitude: -1,299 is {@code -1.2k}. The suffixes are in lower case. The pattern and the
+     * scale of this format do not apply. The amount is never read as a {@code double}, and the method may be called
+     * from any thread.
+     *
+     * <p>The text is for display. Its value is the amount cut toward zero to one decimal place of the unit of its
+     * suffix, so it is closer to zero than the amount by less than 0.1 without a suffix, 100 with {@code k},
+     * 100,000 with {@code m} and 100,000,000 with {@code b}. For an amount of zero or more with at most 70 digits
+     * before its decimal point, the text has at most {@link Amounts#MAX_LENGTH} characters, and {@link Amounts#parse}
+     * reads it back in the same locale as that value, such as 1200 for the {@code 1.2k} of 1,299, given a maximum of
+     * at least that value. The amount to charge is the {@link BigDecimal}, never a reading of this text.
+     *
+     * @throws NullPointerException if {@code amount} or {@code locale} is {@code null}
+     * @since 0.4.22
+     */
+    public String compactNumber(BigDecimal amount, Locale locale) {
+        Objects.requireNonNull(amount, "amount");
+        Objects.requireNonNull(locale, "locale");
+        BigDecimal magnitude = amount.abs();
+        // Compared before any rescaling, so an amount with a large negative exponent is never expanded.
+        if (magnitude.compareTo(TENTH) < 0) {
+            return "0";
+        }
+        int places;
+        String suffix;
+        if (magnitude.compareTo(THOUSAND) < 0) {
+            places = 0;
+            suffix = "";
+        } else if (magnitude.compareTo(MILLION) < 0) {
+            places = 3;
+            suffix = "k";
+        } else if (magnitude.compareTo(THOUSAND_MILLION) < 0) {
+            places = 6;
+            suffix = "m";
+        } else {
+            places = 9;
+            suffix = "b";
+        }
+        // At scale 1 the plain text is the whole digits, a full stop and one decimal digit.
+        String digits = magnitude.movePointLeft(places).setScale(1, RoundingMode.DOWN).toPlainString();
+        int point = digits.length() - 2;
+        char tenth = digits.charAt(point + 1);
+        StringBuilder text = new StringBuilder(digits.length() + 2);
+        if (amount.signum() < 0) {
+            text.append('-');
+        }
+        text.append(digits, 0, point);
+        if (tenth != '0') {
+            text.append(DecimalFormatSymbols.getInstance(locale).getDecimalSeparator()).append(tenth);
+        }
+        return text.append(suffix).toString();
+    }
+
+    /**
+     * Writes the amount as {@link #compactNumber} does, with {@link #symbol} directly before it: {@code $1.2k} for
+     * 1,299 and the symbol {@code $}, and {@code $-1.2k} for -1,299. With an empty symbol this is
+     * {@link #compactNumber}. What {@link Amounts#parse} reads back is the text of {@link #compactNumber}, without a
+     * symbol.
+     *
+     * @throws NullPointerException if {@code amount} or {@code locale} is {@code null}
+     * @since 0.4.22
+     */
+    public String compactFormat(BigDecimal amount, Locale locale) {
+        return symbol + compactNumber(amount, locale);
     }
 
     private String derived() {

@@ -245,4 +245,17 @@ final class AmountsTest {
             Amounts.Reason.NOT_A_NUMBER, Amounts.Reason.GROUPING_SEPARATOR, Amounts.Reason.NEGATIVE,
             Amounts.Reason.OVER_MAXIMUM);
     }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({
+        "1299, en-US, 1200", "1299, de-DE, 1200", "1299, tr-TR, 1200", "1299, ar-SA, 1200",
+        "3450000, fr-FR, 3400000", "999999, en-US, 999900", "1234567890123, de-CH, 1234500000000",
+        "0.05, en-US, 0", "12.55, de-DE, 12.5"
+    })
+    void readsBackTheCompactNumberOfAnAmountAsTheValueItShows(String written, String tag, String expected) {
+        Locale locale = Locale.forLanguageTag(tag);
+        String text = new AmountFormat("", null, 2).compactNumber(new BigDecimal(written), locale);
+
+        assertThat(Amounts.parse(text, locale, MAXIMUM)).isEqualTo(amount(expected));
+    }
 }

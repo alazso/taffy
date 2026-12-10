@@ -3,6 +3,27 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.22] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
+
+### Added
+- `taffy-platform`: `AmountFormat.compactNumber(BigDecimal amount, Locale locale)` writes an amount in a compact
+  form for a top list, a scoreboard or a hologram, with the `k`, `m` and `b` suffixes `Amounts.parse` reads: `1.2k`
+  for 1,299, `3.4m` for 3,450,000, `999` for 999 and `1234.5b` for 1,234,500,000,000.
+  `AmountFormat.compactFormat(BigDecimal amount, Locale locale)` writes the symbol directly before it, as `format`
+  does.
+  - The number has at most one decimal place, cut toward zero and never rounded up, so 1,299 is `1.2k` and 999,999
+    is `999.9k`. A decimal place of zero is left out (`1k`), and `b` is the suffix of every amount from a thousand
+    million, with no grouping separator.
+  - The digits are `0` to `9` in every locale, the decimal separator is that of the locale (`1,2k` for `de-DE`),
+    the suffixes are in lower case, and a negative amount starts with a hyphen-minus in every locale. An amount
+    below 0.1 in magnitude is `0`, without a minus sign. The pattern and the scale of the format do not apply.
+  - `Amounts.parse` reads the text of `compactNumber` back in the same locale, for an amount of zero or more with
+    at most 70 digits before its decimal point, as the value it shows: `1.2k` is 1200.
+  - The amount is never read as a `double`, and both methods may be called from any thread. A `null` amount or
+    locale throws `NullPointerException`.
+
 ## [0.4.21] - 2026-12-08
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.

@@ -20,6 +20,10 @@ import java.util.regex.Pattern;
  * <p>{@link #parse} is not the inverse of {@link AmountFormat#number}: it refuses the grouping separators that
  * method writes, and the digits and the minus sign it writes in a locale that has its own, such as
  * {@code ar-SA} or {@code fa-IR}.
+ *
+ * <p>{@link #parse} reads back the text {@link AmountFormat#compactNumber} writes for an amount of zero or more
+ * with at most 70 digits before its decimal point, in the same locale, as the value that text shows:
+ * {@code 1.2k}, written for 1,299, is read as 1200.
  */
 public final class Amounts {
 
