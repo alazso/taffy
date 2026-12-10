@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import so.alaz.taffy.platform.ErrorReports;
 import so.alaz.taffy.platform.Messages;
 import so.alaz.taffy.platform.Text;
+import so.alaz.taffy.platform.WorldMatcher;
 import so.alaz.taffy.test.CapturedLog;
 
 import java.io.ByteArrayInputStream;
@@ -205,6 +206,62 @@ final class ConditionRegistryTest {
 
         inWorld("Mine");
         assertThat(reason(condition.test(player))).isEqualTo("key:condition.world:0");
+    }
+
+    @Test
+    void aWorldTypeRegisteredWithAWorldMatcherTakesPatterns() {
+        registry.register(ConditionRegistry.WORLD, config -> {
+            Object listed = config.value("worlds");
+            List<String> worlds = config.texts("worlds");
+            ConditionDenial denial = config.denial(ConditionRegistry.WORLD_KEY);
+            if (worlds.isEmpty()) {
+                if (listed == null || listed instanceof List<?> list && list.isEmpty()) {
+                    config.error("worlds", listed == null ? "is missing" : "is an empty list",
+                        "list at least one world");
+                }
+                return null;
+            }
+            WorldMatcher allowed;
+            try {
+                allowed = WorldMatcher.of(worlds);
+            } catch (IllegalArgumentException refused) {
+                config.error("worlds", "is refused: " + refused.getMessage(), null);
+                return null;
+            }
+            return player -> allowed.matches(player.getWorld().getName())
+                ? ConditionResult.pass()
+                : denial.result(player);
+        });
+        Condition condition = build("""
+            conditions:
+              - type: world
+                worlds: [spawn, "mine_*"]
+            """);
+
+        assertThat(problems).isEmpty();
+        inWorld("Mine_2");
+        assertThat(condition.test(player)).isSameAs(ConditionResult.pass());
+        inWorld("nether");
+        assertThat(reason(condition.test(player))).isEqualTo("key:condition.world:0");
+
+        build("""
+            conditions:
+              - type: world
+                worlds: [spawn]
+              - type: world
+              - type: world
+                worlds: []
+              - type: world
+                worlds: ["!nether"]
+              - type: world
+                worlds: spawn
+            """);
+
+        assertThat(problems).containsExactly(
+            new Problem("conditions[1].worlds", "is missing", "list at least one world"),
+            new Problem("conditions[2].worlds", "is an empty list", "list at least one world"),
+            new Problem("conditions[3].worlds", "is refused: pattern 0 starts with !, which is reserved", null),
+            new Problem("conditions[4].worlds", "is \"spawn\"; expected a list", null));
     }
 
     @ParameterizedTest
