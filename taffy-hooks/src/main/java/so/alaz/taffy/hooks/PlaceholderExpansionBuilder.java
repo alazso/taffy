@@ -5,8 +5,10 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.Leaderboard;
 import so.alaz.taffy.platform.ThrowLog;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -39,6 +41,8 @@ import java.util.logging.Logger;
  * argument, {@code <shop_keys:vote>}, with several arguments joined by {@code :}; the tag without an argument
  * goes to the placeholder of that whole name, when there is one, and otherwise gives no value. The rest is text a
  * player may have typed, so a handler treats it as untrusted.
+ *
+ * <p>{@link #leaderboard} adds the standard placeholders of a {@link Leaderboard}.
  *
  * <p>Registering replaces any PlaceholderAPI expansion that already uses the identifier. MiniPlaceholders refuses an
  * identifier another expansion already uses, which gives it {@link HookState#FAILED}.
@@ -230,6 +234,73 @@ public final class PlaceholderExpansionBuilder {
      */
     public PlaceholderExpansionBuilder globalPrefix(String prefix, Function<String, @Nullable String> handler) {
         globalPrefixes.put(checkedPrefix(prefix), Objects.requireNonNull(handler, "handler"));
+        return this;
+    }
+
+    /**
+     * Adds the standard placeholders of a leaderboard, under names that start with its
+     * {@linkplain Leaderboard#name() name}. With the identifier {@code ledger} and a board named {@code baltop}:
+     * <ul>
+     *   <li>{@code %ledger_baltop_rank%}, {@code <ledger_baltop_rank>}: the player's rank in the digits 0 to 9, such
+     *       as {@code 17}, when the board ranks the player at its exact ranks or better, otherwise empty text;</li>
+     *   <li>{@code %ledger_baltop_rank_display%}, {@code <ledger_baltop_rank_display>}: the same digits, or the exact
+     *       ranks followed by {@code +}, such as {@code 10000+}, for a player ranked past them, or {@code none} for a
+     *       player the board does not rank;</li>
+     *   <li>{@code %ledger_baltop_tracked%}, {@code <ledger_baltop_tracked>}: {@code true} when the board ranks the
+     *       player at any depth, otherwise {@code false};</li>
+     *   <li>{@code %ledger_baltop_top_<N>_name%}, {@code <ledger_baltop_top:<N>:name>}: the name of place {@code N},
+     *       or the first 8 characters of its id when the board holds no name;</li>
+     *   <li>{@code %ledger_baltop_top_<N>_value%}, {@code <ledger_baltop_top:<N>:value>}: the text {@code value}
+     *       gives for the value of place {@code N};</li>
+     *   <li>{@code %ledger_baltop_top_<N>_rank%}, {@code <ledger_baltop_top:<N>:rank>}: the rank of place {@code N}
+     *       in digits, which is {@code N} unless ties share a rank.</li>
+     * </ul>
+     * {@code N} is written in the digits 0 to 9 with no sign and no leading zero, from 1 to the board's
+     * {@link so.alaz.taffy.platform.LeaderboardSettings#topSize() top size}, followed by {@code _} or {@code :} and
+     * then {@code name}, {@code value} or {@code rank} in lower case, in either backend. A place {@code N} the ranking
+     * does not reach gives {@code none} for each of the three. Any other rest gives no value, so the placeholder
+     * shows as written: a place above the top size, another field, an upper case letter, a sign or a leading zero,
+     * and so does the prefix alone, {@code <ledger_baltop_top>}.
+     *
+     * <p>The rank, rank display and tracked placeholders are added in the player and the offline form under one
+     * name. PlaceholderAPI answers them through the offline form for any player, online or not, and gives no value
+     * when asked without a player. MiniPlaceholders answers them through the player form for a player audience. The
+     * top placeholders are one global prefix placeholder, {@code <board>_top}, which needs no player. Each
+     * placeholder reads {@link Leaderboard#snapshot()} once when it is asked, never waits and never reads storage;
+     * before the board's first reconcile it answers as for an empty ranking. Digits are written with
+     * {@link Integer#toString(int)}, the same in every locale. A name and a value resolved for one line can come from
+     * two snapshots when a sort ran between them.
+     *
+     * <p>{@code value} is called on the thread that asks for the placeholder, often the server thread or a Folia
+     * region thread, with the value as recorded, its scale kept, so it is thread-safe and does not block, as
+     * {@link so.alaz.taffy.platform.AmountFormat#format} with a locale the plugin chose is. A {@code null} from it
+     * gives no value; a {@link RuntimeException} gives no value and is logged as for any prefix placeholder. A later
+     * placeholder of the same kind and name replaces one of these, as for any placeholder.
+     *
+     * @param board the leaderboard whose snapshot the placeholders read
+     * @param value gives the text of a value, such as {@code amount -> format.format(amount, locale)}
+     * @param none the text for a player the board does not rank and for a place the ranking does not reach, such as
+     *     {@code "-"} or {@code ""}, passed on as written
+     * @return this builder
+     * @throws NullPointerException if an argument is {@code null}, with the message {@code board}, {@code value} or
+     *     {@code none}; nothing is added then
+     * @since 0.4.22
+     */
+    public PlaceholderExpansionBuilder leaderboard(Leaderboard board, Function<BigDecimal, @Nullable String> value,
+                                                   String none) {
+        Objects.requireNonNull(board, "board");
+        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(none, "none");
+        String name = board.name();
+        player(name + "_rank", player -> LeaderboardPlaceholders.rank(board, player.getUniqueId()));
+        offline(name + "_rank", player -> LeaderboardPlaceholders.rank(board, player.getUniqueId()));
+        player(name + "_rank_display",
+            player -> LeaderboardPlaceholders.rankDisplay(board, player.getUniqueId(), none));
+        offline(name + "_rank_display",
+            player -> LeaderboardPlaceholders.rankDisplay(board, player.getUniqueId(), none));
+        player(name + "_tracked", player -> LeaderboardPlaceholders.tracked(board, player.getUniqueId()));
+        offline(name + "_tracked", player -> LeaderboardPlaceholders.tracked(board, player.getUniqueId()));
+        globalPrefix(name + "_top", rest -> LeaderboardPlaceholders.top(board, value, none, rest));
         return this;
     }
 

@@ -3,6 +3,7 @@ package so.alaz.taffy.hooks;
 import io.github.miniplaceholders.api.Expansion;
 import io.github.miniplaceholders.api.MiniPlaceholders;
 import io.papermc.paper.plugin.configuration.PluginMeta;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.OfflinePlayer;
@@ -12,20 +13,29 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import so.alaz.taffy.platform.ErrorReports;
+import so.alaz.taffy.platform.Leaderboard;
+import so.alaz.taffy.platform.LeaderboardSettings;
+import so.alaz.taffy.platform.Scheduler;
 import so.alaz.taffy.test.CapturedLog;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
@@ -57,7 +67,7 @@ final class PlaceholderExpansionBuilderTest {
 
     @AfterEach
     void unregisterLeftovers() {
-        for (String name : List.of("shop", "market", "titan", "market-2")) {
+        for (String name : List.of("shop", "market", "titan", "market-2", "ledger")) {
             Expansion left = MiniPlaceholders.expansionByName(name);
             if (left != null) {
                 left.unregister();
@@ -720,5 +730,151 @@ final class PlaceholderExpansionBuilderTest {
             .isInstanceOf(NullPointerException.class).hasMessage("owner");
         assertThatThrownBy(() -> builder.register(plugin, null, true))
             .isInstanceOf(NullPointerException.class).hasMessage("errors");
+    }
+
+    private static final UUID ANN = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+    private Leaderboard baltop() {
+        Scheduler scheduler = mock(Scheduler.class);
+        when(scheduler.repeatingAsyncTask(any(), any(), any())).thenReturn(mock(ScheduledTask.class));
+        Leaderboard board = Leaderboard.start(scheduler, errors, log.logger, "baltop", LeaderboardSettings.DEFAULTS,
+            (id, value) -> true, () -> CompletableFuture.completedFuture(
+                List.of(new Leaderboard.Entry(ANN, "Ann", new BigDecimal("5")))));
+        ArgumentCaptor<Runnable> tick = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).repeatingAsyncTask(tick.capture(), any(), any());
+        tick.getValue().run();
+        return board;
+    }
+
+    private static Function<BigDecimal, String> dollars() {
+        return amount -> "$" + amount.toPlainString();
+    }
+
+    // The arguments PlaceholderAPI's expansion is built with when the builder registers.
+    private List<?> placeholderApiArguments(PlaceholderExpansionBuilder builder) {
+        enabled(true, false);
+        AtomicReference<List<?>> arguments = new AtomicReference<>();
+        try (MockedConstruction<PapiExpansion> constructed = mockConstruction(PapiExpansion.class,
+            (mock, context) -> {
+                when(mock.register()).thenReturn(true);
+                arguments.set(List.copyOf(context.arguments()));
+            })) {
+            register(builder);
+
+            assertThat(constructed.constructed()).hasSize(1);
+        }
+        return arguments.get();
+    }
+
+    private static List<String> keys(Object map) {
+        return ((Map<?, ?>) map).keySet().stream().map(Object::toString).toList();
+    }
+
+    @Test
+    void leaderboardAddsRankRankDisplayAndTrackedAsPlayerAndOfflineAndTheTopAsAGlobalPrefix() {
+        Leaderboard board = baltop();
+
+        List<?> arguments = placeholderApiArguments(
+            new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(board, dollars(), "-"));
+
+        assertThat(keys(arguments.get(3)))
+            .containsExactlyInAnyOrder("baltop_rank", "baltop_rank_display", "baltop_tracked");
+        assertThat(keys(arguments.get(4)))
+            .containsExactlyInAnyOrder("baltop_rank", "baltop_rank_display", "baltop_tracked");
+        assertThat(keys(arguments.get(5))).isEmpty();
+        PlaceholderPrefixes prefixes = (PlaceholderPrefixes) arguments.get(6);
+        assertThat(keys(prefixes.globals())).containsExactly("baltop_top");
+        assertThat(prefixes.players()).isEmpty();
+        assertThat(prefixes.offline()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void inPlaceholderApiTheLeaderboardPlaceholdersAnswerForAnOfflinePlayer() {
+        OfflinePlayer away = mock(OfflinePlayer.class);
+        when(away.getUniqueId()).thenReturn(ANN);
+        Leaderboard board = baltop();
+        List<?> arguments = placeholderApiArguments(
+            new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(board, dollars(), "-"));
+        PapiExpansion real = new PapiExpansion((String) arguments.get(0),
+            (String) arguments.get(1), (String) arguments.get(2),
+            (Map<String, Function<Player, String>>) arguments.get(3),
+            (Map<String, Function<OfflinePlayer, String>>) arguments.get(4),
+            (Map<String, Supplier<String>>) arguments.get(5), (PlaceholderPrefixes) arguments.get(6));
+
+        assertThat(real.onRequest(away, "baltop_rank")).isEqualTo("1");
+        assertThat(real.onRequest(away, "baltop_rank_display")).isEqualTo("1");
+        assertThat(real.onRequest(away, "baltop_tracked")).isEqualTo("true");
+        assertThat(real.onRequest(away, "baltop_top_1_name")).isEqualTo("Ann");
+        assertThat(real.onRequest(null, "baltop_top_1_value")).isEqualTo("$5");
+        assertThat(real.onRequest(null, "baltop_rank")).isNull();
+        assertThat(real.onRequest(null, "baltop_top")).isNull();
+    }
+
+    @Test
+    void inMiniPlaceholdersTheTopTakesThePlaceAndFieldAsArguments() {
+        enabled(false, true);
+        Player viewer = mock(Player.class);
+        when(viewer.getUniqueId()).thenReturn(ANN);
+        register(new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(baltop(), dollars(), "-"));
+
+        String rendered = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            "<ledger_baltop_top:1:name>|<ledger_baltop_top:1_name>|<ledger_baltop_top:'1':value>|<ledger_baltop_top>"
+                + "|<ledger_baltop_rank>|<ledger_baltop_top:2:name>", viewer,
+            MiniPlaceholders.audienceGlobalPlaceholders()));
+
+        assertThat(rendered).isEqualTo("Ann|Ann|$5|<ledger_baltop_top>|1|-");
+        assertThat(log.lines()).isEmpty();
+    }
+
+    @Test
+    void aValueFunctionThatThrowsGivesNoValueAndIsLoggedNotReported() {
+        enabled(false, true);
+        Player viewer = mock(Player.class);
+        register(new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(baltop(), amount -> {
+            throw new IllegalStateException("closed");
+        }, "-"));
+
+        String rendered = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            "<ledger_baltop_top:1:value>", viewer, MiniPlaceholders.audienceGlobalPlaceholders()));
+
+        assertThat(rendered).isEqualTo("<ledger_baltop_top:1:value>");
+        assertThat(log.lines()).containsExactly("WARNING The prefix placeholder ledger_baltop_top_ failed, so it gives"
+            + " no value (java.lang.IllegalStateException: closed).");
+        assertThat(reports).isEmpty();
+    }
+
+    @Test
+    void aLaterPlaceholderOfTheSameKindAndNameReplacesALeaderboardOne() {
+        enabled(false, true);
+        Player viewer = mock(Player.class);
+        when(viewer.getUniqueId()).thenReturn(ANN);
+        register(new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(baltop(), dollars(), "-")
+            .player("baltop_rank", player -> "mine")
+            .globalPrefix("baltop_top", rest -> "theirs " + rest));
+
+        String rendered = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            "<ledger_baltop_rank>|<ledger_baltop_top:1:name>|<ledger_baltop_tracked>", viewer,
+            MiniPlaceholders.audienceGlobalPlaceholders()));
+
+        assertThat(rendered).isEqualTo("mine|theirs 1:name|true");
+    }
+
+    @Test
+    void leaderboardRefusesNullsAndAddsNothing() {
+        Leaderboard board = baltop();
+        PlaceholderExpansionBuilder builder = new PlaceholderExpansionBuilder().identifier("ledger");
+
+        assertThatThrownBy(() -> builder.leaderboard(null, dollars(), "-"))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("board");
+        assertThatThrownBy(() -> builder.leaderboard(board, null, "-"))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("value");
+        assertThatThrownBy(() -> builder.leaderboard(board, dollars(), null))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("none");
+
+        List<?> arguments = placeholderApiArguments(builder);
+        assertThat(keys(arguments.get(3))).isEmpty();
+        assertThat(keys(arguments.get(4))).isEmpty();
+        assertThat(((PlaceholderPrefixes) arguments.get(6)).globals()).isEmpty();
     }
 }

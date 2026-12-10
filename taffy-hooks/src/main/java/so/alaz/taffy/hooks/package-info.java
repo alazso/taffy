@@ -74,7 +74,9 @@
  *     that pays in an ExcellentEconomy currency detects it with
  *     {@link so.alaz.taffy.hooks.EconomyProvider#coinsEngine} and keeps the
  *     {@link so.alaz.taffy.hooks.Detected};</li>
- *   <li>adds its placeholders to a {@link so.alaz.taffy.hooks.PlaceholderExpansionBuilder} and calls
+ *   <li>adds its placeholders to a {@link so.alaz.taffy.hooks.PlaceholderExpansionBuilder}, and, for each
+ *     {@code Leaderboard} of {@code taffy-platform}, its standard placeholders with
+ *     {@link so.alaz.taffy.hooks.PlaceholderExpansionBuilder#leaderboard}, and calls
  *     {@link so.alaz.taffy.hooks.PlaceholderExpansionBuilder#register}, keeping the
  *     {@link so.alaz.taffy.hooks.PlaceholderRegistration}.</li>
  * </ol>

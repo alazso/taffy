@@ -26,7 +26,7 @@ class PublicApiRulesTest {
                 RegionProvider.class, WorldGuardRegions.class, BedrockProvider.class, PluginBedrock.class,
                 FloodgateBedrock.class, GeyserBedrock.class, PlaceholderExpansionBuilder.class,
                 PlaceholderRegistration.class, PapiExpansion.class, MiniExpansion.class, PlaceholderPrefixes.class,
-                PlaceholderCache.class, NpcPlugin.class, NpcProvider.class, PluginNpcs.class, NpcBackend.class,
+                PlaceholderCache.class, LeaderboardPlaceholders.class, NpcPlugin.class, NpcProvider.class, PluginNpcs.class, NpcBackend.class,
                 NpcClicks.class, CitizensNpcBackend.class, FancyNpcsBackend.class, ZnpcsPlusBackend.class,
                 Condition.class, ConditionResult.class, ConditionType.class, ConditionConfig.class,
                 ConditionDenial.class, ConditionProblems.class, ConditionRegistry.class, BuiltinConditions.class)
