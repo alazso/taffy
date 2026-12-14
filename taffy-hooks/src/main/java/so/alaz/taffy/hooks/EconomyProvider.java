@@ -266,7 +266,7 @@ public interface EconomyProvider {
      * ({@code net.milkbowl.vault.economy.Economy}), which VaultUnlocked serves too, and is not changed by this
      * entry point. The VaultUnlocked plugin is named {@code Vault}: the plugin that calls this lists {@code Vault}
      * in its {@code paper-plugin.yml} with {@code load: BEFORE} and {@code required: false}. Built against
-     * VaultUnlockedAPI 2.20. An installed VaultUnlocked whose {@code Economy} lacks
+     * VaultUnlockedAPI 2.21. An installed VaultUnlocked whose {@code Economy} lacks
      * {@code set(String, UUID, String, String, BigDecimal)} or {@code fractionalDigits(String, String)}, the two
      * methods of those the provider calls that VaultUnlocked added in 2025, is still read: without the first,
      * {@link #setBalance(UUID, BigDecimal)} answers {@link EconomyResult.Status#UNSUPPORTED} once the thread is
@@ -329,7 +329,7 @@ public interface EconomyProvider {
      * the plugin that registered the economy is disabled, a withdraw, a deposit and a balance set give
      * {@link EconomyResult.Status#FAILED} with a message that names the plugin, with no call into the economy.
      *
-     * <p>{@link #setBalance(UUID, BigDecimal)} calls {@code Economy.set}, which in VaultUnlockedAPI 2.20 is a
+     * <p>{@link #setBalance(UUID, BigDecimal)} calls {@code Economy.set}, which in VaultUnlockedAPI 2.21 is a
      * default method that reads the balance and withdraws or deposits the difference unless the economy overrides
      * it. After a set the economy answered as a success, the provider reads the balance again. When it is not the
      * amount, as after a fee the economy took or a change another plugin made in between, the call throws

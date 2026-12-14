@@ -34,6 +34,9 @@ import static org.mockito.Mockito.when;
 
 final class NexoProviderTest {
 
+    // Nexo publishes a jar whose static initializers throw, so a test cannot create or mock the event.
+    private static final NexoItemsLoadedEvent NO_EVENT = null;
+
     private final Plugin owner = mock(Plugin.class);
     private final PluginManager manager = mock(PluginManager.class);
     private final List<String> order = new ArrayList<>();
@@ -122,7 +125,7 @@ final class NexoProviderTest {
         NexoProvider provider = started(() -> false);
 
         assertThat(provider.ready()).isFalse();
-        provider.loaded(mock(NexoItemsLoadedEvent.class));
+        provider.loaded(NO_EVENT);
         assertThat(provider.ready()).isTrue();
         assertThat(log.records).isEmpty();
     }
@@ -135,8 +138,8 @@ final class NexoProviderTest {
             () -> readyWhenTold.add(provider[0].ready())), () -> false);
 
         assertThat(readyWhenTold).isEmpty();
-        provider[0].loaded(mock(NexoItemsLoadedEvent.class));
-        provider[0].loaded(mock(NexoItemsLoadedEvent.class));
+        provider[0].loaded(NO_EVENT);
+        provider[0].loaded(NO_EVENT);
         assertThat(readyWhenTold).containsExactly(true, true);
     }
 
@@ -152,7 +155,7 @@ final class NexoProviderTest {
     void aProviderStartedAfterALoadEventAnotherProviderSawBuildsWithoutReadingTheItemNames() {
         NexoProvider first = started(() -> false);
         assertThat(first.ready()).isFalse();
-        first.loaded(mock(NexoItemsLoadedEvent.class));
+        first.loaded(NO_EVENT);
 
         NexoProvider second = started(() -> {
             order.add("read");
@@ -177,7 +180,7 @@ final class NexoProviderTest {
     @Test
     void aLoadEventWhileTheItemNamesAreReadIsKept() {
         NexoProvider provider = started(() -> {
-            ((NexoProvider) listeners.getFirst()).loaded(mock(NexoItemsLoadedEvent.class));
+            ((NexoProvider) listeners.getFirst()).loaded(NO_EVENT);
             return false;
         });
 
@@ -193,7 +196,7 @@ final class NexoProviderTest {
         assertThat(provider.ready()).isFalse();
         assertThat(log.lines()).containsExactly("WARNING Nexo does not say which items it has loaded"
             + " (java.lang.NoSuchMethodError: itemNames), so Nexo items are built only after NexoItemsLoadedEvent.");
-        provider.loaded(mock(NexoItemsLoadedEvent.class));
+        provider.loaded(NO_EVENT);
         assertThat(provider.ready()).isTrue();
     }
 
