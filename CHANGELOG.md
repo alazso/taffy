@@ -8,6 +8,16 @@ All notable changes to Taffy are documented here. This project follows
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
 
 ### Changed
+- `so.alaz.taffy.repositories`: Maven Central (`MavenRepo`) is no longer asked for a group that another repository
+  of the plugin serves and Maven Central does not publish, so a build makes fewer requests to it and a rate limit
+  on Maven Central (HTTP 429) no longer fails the lookup of such a dependency. The groups are `com.mojang`,
+  `me.clip`, `dev.faststats.metrics`, `net.milkbowl.vault`, `org.black_ixx`, `su.nightexpress.excellenteconomy`,
+  `su.nightexpress.nightcore`, `io.th0rgal`, `md.thomas.hopper`, `com.nexomc`, `com.tcoded`, `me.gabytm.util`,
+  `de.oliver`, `net.thenextlvl`, `com.github.retrooper`, `net.momirealms`, `net.Indyuce`, `net.citizensnpcs`, the
+  six `com.github` groups of the `jitpack` repository, `com.sk89q` and `org.enginehub` with their subgroups, and
+  the module `io.lumine:MythicLib-dist`. `io.papermc`, `net.md-5` and `team.unnamed` are on Maven Central and are
+  still looked up there first. A build that takes a dependency of one of the excluded groups from Maven Central
+  declares its own repository for it.
 - `so.alaz.taffy:taffy-catalog` raises four versions: `alaz.nexo` from 1.30.2 to 1.31.0, `alaz.oraxen` from
   1.221.0 to 1.222.1, `alaz.vaultunlocked.api` from 2.20 to 2.21 and `alaz.sqlite.jdbc` from 3.54.1.0 to
   3.55.0.0. `taffy-hooks` is built against Nexo 1.31.0, Oraxen 1.222.1 and VaultUnlockedAPI 2.21, and
