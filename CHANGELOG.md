@@ -3,6 +3,19 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.23] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
+
+### Changed
+- `so.alaz.taffy:taffy-catalog` raises four versions: `alaz.nexo` from 1.30.2 to 1.31.0, `alaz.oraxen` from
+  1.221.0 to 1.222.1, `alaz.vaultunlocked.api` from 2.20 to 2.21 and `alaz.sqlite.jdbc` from 3.54.1.0 to
+  3.55.0.0. `taffy-hooks` is built against Nexo 1.31.0, Oraxen 1.222.1 and VaultUnlockedAPI 2.21, and
+  `taffy-storage` is tested with sqlite-jdbc 3.55.0.0. Taffy builds with the Gradle wrapper at 9.9.4.
+  - The Nexo 1.31.0 jar holds signatures only: each static initializer and method body in it throws. A plugin test
+    that creates or mocks a Nexo class, such as `mock(NexoItemsLoadedEvent.class)`, fails with
+    `NoClassDefFoundError: Could not initialize class`.
+
 ## [0.4.22] - 2026-12-10
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.

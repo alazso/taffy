@@ -55,6 +55,9 @@ import static org.mockito.Mockito.when;
 
 final class CustomItemsTest {
 
+    // Nexo publishes a jar whose static initializers throw, so a test cannot create or mock the event.
+    private static final NexoItemsLoadedEvent NO_EVENT = null;
+
     private static final Set<CustomItemPlugin> ALL = EnumSet.allOf(CustomItemPlugin.class);
 
     private final CapturedLog log = new CapturedLog();
@@ -1021,7 +1024,7 @@ final class CustomItemsTest {
 
     private static void fireEveryLoadEvent(List<Listener> listeners) {
         ((ItemsAdderProvider) listeners.get(0)).loaded(mock(ItemsAdderLoadDataEvent.class));
-        ((NexoProvider) listeners.get(1)).loaded(mock(NexoItemsLoadedEvent.class));
+        ((NexoProvider) listeners.get(1)).loaded(NO_EVENT);
         ((OraxenProvider) listeners.get(2)).loaded(mock(OraxenItemsLoadedEvent.class));
         ((HeadDatabaseProvider) listeners.get(3)).loaded(new DatabaseLoadEvent(3));
         ((CraftEngineProvider) listeners.get(4)).loaded(mock(CraftEngineReloadEvent.class));
@@ -1049,7 +1052,7 @@ final class CustomItemsTest {
                 "HEADDATABASE ON false", "CRAFTENGINE ON true", "MMOITEMS ON true");
 
             told.clear();
-            ((NexoProvider) listeners.get(1)).loaded(mock(NexoItemsLoadedEvent.class));
+            ((NexoProvider) listeners.get(1)).loaded(NO_EVENT);
             assertThat(told).containsExactly("NEXO ON true");
             assertThat(apis.constructed()).hasSize(1);
         }
