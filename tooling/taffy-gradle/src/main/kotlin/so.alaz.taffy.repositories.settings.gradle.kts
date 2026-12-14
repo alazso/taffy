@@ -8,7 +8,37 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         mavenCentral {
-            mavenContent { releasesOnly() }
+            // Maven Central publishes nothing in these groups. io.papermc, net.md-5 and team.unnamed are on it.
+            mavenContent {
+                releasesOnly()
+                excludeGroup("com.mojang")
+                excludeGroup("me.clip")
+                excludeGroup("dev.faststats.metrics")
+                excludeGroup("net.milkbowl.vault")
+                excludeGroup("org.black_ixx")
+                excludeGroup("su.nightexpress.excellenteconomy")
+                excludeGroup("su.nightexpress.nightcore")
+                excludeGroup("io.th0rgal")
+                excludeGroup("md.thomas.hopper")
+                excludeGroup("com.nexomc")
+                excludeGroup("com.tcoded")
+                excludeGroup("me.gabytm.util")
+                excludeGroup("de.oliver")
+                excludeGroup("net.thenextlvl")
+                excludeGroup("com.github.retrooper")
+                excludeGroup("net.momirealms")
+                excludeGroup("net.Indyuce")
+                excludeGroup("net.citizensnpcs")
+                excludeGroup("com.github.MilkBowl")
+                excludeGroup("com.github.Arcaniax-Development")
+                excludeGroup("com.github.decentsoftware-eu")
+                excludeGroup("com.github.HologramLib")
+                excludeGroup("com.github.maximjsx.EntityLib")
+                excludeGroup("com.github.Pyrbu")
+                excludeGroupAndSubgroups("com.sk89q")
+                excludeGroupAndSubgroups("org.enginehub")
+                excludeModule("io.lumine", "MythicLib-dist")
+            }
         }
         maven("https://repo.papermc.io/repository/maven-public/") {
             name = "papermc"
