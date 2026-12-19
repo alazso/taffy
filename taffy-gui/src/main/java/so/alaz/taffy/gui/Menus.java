@@ -52,8 +52,9 @@ import java.util.logging.Logger;
  * methods are called from any thread and schedule that work for the next tick on the viewer's entity thread through
  * {@link Parts#tasks()}, which is how a {@link ClickHandler} opens, closes and redraws menus.
  * {@link #animate(MenuSession, Duration, Predicate)} is called on the viewer's entity thread too and then redraws the
- * session every few ticks through the same tasks. The session map serves {@link #session(UUID)}, a quit and
- * {@link #shutdown()}; listeners find a menu by its inventory holder, the {@link MenuSession}.
+ * session every few ticks through the same tasks. The session map serves {@link #session(UUID)}, a quit,
+ * {@link #unregister(String)} and {@link #shutdown()}; listeners find a menu by its inventory holder, the
+ * {@link MenuSession}.
  *
  * <p>A plugin may build more than one {@code Menus}. Each listener cancels the clicks and drags in a menu of any of
  * them, and only the menus that opened a session run its button handlers, play its sounds and end it.
@@ -435,6 +436,9 @@ public final class Menus {
     private final ViewMemory memory = new ViewMemory();
     private final Map<String, Menu<?>> menus = new ConcurrentHashMap<>();
     private final Map<UUID, MenuSession<?>> sessions = new ConcurrentHashMap<>();
+    // Held while unregister removes a menu and reads the sessions, and while an open puts its session and reads the
+    // menu, so a session of a menu being unregistered is found by one of the two.
+    private final Object registry = new Object();
     private volatile Map<String, MenuLayout> layouts;
     private volatile MenuPrompts prompts = MenuPrompts.NONE;
     private volatile boolean stopping;
@@ -529,6 +533,10 @@ public final class Menus {
     /**
      * Registers a menu under its kind's id.
      *
+     * <p>An id that {@link #unregister(String)} freed is registered again as if it never was. Sessions of the menu
+     * that was unregistered stay retired and close as {@code unregister} states, also when the same menu instance is
+     * registered again.
+     *
      * @param menu the menu
      * @throws IllegalArgumentException if no layout was given for the menu's id, the layout does not fit the menu's
      *     kind (a kind that shows a list with a layout that has none, or an item whose action is neither one of the
@@ -559,6 +567,65 @@ public final class Menus {
      */
     public boolean registered(String menu) {
         return menus.containsKey(menu);
+    }
+
+    /**
+     * Takes the menu registered under an id out of these menus. Safe to call from any thread, such as when the
+     * integration a menu shows is switched off. The id is free afterwards: {@link #register(Menu)} accepts a menu
+     * under it again, and until then the methods that open a menu refuse it as an id with no menu.
+     *
+     * <p>Each session of the menu open at the call is retired at once and closes on the next tick, on its viewer's
+     * entity thread through {@link Parts#tasks()}, as {@link #closeLater(Player)} closes a menu, unless it already
+     * closed by then or another menu or a prompt took its place. Its {@link Menu#closed(MenuSession, boolean)} runs
+     * with {@code left = true}, as the viewer is left with no menu, and a session that something else replaced ends as
+     * that replacement states. A session of the menu that opens while this call runs is retired and closed the same
+     * way. From the call until it closes, a retired session is still {@link #session(UUID)} of its viewer, but a click
+     * in it reaches no button, {@link #rerender(MenuSession)}, {@link #rerenderLater(MenuSession)} and
+     * {@link #animate(MenuSession, Duration, Predicate)} draw nothing, a running animation ends, and a
+     * {@link #load(MenuSession, CompletableFuture, BiConsumer)} of it applies nothing and tells the viewer nothing when
+     * it fails; its failure is still logged and reported. A viewer whose tasks run nothing, because they left or the
+     * plugin is disabling, keeps the retired session until a quit or {@link #shutdown()} ends it.
+     *
+     * <p>Work that names the id after the call finds no menu: an {@code openLater} task scheduled before the call opens
+     * nothing, also when another menu is registered under the id by its tick, a back button whose route or home menu is
+     * the id shows filler at its next draw and, when clicked before that, opens nothing and plays {@link Cue#FAIL}, and
+     * a prompt whose ask ends with a route to the id opens nothing and ends as {@link PromptEnd} states for a route
+     * that names no registered menu. That failed open of a prompt is an {@link IllegalArgumentException}, logged with
+     * its stack and reported under {@code gui.prompt}. What {@link #memory()} keeps under the id stays.
+     *
+     * <p>Once {@link #shutdown()} ran the menu is still taken out and the result is the same; no session is open
+     * then, so nothing closes.
+     *
+     * @param menu the id of the menu
+     * @return whether a menu was registered under {@code menu}; {@code false} for an id with no menu, which changes
+     *     nothing
+     * @throws NullPointerException if {@code menu} is {@code null}
+     * @since 0.4.23
+     */
+    public boolean unregister(String menu) {
+        Objects.requireNonNull(menu, "menu");
+        Menu<?> removed;
+        List<MenuSession<?>> open;
+        synchronized (registry) {
+            removed = menus.remove(menu);
+            if (removed == null) {
+                return false;
+            }
+            open = sessions.values().stream().filter(session -> session.menu() == removed).toList();
+        }
+        open.forEach(this::retire);
+        return true;
+    }
+
+    /** Marks the session retired and closes it on the next tick, unless it is no longer its viewer's session then. */
+    private void retire(MenuSession<?> session) {
+        session.retire();
+        Player viewer = session.viewer();
+        parts.tasks().accept(viewer, () -> {
+            if (sessions.get(viewer.getUniqueId()) == session) {
+                viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+            }
+        });
     }
 
     /**
@@ -600,7 +667,9 @@ public final class Menus {
     }
 
     /**
-     * Opens {@code route.menu()} in {@code route.state()} on the next tick, on the viewer's entity thread.
+     * Opens {@code route.menu()} in {@code route.state()} on the next tick, on the viewer's entity thread. Nothing
+     * opens when {@link #unregister(String)} took the menu out by then, also when another menu was registered under
+     * its id since.
      *
      * @param viewer the player to show the menu to
      * @param route the menu, its state and its back route
@@ -608,12 +677,14 @@ public final class Menus {
      *     an instance of that menu's {@link Menu#stateType()}
      */
     public void openLater(Player viewer, Route route) {
-        menu(route);
-        later(viewer, () -> open(viewer, route));
+        if (!openLaterIfRegistered(viewer, route)) {
+            throw unknown(route.menu());
+        }
     }
 
     /**
-     * Opens a menu in its initial state on the next tick, on the viewer's entity thread.
+     * Opens a menu in its initial state on the next tick, on the viewer's entity thread. Nothing opens when
+     * {@link #unregister(String)} took the menu out by then, also when another menu was registered under its id since.
      *
      * @param viewer the player to show the menu to
      * @param menu the id of the menu
@@ -621,19 +692,58 @@ public final class Menus {
      * @throws IllegalArgumentException if no menu is registered under {@code menu}
      */
     public void openLater(Player viewer, String menu, @Nullable Route back) {
-        menu(menu);
-        later(viewer, () -> open(viewer, menu, back));
+        if (!openLaterIfRegistered(viewer, menu, back)) {
+            throw unknown(menu);
+        }
     }
 
     /**
-     * Draws the session again in place; nothing happens once it closed. Call on the viewer's entity thread.
+     * Schedules what {@link #openLater(Player, Route)} schedules and returns {@code true}, or returns {@code false}
+     * and schedules nothing when no menu is registered under the route's menu.
+     *
+     * @throws IllegalArgumentException if the route's state is not an instance of the menu's {@link Menu#stateType()}
+     */
+    boolean openLaterIfRegistered(Player viewer, Route route) {
+        Menu<?> menu = menus.get(route.menu());
+        if (menu == null) {
+            return false;
+        }
+        typed(menu, route);
+        later(viewer, () -> {
+            if (menus.get(route.menu()) == menu) {
+                reopen(viewer, menu, route);
+            }
+        });
+        return true;
+    }
+
+    /**
+     * Schedules what {@link #openLater(Player, String, Route)} schedules and returns {@code true}, or returns
+     * {@code false} and schedules nothing when no menu is registered under {@code menu}.
+     */
+    boolean openLaterIfRegistered(Player viewer, String menu, @Nullable Route back) {
+        Menu<?> registered = menus.get(menu);
+        if (registered == null) {
+            return false;
+        }
+        later(viewer, () -> {
+            if (menus.get(menu) == registered) {
+                open(viewer, registered, back);
+            }
+        });
+        return true;
+    }
+
+    /**
+     * Draws the session again in place; nothing happens once it closed or its menu was unregistered through
+     * {@link #unregister(String)}. Call on the viewer's entity thread.
      *
      * @param session the session to draw
-     * @throws IllegalStateException if the session is open and the calling thread does not own its viewer; nothing
-     *     is drawn then, and {@link #rerenderLater(MenuSession)} draws from any thread
+     * @throws IllegalStateException if the session is open, its menu was not unregistered and the calling thread
+     *     does not own its viewer; nothing is drawn then, and {@link #rerenderLater(MenuSession)} draws from any thread
      */
     public void rerender(MenuSession<?> session) {
-        if (session.closed()) {
+        if (session.closed() || session.retired()) {
             return;
         }
         onViewerThread(session.viewer(), "Menus.rerender", "use Menus.rerenderLater");
@@ -641,7 +751,8 @@ public final class Menus {
     }
 
     /**
-     * Draws the session again on the next tick, on the viewer's entity thread, unless it closed by then.
+     * Draws the session again on the next tick, on the viewer's entity thread, unless it closed or its menu was
+     * unregistered by then.
      *
      * @param session the session to draw
      */
@@ -652,7 +763,7 @@ public final class Menus {
     /**
      * Redraws the session every {@code period} until it closes. Call on the viewer's entity thread, such as from
      * {@link Menu#opened(MenuSession, Player)} or a {@link ClickHandler}. Nothing happens for a session that closed or
-     * once {@link #shutdown()} ran.
+     * whose menu was unregistered through {@link #unregister(String)}, or once {@link #shutdown()} ran.
      *
      * <p>The period is counted in server ticks of 50 ms, rounded up, and is at least one tick, so a zero, negative or
      * shorter period is one tick. The first frame comes one period after the call, not at the call. Each frame runs
@@ -664,11 +775,11 @@ public final class Menus {
      * starts that load.
      *
      * <p>The animation also ends, without another step or draw, when the session closed (the viewer closed the menu,
-     * quit, or another menu or a prompt opened in its place, which is a new session that is not animated), when
-     * {@link #shutdown()} ran, and when {@code animate} is called again for the session: a session has one animation,
-     * and the later call replaces the earlier one, also when the step makes that call. A {@code step} that throws a
-     * {@link RuntimeException} draws nothing, and a draw that throws ends the animation as well; either is logged with
-     * its stack and reported under {@code gui.render}.
+     * quit, or another menu or a prompt opened in its place, which is a new session that is not animated), when its
+     * menu was unregistered, when {@link #shutdown()} ran, and when {@code animate} is called again for the session:
+     * a session has one animation, and the later call replaces the earlier one, also when the step makes that call. A
+     * {@code step} that throws a {@link RuntimeException} draws nothing, and a draw that throws ends the animation as
+     * well; either is logged with its stack and reported under {@code gui.render}.
      *
      * <p>The ticks are counted by one task a tick through {@link Parts#tasks()}, whatever the period, so a lagging
      * server stretches the period, and tasks that run nothing for a viewer who is gone end the animation. Nothing
@@ -682,8 +793,9 @@ public final class Menus {
      * @param <S> the type of the state the menu shows
      * @throws NullPointerException if an argument is {@code null}; no animation starts or ends then
      * @throws IllegalArgumentException if another {@code Menus} opened the session; no animation starts or ends then
-     * @throws IllegalStateException if the session is open and the calling thread does not own its viewer; no
-     *     animation starts or ends then. Hop to the viewer's thread through {@link EntityThread#call}
+     * @throws IllegalStateException if the session is open, its menu was not unregistered and the calling thread
+     *     does not own its viewer; no animation starts or ends then. Hop to the viewer's thread through
+     *     {@link EntityThread#call}
      * @since 0.4.15
      */
     public <S> void animate(MenuSession<S> session, Duration period, Predicate<MenuSession<S>> step) {
@@ -693,7 +805,7 @@ public final class Menus {
         if (session.owner() != this) {
             throw new IllegalArgumentException("another Menus opened the " + session.id() + " menu");
         }
-        if (session.closed() || stopping) {
+        if (session.closed() || session.retired() || stopping) {
             return;
         }
         onViewerThread(session.viewer(), "Menus.animate",
@@ -744,7 +856,7 @@ public final class Menus {
 
     /** Tells whether the animation {@code run} is the session's latest and the session is still the viewer's. */
     private boolean animating(MenuSession<?> session, long run) {
-        return !stopping && !session.closed() && session.animation() == run
+        return !stopping && !session.closed() && !session.retired() && session.animation() == run
             && sessions.get(session.viewer().getUniqueId()) == session;
     }
 
@@ -763,14 +875,16 @@ public final class Menus {
 
     /**
      * Runs {@code apply} on the viewer's entity thread once {@code source} completes and draws the session again,
-     * unless the session closed or a later load started meanwhile. Call on the viewer's entity thread, such as from
+     * unless the session closed, its menu was unregistered or a later load started meanwhile. Call on the viewer's
+     * entity thread, such as from
      * {@link Menu#opened(MenuSession, Player)} or a {@link ClickHandler}. A load the handler of an exclusive button
      * starts keeps the session {@link MenuSession#busy()} once the handler returned, with no call in the handler.
      * That busy state, and a {@link MenuSession#busy(boolean)} hold taken in the same handler or
      * {@link Menu#opened(MenuSession, Player)}, clear when this load applies, fails or is cancelled, also when a later
      * load started meanwhile. It clears neither the busy state of another button's load nor a hold taken elsewhere.
-     * A failure of {@code source} or {@code apply} is logged with its stack and reported; while the session is open
-     * and no later load started, the viewer is also told {@link #ERROR} and hears {@link Cue#FAIL}. A
+     * A failure of {@code source} or {@code apply} is logged with its stack and reported; while the session is open,
+     * its menu was not unregistered through {@link #unregister(String)} and no later load started, the viewer is also
+     * told {@link #ERROR} and hears {@link Cue#FAIL}. A
      * {@code source} that was cancelled is no failure: nothing is logged, reported or told. When the viewer left the
      * server, the viewer is told nothing; a failure of {@code source} itself is still logged and reported. Once
      * {@link #shutdown()} ran, a load that ends without applying does nothing more.
@@ -792,7 +906,7 @@ public final class Menus {
         source.thenCompose(value -> parts.entity().call(viewer, player -> {
             boolean latest = session.loadToken() == token;
             session.loadEnded(token);
-            if (!session.closed() && latest) {
+            if (!session.closed() && !session.retired() && latest) {
                 apply.accept(session, value);
                 rerender(session);
             }
@@ -811,7 +925,7 @@ public final class Menus {
             parts.entity().call(viewer, player -> {
                 boolean latest = session.loadToken() == token;
                 session.loadEnded(token);
-                if (latest && failed && !session.closed()) {
+                if (latest && failed && !session.closed() && !session.retired()) {
                     player.sendMessage(parts.text().render(parts.locales().apply(player), ERROR));
                     feedback.play(player, Cue.FAIL);
                 }
@@ -1089,7 +1203,14 @@ public final class Menus {
             session.close();
             return false;
         }
-        sessions.put(viewer.getUniqueId(), session);
+        boolean current;
+        synchronized (registry) {
+            sessions.put(viewer.getUniqueId(), session);
+            current = menus.get(menu.kind().id()) == menu;
+        }
+        if (!current) {
+            retire(session);
+        }
         try {
             menu.opened(session, viewer);
         } finally {
@@ -1134,13 +1255,21 @@ public final class Menus {
     private Menu<?> menu(String id) {
         Menu<?> menu = menus.get(id);
         if (menu == null) {
-            throw new IllegalArgumentException("no menu is registered as " + id);
+            throw unknown(id);
         }
         return menu;
     }
 
+    private static IllegalArgumentException unknown(String id) {
+        return new IllegalArgumentException("no menu is registered as " + id);
+    }
+
     private Menu<?> menu(Route route) {
-        Menu<?> menu = menu(route.menu());
+        return typed(menu(route.menu()), route);
+    }
+
+    /** Gives the menu, which the route names, once the route's state is an instance of its state type. */
+    private static Menu<?> typed(Menu<?> menu, Route route) {
         Class<?> type = menu.stateType();
         if (!type.isInstance(route.state())) {
             throw new IllegalArgumentException("the " + route.menu() + " menu shows a state of the type "

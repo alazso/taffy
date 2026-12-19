@@ -79,8 +79,9 @@ public interface Menu<S> {
      *
      * @param session the session that ended
      * @param left {@code true} when the viewer left on their own (closed it, quit, died, or another plugin's menu
-     *     replaced it), {@code false} when this {@link Menus} opened another menu in its place, a prompt built over
-     *     it took over through {@link Prompts#ask(Player, PromptRequest)}, or it is stopping
+     *     replaced it) or {@link Menus#unregister(String)} closed it, {@code false} when this {@link Menus} opened
+     *     another menu in its place, a prompt built over it took over through
+     *     {@link Prompts#ask(Player, PromptRequest)}, or it is stopping
      */
     default void closed(MenuSession<S> session, boolean left) {
     }

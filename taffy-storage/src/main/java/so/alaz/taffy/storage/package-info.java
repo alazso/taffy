@@ -33,7 +33,9 @@
  * <p>A settlement that writes only queues its write on the database threads, behind the work queued before it, so
  * the drain given to {@link so.alaz.taffy.storage.Storage#close} must cover that write too. When the drain runs
  * out, the work still queued does not run, a warning is logged, and {@code close} returns {@code false}: some
- * writes may then be missing.
+ * writes may then be missing. {@link so.alaz.taffy.storage.Storage#queuedWrites} gives the number of writes still
+ * waiting for a database thread, and {@link so.alaz.taffy.storage.Storage#diagnostics()} shows it on the line
+ * {@code Queued writes}.
  *
  * <p>A plugin that disables while the future of {@link so.alaz.taffy.storage.Storage#start} is still pending may
  * cancel that future: the storage that start then builds closes its pools and threads itself.

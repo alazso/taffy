@@ -243,8 +243,10 @@ public final class Frame<S> {
      * {@link MenuKind#REFRESH} and {@link MenuKind#CLOSE} wherever the layout places them. A footer action the menu's
      * kind does not have, or that does not apply, shows filler.
      *
-     * <p>Back opens the session's back route. Without one it opens the home menu named in {@link Menus.Parts#home()},
-     * unless there is no home, the session is the home menu or the home menu is not registered. The page arrows read
+     * <p>Back opens the session's back route, and shows filler when the route's menu is not registered. Without a
+     * route it opens the home menu named in {@link Menus.Parts#home()}, unless there is no home, the session is the
+     * home menu or the home menu is not registered. A back click whose menu was unregistered through
+     * {@link Menus#unregister(String)} after the draw opens nothing and plays {@link Cue#FAIL}. The page arrows read
      * {@code <page>} (counting from 1) and {@code <pages>} in their text. Close closes the menu on the next tick.
      *
      * @param page the page the list shows, or {@code null} on a menu without a list

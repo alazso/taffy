@@ -11,8 +11,10 @@ import java.util.function.IntFunction;
  * {@link MenuKind#REFRESH} and {@link MenuKind#CLOSE}, drawn wherever the menu's layout places them. A footer action
  * the menu's kind does not have, or that does not apply, shows filler.
  *
- * <p>Back opens the session's back route. Without one it opens the home menu named in {@link Menus.Parts#home()},
- * unless there is no home, the session is the home menu or the home menu is not registered. The page arrows read
+ * <p>Back opens the session's back route, and shows filler when the route's menu is not registered. Without a route it
+ * opens the home menu named in {@link Menus.Parts#home()}, unless there is no home, the session is the home menu or
+ * the home menu is not registered. A back click whose menu was unregistered after the draw opens nothing and plays
+ * {@link Cue#FAIL}. The page arrows read
  * {@code <page>} (counting from 1) and {@code <pages>} in their text.
  */
 final class Footer {
@@ -35,13 +37,14 @@ final class Footer {
         MenuSession<S> session = frame.session();
         Route back = session.back();
         String homeId = menus.home();
+        boolean toBack = back != null && menus.registered(back.menu());
         boolean toHome = back == null && homeId != null && !homeId.equals(session.id()) && menus.registered(homeId);
-        if (frame.kind().has(MenuKind.BACK) && (back != null || toHome)) {
+        if (frame.kind().has(MenuKind.BACK) && (toBack || toHome)) {
             frame.action(MenuKind.BACK, Frame.Spec.click(click -> {
-                if (back != null) {
-                    menus.openLater(click.player(), back);
-                } else {
-                    menus.openLater(click.player(), homeId, null);
+                boolean opens = back != null ? menus.openLaterIfRegistered(click.player(), back)
+                    : menus.openLaterIfRegistered(click.player(), homeId, null);
+                if (!opens) {
+                    menus.play(click.player(), Cue.FAIL);
                 }
             }));
         }

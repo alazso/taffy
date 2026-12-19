@@ -35,6 +35,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -117,6 +118,7 @@ public final class Storage {
     private final Set<Thread> threads;
     private final @Nullable Path backups;
     private final ThreadLocal<@Nullable ArrayDeque<Job>> handedOn = new ThreadLocal<>();
+    private final AtomicInteger queuedWrites = new AtomicInteger();
     private volatile boolean stopping;
     private volatile boolean poolsClosing;
 
@@ -367,6 +369,36 @@ public final class Storage {
     }
 
     /**
+     * The number of writes submitted to this storage that have not started yet: the work of {@link #async} and
+     * {@link #asyncRetrying} and, on SQLite storage from {@link #start}, the copies of {@link #backup}. Reads, the
+     * tasks of {@link #executor()} and the completions of futures never count. On SQLite storage from
+     * {@link #start} these are the writes queued for the writer thread. On MySQL, MariaDB and PostgreSQL, and on
+     * storage from {@link #over}, writes share the database threads with reads, and a write counts while it waits
+     * for one of those threads, behind reads too.
+     *
+     * <p>A write counts from the moment it is submitted and leaves the count once, when a database thread begins
+     * it. A write that has begun no longer counts while it waits for a connection or a lock or pauses before a
+     * retry, and the attempts of {@link #asyncRetrying} count as one write. Completing or cancelling the future of
+     * a write does not take it out of the count, because the write still runs. A write refused with
+     * {@link RejectedExecutionException} leaves the count as it is refused.
+     *
+     * <p>While {@link #close} drains, a write handed on from a database thread counts until it begins on that
+     * thread, after the work that submitted it. When the drain runs out, the writes still queued on the database
+     * threads are refused and leave the count, and a write handed on into a thread that is still running leaves it
+     * when it begins. The count is 0 once {@code close} has returned {@code true}, and after a {@code close} that
+     * returned {@code false}, once the work still running on the database threads has ended. A write submitted after
+     * that still counts until it is refused.
+     *
+     * <p>Any thread may call it. It reads one counter without blocking, and the value can be stale as soon as it
+     * returns.
+     *
+     * @return the writes that wait for a database thread, 0 or more
+     */
+    public int queuedWrites() {
+        return queuedWrites.get();
+    }
+
+    /**
      * The state of this storage, as the lines of a {@link DiagnosticReport} section. It reads counters without
      * blocking, takes no connection and never throws, so it is safe on any thread, the command's included. The
      * lines hold no host, port, database name, user, password, connection URL or file path.
@@ -380,6 +412,8 @@ public final class Storage {
      *       ones, the threads that wait for a connection and the most connections the pool opens. It is
      *       {@code closed} for a pool that was closed. Storage from {@link #over} built no pool and has no such
      *       line.</li>
+     *   <li>{@code Queued writes}: the number {@link #queuedWrites()} returns, on every storage, storage from
+     *       {@link #over} and closed storage included.</li>
      * </ul>
      *
      * @return the lines, unmodifiable
@@ -397,6 +431,7 @@ public final class Storage {
             String label = pools.size() == 1 ? "Pool" : i == 0 ? "Write pool" : "Read pool";
             lines.add(new DiagnosticReport.Line(label, poolState(pools.get(i))));
         }
+        lines.add(new DiagnosticReport.Line("Queued writes", Integer.toString(queuedWrites.get())));
         return List.copyOf(lines);
     }
 
@@ -538,7 +573,7 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> async(TxWork<T> work) {
-        return submit(writer, writes, work, 1);
+        return submit(writer, writes, work, 1, true);
     }
 
     /**
@@ -559,7 +594,7 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> read(TxWork<T> work) {
-        return submit(reader, executor, work, 1);
+        return submit(reader, executor, work, 1, false);
     }
 
     /**
@@ -595,7 +630,7 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> asyncRetrying(TxWork<T> work) {
-        return submit(writer, writes, work, ROLLBACK_ATTEMPTS);
+        return submit(writer, writes, work, ROLLBACK_ATTEMPTS, true);
     }
 
     /**
@@ -609,7 +644,7 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> readRetrying(TxWork<T> work) {
-        return submit(reader, executor, work, ROLLBACK_ATTEMPTS);
+        return submit(reader, executor, work, ROLLBACK_ATTEMPTS, false);
     }
 
     /**
@@ -682,10 +717,11 @@ public final class Storage {
                     result.completeExceptionally(failed);
                 }
             });
-        });
+        }, true);
         try {
             writes.execute(job);
         } catch (RejectedExecutionException closed) {
+            job.leave();
             result.completeExceptionally(closed);
         }
         return result;
@@ -758,6 +794,7 @@ public final class Storage {
             int refused = 0;
             for (Runnable queued : unrun) {
                 if (queued instanceof Job job) {
+                    job.leave();
                     job.result.completeExceptionally(
                         new RejectedExecutionException("storage closed before this work ran"));
                     refused++;
@@ -848,15 +885,27 @@ public final class Storage {
 
     // Runs its body, then the work handed on from this thread while storage closes, one after another on this
     // stack frame, so a chain of such work neither nests inside the transaction that submitted it nor deepens the
-    // stack.
+    // stack. A write job counts in queuedWrites from its construction until leave() first runs: when the job
+    // starts, or when it is refused.
     private final class Job implements Runnable {
 
         private final CompletableFuture<?> result;
         private final Runnable body;
+        private final AtomicBoolean queued;
 
-        Job(CompletableFuture<?> result, Runnable body) {
+        Job(CompletableFuture<?> result, Runnable body, boolean write) {
             this.result = result;
             this.body = body;
+            this.queued = new AtomicBoolean(write);
+            if (write) {
+                queuedWrites.incrementAndGet();
+            }
+        }
+
+        void leave() {
+            if (queued.getAndSet(false)) {
+                queuedWrites.decrementAndGet();
+            }
         }
 
         @Override
@@ -865,16 +914,21 @@ public final class Storage {
             handedOn.set(queue);
             try {
                 for (Job next = this; next != null; next = queue.poll()) {
+                    next.leave();
                     next.body.run();
                 }
             } finally {
                 handedOn.remove();
+                // Jobs still queued here never run, because a body threw.
+                for (Job stranded : queue) {
+                    stranded.leave();
+                }
             }
         }
     }
 
     private <T> CompletableFuture<T> submit(DataSource source, ExecutorService service, TxWork<T> work,
-                                            int attempts) {
+                                            int attempts, boolean write) {
         Objects.requireNonNull(work, "work");
         CompletableFuture<T> result = new CompletableFuture<>();
         Runnable body = () -> {
@@ -909,7 +963,7 @@ public final class Storage {
                 });
             }
         };
-        Job job = new Job(result, body);
+        Job job = new Job(result, body, write);
         try {
             service.execute(job);
         } catch (RejectedExecutionException closed) {
@@ -923,6 +977,7 @@ public final class Storage {
                     queue.add(job);
                 }
             } else {
+                job.leave();
                 result.completeExceptionally(closed);
             }
         }

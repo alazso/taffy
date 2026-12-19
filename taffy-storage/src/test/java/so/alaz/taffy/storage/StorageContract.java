@@ -25,6 +25,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,7 +94,7 @@ abstract class StorageContract {
     }
 
     @Test
-    void diagnosticsNameTheDatabaseTheStateAndEachPool() {
+    void diagnosticsNameTheDatabaseTheStateEachPoolAndTheWriteQueue() {
         List<String> lines = storage().diagnostics().stream().map(DiagnosticReport.Line::plain).toList();
         String database = switch (dialect()) {
             case SQLITE -> "SQLite";
@@ -101,9 +103,48 @@ abstract class StorageContract {
             case POSTGRES -> "PostgreSQL";
         };
 
-        assertThat(lines).startsWith("Database: " + database, "State: open");
-        assertThat(lines.subList(2, lines.size())).allSatisfy(line -> assertThat(line)
+        assertThat(lines).startsWith("Database: " + database, "State: open").endsWith("Queued writes: 0");
+        assertThat(lines.subList(2, lines.size() - 1)).isNotEmpty().allSatisfy(line -> assertThat(line)
             .matches("(Pool|Write pool|Read pool): \\d+ active, \\d+ idle, \\d+ waiting, \\d+ max"));
+    }
+
+    @Test
+    void aWriteQueuedBehindBlockedDatabaseThreadsCountsUntilItBegins() throws Exception {
+        // Writes run on the one writer thread on SQLite and on the 2 database threads of a server by default.
+        int threads = dialect() == Dialect.SQLITE ? 1 : 2;
+        CountDownLatch entered = new CountDownLatch(threads);
+        CountDownLatch release = new CountDownLatch(1);
+        List<CompletableFuture<Void>> blockers = new ArrayList<>();
+        try {
+            assertThat(storage().queuedWrites()).isZero();
+            for (int i = 0; i < threads; i++) {
+                blockers.add(storage().async(tx -> {
+                    entered.countDown();
+                    SqliteStartTest.awaitThroughInterrupts(release);
+                    return null;
+                }));
+            }
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(storage().queuedWrites()).isZero();
+
+            UUID id = UUID.randomUUID();
+            CompletableFuture<Integer> queued = storage().async(tx -> tx.update(
+                "INSERT INTO " + probe() + " (id, state) VALUES (?, ?)", params -> params.uuid(id).text("Q")));
+
+            assertThat(storage().queuedWrites()).isEqualTo(1);
+            assertThat(storage().diagnostics()).last().extracting(DiagnosticReport.Line::plain)
+                .isEqualTo("Queued writes: 1");
+            release.countDown();
+            assertThat(queued.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(storage().queuedWrites()).isZero();
+            assertThat(state(id)).isEqualTo("Q");
+        } finally {
+            release.countDown();
+            for (CompletableFuture<Void> blocker : blockers) {
+                blocker.get(10, TimeUnit.SECONDS);
+            }
+        }
+        assertThat(storage().queuedWrites()).isZero();
     }
 
     @Test

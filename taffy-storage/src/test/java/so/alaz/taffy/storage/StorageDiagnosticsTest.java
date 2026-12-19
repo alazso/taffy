@@ -50,7 +50,7 @@ final class StorageDiagnosticsTest {
         try {
             List<String> lines = plain(storage.diagnostics());
 
-            assertThat(lines).hasSize(4).startsWith("Database: SQLite", "State: open");
+            assertThat(lines).hasSize(5).startsWith("Database: SQLite", "State: open").endsWith("Queued writes: 0");
             assertThat(lines.get(2)).matches("Write pool: " + COUNTS + "1 max");
             assertThat(lines.get(3)).matches("Read pool: " + COUNTS + "3 max");
             assertThat(plain(Storage.diagnostics(started))).isEqualTo(lines);
@@ -97,22 +97,24 @@ final class StorageDiagnosticsTest {
         assertThat(storage.close(Duration.ofSeconds(5))).isTrue();
 
         assertThat(plain(storage.diagnostics())).containsExactly(
-            "Database: SQLite", "State: closed", "Write pool: closed", "Read pool: closed");
+            "Database: SQLite", "State: closed", "Write pool: closed", "Read pool: closed", "Queued writes: 0");
         assertThat(plain(Storage.diagnostics(started))).contains("State: closed");
     }
 
     @Test
-    void storageOverASourceHasNoPoolLineAndTakesNoConnection() {
+    void storageOverASourceHasNoPoolLineButAQueueLineAndTakesNoConnection() {
         DataSource source = mock(DataSource.class);
         Storage storage = Storage.over(TestPlugins.plugin("over-diag", log.logger), new ErrorReports(),
             Dialect.POSTGRES, source, "p_", StorageContract.CLOCK);
         try {
-            assertThat(plain(storage.diagnostics())).containsExactly("Database: PostgreSQL", "State: open");
+            assertThat(plain(storage.diagnostics()))
+                .containsExactly("Database: PostgreSQL", "State: open", "Queued writes: 0");
             verifyNoInteractions(source);
         } finally {
             assertThat(storage.close(Duration.ofSeconds(5))).isTrue();
         }
-        assertThat(plain(storage.diagnostics())).containsExactly("Database: PostgreSQL", "State: closed");
+        assertThat(plain(storage.diagnostics()))
+            .containsExactly("Database: PostgreSQL", "State: closed", "Queued writes: 0");
     }
 
     @Test

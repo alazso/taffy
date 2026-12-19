@@ -11,7 +11,8 @@ import java.util.Objects;
 
 /**
  * One open menu for one viewer. The session is the {@link InventoryHolder} of its inventory, which is how listeners
- * recognise a menu view. Every field is read and written on the viewer's entity thread only.
+ * recognise a menu view. Every field is read and written on the viewer's entity thread only, except the mark
+ * {@link Menus#unregister(String)} sets from any thread on a session of the menu it unregisters.
  *
  * @param <S> the type of the state the menu shows
  */
@@ -43,6 +44,8 @@ public final class MenuSession<S> implements InventoryHolder {
     private boolean closed;
     private boolean handoff;
     private boolean closedInHandoff;
+    // Set by Menus.unregister on any thread, read on the viewer's entity thread.
+    private volatile boolean retired;
 
     MenuSession(Menus owner, Player viewer, Menu<S> menu, MenuLayout layout, S state, @Nullable Route back,
                 long openedAt) {
@@ -339,6 +342,16 @@ public final class MenuSession<S> implements InventoryHolder {
             holdLoad = loadToken;
         }
         return loadToken;
+    }
+
+    /** Marks the session as one whose menu was unregistered: no click, draw or load result reaches it after this. */
+    void retire() {
+        retired = true;
+    }
+
+    /** Tells whether the session's menu was unregistered while the session was open. */
+    boolean retired() {
+        return retired;
     }
 
     void handoff(boolean on) {

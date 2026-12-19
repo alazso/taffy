@@ -7,7 +7,46 @@ All notable changes to Taffy are documented here. This project follows
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
 
+### Added
+- `taffy-gui`: `Menus.unregister(String menu)` takes a menu out of the menus, as when the integration it shows is
+  switched off, and returns whether one was registered under the id. An unknown id returns `false` and changes
+  nothing, and a `null` id throws `NullPointerException`. It may be called from any thread. The id is free
+  afterwards: `register` takes a menu under it again as a fresh registration, and until then `open` and `openLater`
+  refuse it with `IllegalArgumentException`, as for an id with no menu.
+  - Each open session of the menu is retired at the call and closes on the next tick on its viewer's entity thread,
+    as `closeLater` closes a menu, and its `Menu.closed` runs with `left = true`. A session the viewer closed, or that
+    another menu or a prompt replaced before that tick, ends as that close states. A session of the menu that opens
+    during the call is retired and closed the same way.
+  - Until it closes, a retired session is still the viewer's `session`, but a click in it reaches no button,
+    `rerender`, `rerenderLater` and `animate` draw nothing, a running animation ends without another step, and a
+    `load` of it applies nothing and tells the viewer nothing when it fails. The failure is still logged and reported
+    under `gui.load`.
+  - An `openLater` scheduled before the call opens nothing at its tick, also when another menu was registered under
+    the id by then. A prompt whose ask ends with a route to the id ends as `PromptEnd` states for a route that names no
+    registered menu, and the failed open is logged and reported under `gui.prompt`. What `ViewMemory` keeps under the
+    id stays. After `shutdown()` the menu is still taken out and nothing closes.
+- `taffy-storage`: `Storage.queuedWrites()` gives the number of writes submitted to storage that have not started
+  yet, and `Storage.diagnostics()` shows it on a last line, `Queued writes: <n>`, on SQLite, on MySQL, MariaDB and
+  PostgreSQL, on storage from `over` and on closed storage. No setting is added and no default changes.
+  - The writes are the work of `async` and `asyncRetrying` and, on SQLite storage from `start`, the copies of
+    `backup`. Reads, the tasks of `executor()` and the completions of futures never count. On a server, where writes
+    share the database threads with reads, a write counts while it waits for one of those threads, behind reads too.
+  - A write leaves the count once, when a database thread begins it, so a write that waits for a connection or a
+    lock or pauses before a retry no longer counts, and the attempts of `asyncRetrying` count as one write. Cancelling
+    the future of a write does not take it out of the count, because the write still runs. A write refused with
+    `RejectedExecutionException` counts until it is refused, then leaves the count.
+  - While `close` drains, a write handed on from a database thread counts until it begins. When the drain runs out,
+    the writes still queued on the database threads are refused and leave the count, and a write handed on into a
+    thread that is still running leaves it when it begins. The count is 0 once `close` has returned `true`, and after
+    a `close` that returned `false`, once the work still running on the database threads has ended. A write
+    submitted after that still counts until it is refused. Any thread may read it without blocking.
+  - `Storage.diagnostics(CompletableFuture)` of a start that has not completed still gives only `State: starting`.
+
 ### Changed
+- `taffy-gui`: a back button shows filler when its route names a menu that is not registered, whether it never was or
+  was unregistered, as it already did for a home menu that is not registered. Before, such a button was drawn and its
+  click was reported under `gui.click`. A click on a back button whose menu was unregistered after the draw opens
+  nothing and plays `Cue.FAIL`.
 - `so.alaz.taffy.repositories`: Maven Central (`MavenRepo`) is no longer asked for a group that another repository
   of the plugin serves and Maven Central does not publish, so a build makes fewer requests to it and a rate limit
   on Maven Central (HTTP 429) no longer fails the lookup of such a dependency. The groups are `com.mojang`,

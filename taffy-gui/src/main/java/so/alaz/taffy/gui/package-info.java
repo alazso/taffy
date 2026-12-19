@@ -39,7 +39,9 @@
  * {@code new NamespacedKey(plugin, "preview")}. The text is a {@link so.alaz.taffy.gui.TextSource}, a function from a
  * locale, a lang key and its values to a component; {@code Menus.Parts.of} also takes Taffy's {@code Messages} in
  * its place. It then registers each {@link so.alaz.taffy.gui.Menu}; a menu with no layout, or with a layout that does
- * not fit its kind, is refused.
+ * not fit its kind, is refused. {@link so.alaz.taffy.gui.Menus#unregister(String)} takes a menu out again from any
+ * thread, closes each of its open sessions on the next tick on the viewer's entity thread, and frees its id for a
+ * later register.
  *
  * <p>A menu opens on the viewer's entity thread: {@link so.alaz.taffy.gui.Menus#open(org.bukkit.entity.Player,
  * so.alaz.taffy.gui.Route)} opens it now, and {@code openLater} on the next tick, which is how a
