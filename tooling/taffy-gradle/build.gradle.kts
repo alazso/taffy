@@ -120,6 +120,9 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("rootSettings").withPathSensitivity(PathSensitivity.NONE)
     val taffyRootPath = taffyRoot.asFile.canonicalPath
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dtaffy.sourceRoot=$taffyRootPath") })
+    // GradleRunner uses this directory as the Gradle user home of every TestKit build. CI caches its caches/modules-2.
+    val testKitDirectory = gradle.gradleUserHomeDir.resolve("taffy-test-kit").absolutePath
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dorg.gradle.testkit.dir=$testKitDirectory") })
 }
 
 publishing {
