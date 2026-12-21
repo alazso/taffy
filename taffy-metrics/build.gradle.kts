@@ -21,10 +21,12 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
-    // bStats refuses unrelocated classes without the first; FastStats reads its server addresses from the other two.
+    // bStats refuses unrelocated classes without the first; FastStats reads its server addresses from the next two.
+    // The tests compare the SDK version FastStats reports with the last.
     systemProperty("bstats.relocatecheck", "false")
     systemProperty("faststats.metrics-server", "http://127.0.0.1:9")
     systemProperty("faststats.error-tracker-server", "http://127.0.0.1:9")
+    systemProperty("taffy.fastStatsVersion", libs.versions.faststats.get())
 }
 
 val generateTaffyVersion = tasks.register("generateTaffyVersion") {

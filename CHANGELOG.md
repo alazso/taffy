@@ -3,6 +3,18 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.24] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Changed
+- `taffy-metrics` is built for and tested with FastStats 0.33.1, up from 0.33.0, and `so.alaz.taffy:taffy-catalog`
+  raises `alaz.faststats.bukkit` from 0.33.0 to 0.33.1. FastStats 0.33.1 changes nothing that runs on Paper: its
+  changes are in the Fabric, Forge, NeoForge and Hytale builds. A build that applies `so.alaz.taffy.paper-plugin`,
+  or that takes FastStats only as the runtime dependency of `taffy-metrics`, shades 0.33.1 without a change, and a
+  plugin jar that shades 0.33.0 beside this release still starts FastStats. `Metrics.fastStatsSdk()` reads the
+  version of the FastStats it shades, `bukkit 0.33.1` with 0.33.1.
+
 ## [0.4.23] - 2026-12-19
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
