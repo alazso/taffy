@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -41,6 +42,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class MetricsTest {
+
+    /** The SDK name and version FastStats reports, from the version catalog the build resolves it with. */
+    private static final String SDK = "bukkit " + Objects.requireNonNull(System.getProperty("taffy.fastStatsVersion"));
 
     @TempDir
     Path plugins;
@@ -119,16 +123,16 @@ class MetricsTest {
         Metrics on = startFastStats(true, true, true);
         assertThat(on.diagnostics()).extracting(DiagnosticReport.Line::plain).containsExactly(
             "bStats: not running",
-            "FastStats: bukkit 0.33.0, submitting metrics and the plugin's charts",
+            "FastStats: " + SDK + ", submitting metrics and the plugin's charts",
             "FastStats error tracking: on");
         assertThat(on.diagnostics().toString())
             .doesNotContain(MetricsFixture.FASTSTATS_TOKEN).doesNotContain(MetricsFixture.SERVER_ID);
 
         assertThat(startFastStats(false, true, true).diagnostics()).extracting(DiagnosticReport.Line::plain)
-            .containsExactly("bStats: not running", "FastStats: bukkit 0.33.0, opted out on this server",
+            .containsExactly("bStats: not running", "FastStats: " + SDK + ", opted out on this server",
                 "FastStats error tracking: off");
         assertThat(startFastStats(true, false, true).diagnostics()).extracting(DiagnosticReport.Line::plain)
-            .containsExactly("bStats: not running", "FastStats: bukkit 0.33.0, not submitting metrics",
+            .containsExactly("bStats: not running", "FastStats: " + SDK + ", not submitting metrics",
                 "FastStats error tracking: on");
         assertThat(startFastStats(true, true, false).diagnostics()).extracting(DiagnosticReport.Line::plain)
             .contains("FastStats error tracking: off");
@@ -138,7 +142,7 @@ class MetricsTest {
             .fastStats(MetricsFixture.FASTSTATS_TOKEN).start();
         started.add(withoutCharts);
         assertThat(withoutCharts.diagnostics()).extracting(DiagnosticReport.Line::plain)
-            .contains("FastStats: bukkit 0.33.0, submitting metrics without the plugin's charts");
+            .contains("FastStats: " + SDK + ", submitting metrics without the plugin's charts");
 
         on.shutdown();
         assertThat(on.diagnostics()).extracting(DiagnosticReport.Line::plain).containsExactly(
@@ -204,7 +208,7 @@ class MetricsTest {
     void anEnabledServerReadsEverythingOn() throws IOException {
         Metrics metrics = startFastStats(true, true, true);
 
-        assertThat(metrics.fastStatsSdk()).isEqualTo("bukkit 0.33.0");
+        assertThat(metrics.fastStatsSdk()).isEqualTo(SDK);
         assertThat(metrics.fastStatsEnabled()).isTrue();
         assertThat(metrics.fastStatsSubmitting()).isTrue();
         assertThat(metrics.fastStatsCharts()).isTrue();
@@ -215,7 +219,7 @@ class MetricsTest {
     void anOptedOutServerReadsEverythingOffButTheSdk() throws IOException {
         Metrics metrics = startFastStats(false, true, true);
 
-        assertThat(metrics.fastStatsSdk()).isEqualTo("bukkit 0.33.0");
+        assertThat(metrics.fastStatsSdk()).isEqualTo(SDK);
         assertThat(metrics.fastStatsEnabled()).isFalse();
         assertThat(metrics.fastStatsSubmitting()).isFalse();
         assertThat(metrics.fastStatsCharts()).isFalse();
