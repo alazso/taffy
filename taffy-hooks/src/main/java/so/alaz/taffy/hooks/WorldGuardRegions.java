@@ -79,26 +79,31 @@ final class WorldGuardRegions implements RegionProvider {
 
     @Override
     public List<String> regionsAt(Location location) {
+        return lookup(location).ids();
+    }
+
+    @Override
+    public RegionLookup lookup(Location location) {
         Objects.requireNonNull(location, "location");
         if (!worldGuard.isEnabled()) {
-            return List.of();
+            return RegionLookup.unavailable();
         }
         try {
             Location loaded = loaded(location);
             if (loaded == null) {
-                return List.of();
+                return RegionLookup.available(List.of());
             }
             RegionManager manager = managers.apply(loaded.getWorld());
             if (manager == null) {
-                return List.of();
+                return RegionLookup.available(List.of());
             }
-            return manager.getApplicableRegions(vectors.apply(loaded)).getRegions().stream()
+            return RegionLookup.available(manager.getApplicableRegions(vectors.apply(loaded)).getRegions().stream()
                 .map(ProtectedRegion::getId)
-                .toList();
+                .toList());
         } catch (Exception | LinkageError ex) {
             throwLog.warn("regions", "WorldGuard could not look up the regions at a location (" + ex + ").", ex);
             errors.report(SOURCE, ex);
-            return List.of();
+            return RegionLookup.failed();
         }
     }
 

@@ -7,6 +7,22 @@ All notable changes to Taffy are documented here. This project follows
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
 
+### Added
+- `taffy-hooks`: `RegionProvider.lookup(Location)` gives a `RegionLookup`, the region ids at a location with a
+  status, so a failed lookup is told apart from a location no region covers. `AVAILABLE` holds the ids WorldGuard
+  gave, none when no region covers the location, the location has no world or its world has unloaded, or WorldGuard
+  keeps no regions for that world. `UNAVAILABLE` means WorldGuard is not enabled and was not asked. `FAILED` means the
+  lookup threw, which is logged as a warning and reported under `hook.worldguard` as a failed `regionsAt` is. An
+  `Error` other than a `LinkageError` still propagates, and the call may run on any thread, as `regionsAt` may.
+  - `regionsAt` gives what it gave before: the ids of `lookup`, empty for every status but `AVAILABLE`.
+  - `lookup` is a default method, so a `RegionProvider` a plugin or a test implements keeps compiling. Unless it
+    overrides the method, it answers `UNAVAILABLE` while `available()` is `false` and otherwise `AVAILABLE` with the
+    ids of its `regionsAt`, and never `FAILED`.
+  - A `RegionLookup` holds its ids in an unmodifiable copy and refuses ids with any status but `AVAILABLE`. A later
+    version may add statuses, so a `switch` over `RegionLookup.Status` keeps a `default` branch.
+  - The built-in `region` condition is unchanged: it still denies a failed lookup with `condition.region`, as
+    `ConditionRegistry` documents.
+
 ### Changed
 - `taffy-metrics` is built for and tested with FastStats 0.33.1, up from 0.33.0, and `so.alaz.taffy:taffy-catalog`
   raises `alaz.faststats.bukkit` from 0.33.0 to 0.33.1. FastStats 0.33.1 changes nothing that runs on Paper: its

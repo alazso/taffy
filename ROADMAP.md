@@ -51,7 +51,7 @@ listed in `taffy.modules` has no `PublicApiRulesTest`; it does not read the test
 | `taffy-test` | 8 helpers, 117 tests as of 0.4.10. Published in 0.1.0. From 0.4.5 `FaultyDataSource` also wraps a `DataSource`, and from 0.4.10 `ApiRules` accepts Brigadier types. |
 | `taffy-config` | 14 classes, 12 of them public, 334 tests as of 0.4.21. Published in 0.1.0. From 0.4.8 `ConfigReader` reads a list of sections and gives its problems as `ConfigProblem` records, as `YamlFolder.loadReport` does, and from 0.4.9 it holds `AtomicWriter`, `ConfigUpgrade` steps that move and remove keys, and file versions in `YamlFolder`, and from 0.4.14 `ConfigReader.item` reads an item definition into `ItemSpec` with the plugin's own key names (`ItemKeys`), and from 0.4.21 `ItemSpec.build` builds the item through an `ItemSource`, from its reference when the file names one. |
 | `taffy-storage` | 17 classes, 13 of them public, 827 tests as of 0.4.23, 233 of them against MySQL, MariaDB and PostgreSQL in Docker, 31 of those over TLS. Published in 0.1.0. From 0.4.9 it holds `Tx.batch`, `Storage.backup`, and the schema check and same-name takeover of `Baseline`, from 0.4.10 `Storage.diagnostics`, and from 0.4.15 `Tx.insert`, which returns the generated key of a one-row insert, and from 0.4.23 `Storage.queuedWrites`, the writes that have not started yet, also shown by `Storage.diagnostics`. |
-| `taffy-hooks` | 77 classes, 31 of them public, 1040 tests as of 0.4.22. Published in 0.1.0, the hologram hooks in 0.1.2, `BedrockProvider` (Floodgate, then Geyser, through method handles) in 0.4.3, `HookStatus.line()` in 0.4.10, and `HologramProvider.displays` with `DisplayHolograms` (display entities, no hologram plugin) in 0.4.11, and CraftEngine and MMOItems in `CustomItems`, `RegionProvider.canBuild` and `NpcProvider` in 0.4.12, and `setBalance`, currency names, `format` and receipts on `EconomyProvider` with the VaultUnlocked and ExcellentEconomy currency backends in 0.4.13, and `ConditionRegistry` (named config conditions with the types permission, world, papi and region) in 0.4.14, and `HookStatus.summary` and `HookStatus.active` in 0.4.20, and `CustomItems` as an `ItemSource`, with `lookup`, in 0.4.21. From 0.4.22 `PlaceholderExpansionBuilder.leaderboard` adds the standard placeholders of a `Leaderboard`. |
+| `taffy-hooks` | 77 classes, 31 of them public, 1040 tests as of 0.4.22. Published in 0.1.0, the hologram hooks in 0.1.2, `BedrockProvider` (Floodgate, then Geyser, through method handles) in 0.4.3, `HookStatus.line()` in 0.4.10, and `HologramProvider.displays` with `DisplayHolograms` (display entities, no hologram plugin) in 0.4.11, and CraftEngine and MMOItems in `CustomItems`, `RegionProvider.canBuild` and `NpcProvider` in 0.4.12, and `setBalance`, currency names, `format` and receipts on `EconomyProvider` with the VaultUnlocked and ExcellentEconomy currency backends in 0.4.13, and `ConditionRegistry` (named config conditions with the types permission, world, papi and region) in 0.4.14, and `HookStatus.summary` and `HookStatus.active` in 0.4.20, and `CustomItems` as an `ItemSource`, with `lookup`, in 0.4.21. From 0.4.22 `PlaceholderExpansionBuilder.leaderboard` adds the standard placeholders of a `Leaderboard`. From 0.4.24 `RegionProvider.lookup` gives a `RegionLookup`, which tells a failed region lookup from an empty one. |
 | `taffy-gui` | 53 classes, 28 of them public, 1003 tests as of 0.4.23. Published in 0.1.0. From 0.4.3 `Prompts` is also built over `Menus.Parts` and asks with a `TextRequest`, and `PromptMode.DIALOG` is experimental until its live check. From 0.4.15 `Menus.animate` redraws an open menu every few ticks until it closes. From 0.4.21 `SlotPattern` reads a menu drawn as rows of characters, and a layout item shows an item model, the item a reference names through `Menus.Parts.itemSource`, or a player head. From 0.4.23 `Menus.unregister` takes a menu out and closes its open sessions on the next tick. |
 | `taffy-metrics` | 10 classes, 3 of them public, 640 tests as of 0.4.20. Published in 0.1.0. From 0.4.10 it is built for FastStats 0.33.0, which a plugin jar must shade, and holds `Metrics.diagnostics`. From 0.4.20 it holds `MetricChart.drilldown`. |
 | `taffy-comficonf` | 8 classes, 6 of them public, 160 tests as of 0.4.16. Published in 0.1.0, `ComfiConfStatus.line()` in 0.4.10. |
@@ -142,7 +142,7 @@ test runtime classpath. `taffy-storage` publishes no dependency on them.
 | `CustomItems`, `CustomItemPlugin`, `CustomItemRef` | Detects ItemsAdder, Nexo, Oraxen, HeadDatabase and, from 0.4.12, CraftEngine and MMOItems, builds an item from a reference such as `itemsadder:ns:id`, `hdb:7129` or `mmoitems:SWORD:CUTLASS`, and reads a stack back to its `<key>:<id>`. Plugins are tried in that order. `statuses()` gives each plugin's state as it is now. From 0.4.21 it is an `ItemSource`: `lookup` gives the item or the `ItemSource.Miss`, and reads a `serialized:` or `minecraft:` reference through `ItemSource.vanilla()` instead of offering it to an item plugin. |
 | `EconomyProvider`, `EconomyResult`, `EconomyWatcher` | The Vault economy in `BigDecimal` and `UUID`, with `has`, `withdraw` (with a start check that runs before money moves), `deposit` and a result status. `EconomyProvider.vault` finds it and gives its state with a reason for the owner when there is none, such as no economy plugin registered with Vault. `EconomyWatcher` triggers a new lookup when an economy registers late. From 0.4.13 `EconomyProvider` also has `setBalance`, the currency names and symbol, `format` and receipts (`EconomyReceipt`) as default methods, `EconomyProvider.vaultUnlocked` and `EconomyProvider.coinsEngine` (ExcellentEconomy, the renamed CoinsEngine) give one named currency each, `EconomyCurrency` lists a backend's currencies, and `EconomyWatcher.vaultUnlocked` hears a late VaultUnlocked registration. |
 | `PermissionProvider` | LuckPerms groups and permissions: primary group, groups, add, add for a time, remove, set and unset a permission. |
-| `RegionProvider` | The WorldGuard region ids at a location and, from 0.4.12, `canBuild`: whether WorldGuard lets a player build there (the `build` flag, with WorldGuard's bypass honoured). |
+| `RegionProvider` | The WorldGuard region ids at a location and, from 0.4.12, `canBuild`: whether WorldGuard lets a player build there (the `build` flag, with WorldGuard's bypass honoured). From 0.4.24 `lookup` gives the ids with a `RegionLookup` status: available, unavailable or failed. |
 | `NpcProvider`, `NpcPlugin` | The location of an NPC by id and its left and right clicks, for Citizens, FancyNpcs or ZNPCsPlus, with the click listener run on the player's thread. New in 0.4.12. |
 | `PlaceholderExpansionBuilder`, `PlaceholderRegistration` | Registers one set of player, offline and global placeholders with PlaceholderAPI and MiniPlaceholders, whichever are present, gives the state of each backend, and unregisters them at disable. From 0.4.22 `leaderboard` adds a leaderboard's rank, rank display, tracked and top placeholders. |
 | `HologramProvider`, `HologramPlugin` | Places temporary text holograms through DecentHolograms, FancyHolograms, Holograms or HologramLib. Each hologram is named by an id the owner chooses and stored under a prefix made from the owner's name, and its lines are MiniMessage, with `literal` for text a player supplied. The provider reaches only holograms it placed, the hologram plugin never saves one, and a hologram is removed when its world unloads and when the owner disables. `close` removes every one the provider placed and stops it. New in 0.1.2. |
@@ -248,11 +248,11 @@ breaking change lands only in 0.2.0, 0.3.0 or 0.4.0.
 
 Every planned module is built and 0.1.0 is published. The plan below takes Taffy from there to a release
 the plugins can run in production, then adds what they rely on. The Plane project TFY holds one cycle per
-release, named `<version> <theme>`, plus Post-0.4 Candidates, and every open card sits in exactly one cycle. A
+release, named `<version> <theme>`, plus Post-0.5 Candidates, and every open card sits in exactly one cycle. A
 cycle's description holds the release's goal and exit checks; a card holds its fix or contract and, where a
 design choice is open, the default the work takes.
 
-It runs in three phases:
+It runs in four phases:
 
 1. **Fixes, 0.1.1 to 0.4.1.** Every bug and security finding of the 0.1.0 review, in order of harm: release
    guards, security, item loss and duplication, money, stored data, then plugin builds. The hologram hooks ship
@@ -265,6 +265,11 @@ It runs in three phases:
    plugin that runs them. A card the answer does not allow moves to Post-0.4 Candidates, which also holds the gap
    items no plugin runs yet, each with the trigger that brings it in. From 2026-12-09 a candidate comes in when it
    meets the three conditions of the first rule, with or without that trigger.
+4. **Mapped releases, 0.4.24 to 0.5.6.** Patches of one to three capability cards, each a capability a plugin can
+   adopt at once, beside the decision and owner-step cards that ship with them, then 0.5.0, the batched minor that removes the deprecated elements, takes each break option whose
+   break is wanted and writes the 1.0.0 exit criteria, then the 0.5.x patches. An option card answered in its
+   non-breaking form ships its code in a 0.5.x patch. Post-0.5 Candidates holds every card with no consumer yet
+   or that waits on something outside Taffy, and each card names what brings it back.
 
 | Release | Delivers | Cards |
 |---|---|---|
@@ -301,7 +306,25 @@ It runs in three phases:
 | 0.4.21 | Item references and menu patterns: a guard that keeps a plugin's items out of vanilla recipes, one `ItemSource` for every item reference with vanilla `/give` syntax, slot pattern strings, and layout buttons that show a custom item, model or head | TFY-280, TFY-279, TFY-278, TFY-184 |
 | 0.4.22 | Leaderboards and compact amounts: compact amount formatting, a leaderboard fed after commit with standard placeholders, and weighted random selection with world-name matching | TFY-156, TFY-282, TFY-182 |
 | 0.4.23 | Menu unregister and write queue depth: `Menus.unregister`, which takes a menu out and closes its open sessions, and `Storage.queuedWrites` with its diagnostics line | TFY-328, TFY-329 |
-| Post-0.4 Candidates | Decisions for 1.0 planning, and gap items no plugin runs yet | TFY-145, TFY-146, TFY-151 to TFY-154, TFY-157 to TFY-166, TFY-180, TFY-181, TFY-183, TFY-185, TFY-186, TFY-188, TFY-283 |
+| 0.4.24 | Region lookup status: `RegionProvider.lookup` with `RegionLookup`, which tells a failed region lookup from an empty one, and the rulings on what a patch may add and on the patch promise in the docs | TFY-344, TFY-339 (decision), TFY-262 (decision), TFY-326 (owner step) |
+| 0.4.25 | WorldGuard PvP flags: a WorldGuard PvP and state flag query | TFY-336 |
+| 0.4.26 | Ordered shutdown and expiring counters: a close stack for ordered enable and disable, and a keyed counter that runs out | TFY-158, TFY-343 |
+| 0.4.27 | Team relations: a relation provider with a scoreboard team source and a combiner | TFY-337 |
+| 0.4.28 | Station guards: `RecipeGuard` over the anvil, grindstone, enchanting table and item use | TFY-335 |
+| 0.4.29 | Player facing helpers: `Messages` and `CommandHelpers` additions, and the answer that there is no taffy-command module | TFY-159, TFY-330, TFY-146 (decision), TFY-346 |
+| 0.4.30 | Last known good folder entries: `YamlFolder` keeps the last good copy of an entry that fails to load | TFY-164 |
+| 0.4.31 | Test items with data: `taffy-test` items with a writable data container and recorded item meta | TFY-188 |
+| 0.4.32 | Shared release workflow and license files: a reusable release workflow and the license file fix in the conventions | TFY-163, TFY-247 |
+| 0.4.33 | Plugin build checks: warn-only checks of `paper-plugin.yml` in the conventions | TFY-162, TFY-255 |
+| 0.4.34 | Number formulas: the `taffy-expression` module, compile once and evaluate | TFY-338 |
+| 0.5.0, minor | Removals and batched breaks: the removal of the deprecated elements, the break options whose break is wanted, the failed-lookup denial key, and the 1.0.0 exit criteria | TFY-347, TFY-348, TFY-349 (decision), TFY-145 (decision), TFY-230 to TFY-233, TFY-236 to TFY-238, TFY-240, TFY-244, TFY-249, TFY-254, TFY-261, TFY-271, TFY-283 |
+| 0.5.1 | Keyed storage writes: ordered writes per key, and an opt-in bound on queued writes | TFY-334, TFY-287 |
+| 0.5.2 | Persistent cooldowns: cooldowns stored through `taffy-storage` | TFY-180 |
+| 0.5.3 | Self cancelling tasks and leaderboard loading | TFY-333, TFY-332 |
+| 0.5.4 | Condition trees: all, any, not and at_least over pass, fail and unavailable | TFY-341 |
+| 0.5.5 | Condition trees from config: the `taffy-config` reader of a condition tree | TFY-350 |
+| 0.5.6 | ComfiConf apply checks: checks before a ComfiConf edit is applied | TFY-331, TFY-241 |
+| Post-0.5 Candidates | Cards with no consumer yet, cards that wait on something outside Taffy, and the later parts of split cards | TFY-151 to TFY-154, TFY-157, TFY-160, TFY-161, TFY-165, TFY-181, TFY-183, TFY-185, TFY-186, TFY-218, TFY-227, TFY-228, TFY-234, TFY-239, TFY-248, TFY-258, TFY-288, TFY-294, TFY-340, TFY-342, TFY-345, TFY-351 to TFY-355 |
 
 ### How each release runs
 
@@ -338,9 +361,9 @@ The gate covers a plugin jar that carries Taffy at runtime. A test-scope depende
 concept that never reaches a production server are outside it.
 
 - 0.1.1 to 0.4.2 are published from `v` tags by `release.yml`, and every card in their cycles is Released.
-- No bug or security card is open outside Post-0.4 Candidates. Every triage card is closed, and no security,
+- No bug or security card is open outside Post-0.5 Candidates. Every triage card is closed, and no security,
   item-loss, money or data finding is carded past the gate release.
-- No breaking change is waiting, so every later release is a patch.
+- No breaking change is waiting outside the 0.5.0 cycle, so every release before 0.5.0 is a patch.
 - CI is green on the gate tag: the unit tests, the MySQL 8.4, MariaDB 11.4 and PostgreSQL 17 suites and `sslTest`,
   `ConventionPluginsTest`, `PublicApiRulesTest` in every module, the coverage gate and javadoc with doclint. The
   upgrade tests from a 0.1.0 database and `config.yml` (TFY-100) pass on the gate jars, and every bug card closed
@@ -385,9 +408,11 @@ stay in ProVouchers.
 ### Decisions
 
 Open decision cards: TFY-147 (which plugin jars run the live checks, 0.2.3), the backlog cards TFY-218, TFY-228,
-TFY-230 to TFY-234, TFY-236 to TFY-239, TFY-244, TFY-249, TFY-254, TFY-258, TFY-261 and TFY-262 from the gate runs,
-of which TFY-230 to TFY-233, TFY-236 to TFY-238, TFY-244, TFY-254 and TFY-261 have an option that waits for 0.5.0, and TFY-145 and TFY-146
-(cross-server coordination and a command module, at 1.0 planning). Each carries a suggested answer. Of the board
+TFY-230 to TFY-234, TFY-236 to TFY-239, TFY-244, TFY-249, TFY-254, TFY-258 and TFY-261 from the gate runs,
+of which TFY-230 to TFY-233, TFY-236 to TFY-238, TFY-244, TFY-249, TFY-254 and TFY-261 have an option that waits for 0.5.0,
+TFY-339 and TFY-262 (the patch rulings, answered in 0.4.24), TFY-271 and TFY-349 (the 1.0.0 exit criteria) in
+0.5.0, TFY-340 (later taffy-expression additions, in Post-0.5 Candidates), and TFY-145 and TFY-146
+(cross-server coordination, answered in 0.5.0, and a command module, answered in 0.4.29). Each carries a suggested answer. Of the board
 moves proposed in Taffy Gaps for ProVouchers, none that waits on TFY-96 or TFY-207 applies: TFY-35, TFY-104,
 TFY-105, TFY-128 and the 0.4.12 to 0.4.15 cards keep their releases under the TFY-96 answer, and TFY-102, TFY-147,
 TFY-26, TFY-28, the 0.2.1 metrics cards, TFY-99 and TFY-85 keep theirs under the TFY-207 answer. The moves that
@@ -463,7 +488,7 @@ A `v*` tag publishes everything, runtime modules included. These are permanent s
 | Plugin ids | `so.alaz.taffy.settings`, `so.alaz.taffy.repositories`, `so.alaz.taffy.java`, `so.alaz.taffy.coverage`, `so.alaz.taffy.paper-api`, `so.alaz.taffy.library`, `so.alaz.taffy.paper-plugin` |
 | Version model | One version for the plugins, the catalog and the runtime modules. The catalog has a `taffy` version and one library per module: `alaz.taffy.platform`, `alaz.taffy.test`, `alaz.taffy.config`, `alaz.taffy.storage`, `alaz.taffy.hooks`, `alaz.taffy.gui`, `alaz.taffy.metrics`, `alaz.taffy.comficonf`. |
 | Version numbers | Semantic Versioning from `0.1.0`. Before `1.0.0`, a breaking change raises the minor version and an addition or a fix raises the patch version; from `1.0.0`, a breaking change raises the major version, an addition the minor version and a fix the patch version. A breaking change removes or changes, incompatibly, a public type or member, a plugin id, a catalog alias or documented behaviour. |
-| Patches | A patch adds catalog entries and repositories only for a new integration, each repository filtered to that integration's group, and changes no existing version except FastStats, bStats and a library whose new version fixes a security issue. It changes a convention only to fix a defect in it, listed under Fixed, and never the paper-api pin or the oldest supported server. Each release names the FastStats and bStats versions it was tested with, and a plugin that declares others runs an untested pairing. Once 0.5.0 exists, security, item-loss, money and data fixes are backported to the last 0.4.x line while a plugin in production runs it. |
+| Patches | A patch adds catalog entries and repositories only for a new integration, each repository filtered to that integration's group, or for a new module, which is opt-in and adds its name to the version model and its `alaz.taffy.<name>` library to the catalog (TFY-339). It changes no existing version except FastStats, bStats and a library whose new version fixes a security issue. It changes a convention only to fix a defect in it, listed under Fixed, which can stop a build that was already wrong, as 0.4.1 and 0.4.2 do, and it can add a runtime check that refuses a plugin jar that was already wrong, as 0.4.1 adds `Relocation.check()`; it can add a convention check that only warns and a convention setting that changes nothing until a build sets it, as 0.4.5 adds `paperPlugin.generateLoader`. It never changes the paper-api pin or the oldest supported server. The promise covers `taffy-test` as it covers the runtime modules. Each release names the FastStats and bStats versions it was tested with, and a plugin that declares others runs an untested pairing. Once 0.5.0 exists, security, item-loss, money and data fixes are backported to the last 0.4.x line while a plugin in production runs it. |
 | Removals | A public element is marked `@Deprecated(forRemoval = true)`, with Javadoc naming its replacement and a `### Deprecated` entry in the changelog, in a release before the one that removes it. |
 | Snapshots | `main` carries the next version with `-SNAPSHOT`, and every push to `main` that passes CI publishes it to `repo.alaz.so/snapshots`. A release commit drops the suffix and is tagged `v<version>`, which publishes to `repo.alaz.so/releases`; the commit after it sets the next `-SNAPSHOT`. |
 | Repository name | `taffy`, at `github.com/alazso/taffy` |

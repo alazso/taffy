@@ -275,6 +275,132 @@ final class WorldGuardRegionsTest {
     }
 
     @Test
+    void aLookupWhileWorldGuardIsDisabledIsUnavailableWithoutALookup() {
+        when(plugin.isEnabled()).thenReturn(false);
+
+        assertThat(regions().lookup(location)).isEqualTo(RegionLookup.unavailable());
+        verifyNoInteractions(managers, vectors);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aLookupOfALocationWithoutAWorldIsAvailableWithNoIds() {
+        assertThat(regions().lookup(new Location(null, 0, 64, 0))).isEqualTo(RegionLookup.available(List.of()));
+        verifyNoInteractions(managers, vectors);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aLookupOfALocationWhoseWorldUnloadedIsAvailableWithNoIds() {
+        Location stale = mock(Location.class);
+        when(stale.getWorld()).thenThrow(new IllegalArgumentException("World unloaded"));
+
+        assertThat(regions().lookup(stale)).isEqualTo(RegionLookup.available(List.of()));
+        loaded.remove(world);
+        assertThat(regions().lookup(location)).isEqualTo(RegionLookup.available(List.of()));
+        verifyNoInteractions(managers, vectors);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aLookupInAWorldWithoutARegionManagerIsAvailableWithNoIds() {
+        when(managers.apply(world)).thenReturn(null);
+
+        assertThat(regions().lookup(location)).isEqualTo(RegionLookup.available(List.of()));
+        verifyNoInteractions(vectors);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aLookupThatFindsRegionsIsAvailableWithTheirIdsInWorldGuardsOrder() {
+        Set<ProtectedRegion> covering = new LinkedHashSet<>(List.of(region("Spawn"), region("__global__")));
+        when(applicable.getRegions()).thenReturn(covering);
+
+        RegionLookup found = regions().lookup(location);
+
+        assertThat(found.status()).isEqualTo(RegionLookup.Status.AVAILABLE);
+        assertThat(found.ids()).containsExactly("Spawn", "__global__");
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aLookupThatThrowsFailsAndIsLoggedAndReported() {
+        IllegalStateException broken = new IllegalStateException("index rebuilding");
+        when(manager.getApplicableRegions(ArgumentMatchers.<BlockVector3>any())).thenThrow(broken);
+
+        assertThat(regions().lookup(location)).isEqualTo(RegionLookup.failed());
+        assertThat(reported).containsExactly("hook.worldguard");
+        assertThat(failures).containsExactly(broken);
+        assertThat(logged.lines()).containsExactly("WARNING WorldGuard could not look up the regions at a location"
+            + " (java.lang.IllegalStateException: index rebuilding).");
+    }
+
+    @Test
+    void aLookupWhoseWorldLookupThrowsFailsAndIsReported() {
+        ConcurrentModificationException racing = new ConcurrentModificationException();
+        doThrow(racing).when(server).getWorld(any(UUID.class));
+
+        assertThat(regions().lookup(location)).isEqualTo(RegionLookup.failed());
+        verifyNoInteractions(managers, vectors);
+        assertThat(failures).containsExactly(racing);
+    }
+
+    @Test
+    void aLinkageErrorInALookupFails() {
+        when(managers.apply(world)).thenThrow(new NoClassDefFoundError("com/sk89q/worldguard/WorldGuard"));
+
+        assertThat(regions().lookup(location)).isEqualTo(RegionLookup.failed());
+        assertThat(reported).containsExactly("hook.worldguard");
+    }
+
+    @Test
+    void anErrorOtherThanALinkageErrorInALookupIsRethrownAndNotReported() {
+        when(managers.apply(world)).thenThrow(new OutOfMemoryError("heap"));
+        WorldGuardRegions regions = regions();
+
+        assertThatThrownBy(() -> regions.lookup(location)).isInstanceOf(OutOfMemoryError.class);
+        assertThat(reported).isEmpty();
+        assertThat(logged.lines()).isEmpty();
+    }
+
+    @Test
+    void aLookupOfANullLocationThrowsWithoutAReport() {
+        WorldGuardRegions regions = regions();
+
+        assertThatThrownBy(() -> regions.lookup(null))
+            .isInstanceOf(NullPointerException.class)
+            .hasMessage("location");
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aProviderWithoutALookupAnswersFromAvailabilityAndItsIdsAndNeverFails() {
+        boolean[] enabled = {false};
+        List<Location> asked = new ArrayList<>();
+        RegionProvider idsOnly = new RegionProvider() {
+            @Override
+            public boolean available() {
+                return enabled[0];
+            }
+
+            @Override
+            public List<String> regionsAt(Location at) {
+                asked.add(at);
+                return List.of("spawn");
+            }
+        };
+
+        assertThat(idsOnly.lookup(location)).isEqualTo(RegionLookup.unavailable());
+        assertThat(asked).isEmpty();
+        enabled[0] = true;
+        assertThat(idsOnly.lookup(location)).isEqualTo(RegionLookup.available(List.of("spawn")));
+        assertThat(asked).containsExactly(location);
+        assertThatThrownBy(() -> idsOnly.lookup(null))
+            .isInstanceOf(NullPointerException.class)
+            .hasMessage("location");
+    }
+
+    @Test
     void aPlayerWorldGuardRefusesMayNotBuild() {
         assertThat(regions().canBuild(player, location)).isFalse();
         verify(bypasses).test(player, world);

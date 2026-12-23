@@ -71,10 +71,37 @@ public interface RegionProvider {
      * @param location the location to look up
      * @return the region ids in an unmodifiable list, empty when the region plugin is not available, the location has
      *     no world or its world has unloaded, the region plugin keeps no regions for that world, or the lookup fails;
-     *     only a failed lookup is logged and reported
+     *     only a failed lookup is logged and reported, and {@link #lookup(Location)} tells a failed lookup and a
+     *     region plugin that is not available apart from the other cases
      * @throws NullPointerException if {@code location} is {@code null}
      */
     List<String> regionsAt(Location location);
+
+    /**
+     * The regions at a location, with whether the region plugin answered, so that a failed lookup is told apart from
+     * a location no region covers. The ids are the ones {@link #regionsAt(Location)} gives, and the call may run on
+     * any thread, as that one may. The WorldGuard provider answers {@link RegionLookup.Status#UNAVAILABLE} while
+     * WorldGuard is not enabled, {@link RegionLookup.Status#FAILED} when the lookup throws, which is logged and
+     * reported as a failed {@link #regionsAt(Location)} is, and {@link RegionLookup.Status#AVAILABLE} otherwise,
+     * also when the location has no world or its world has unloaded and when WorldGuard keeps no regions for that
+     * world. An {@link Error} other than a {@link LinkageError} propagates.
+     *
+     * <p>A provider that does not override this method answers {@link RegionLookup.Status#UNAVAILABLE} when
+     * {@link #available()} is {@code false}, and otherwise {@link RegionLookup.Status#AVAILABLE} with the ids of
+     * {@link #regionsAt(Location)}, so it never answers {@link RegionLookup.Status#FAILED}.
+     *
+     * @param location the location to look up
+     * @return what the lookup found
+     * @throws NullPointerException if {@code location} is {@code null}
+     * @since 0.4.24
+     */
+    default RegionLookup lookup(Location location) {
+        Objects.requireNonNull(location, "location");
+        if (!available()) {
+            return RegionLookup.unavailable();
+        }
+        return RegionLookup.available(regionsAt(location));
+    }
 
     /**
      * Whether the region plugin lets a player build at a location. The WorldGuard provider answers {@code true} for a
