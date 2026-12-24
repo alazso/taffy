@@ -1,5 +1,9 @@
 package so.alaz.taffy.platform;
 
+import com.mojang.brigadier.Command;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -11,6 +15,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -50,6 +55,54 @@ final class CommandHelpersTest {
         assertThat(reload.test(source)).isFalse();
         assertThatThrownBy(() -> CommandHelpers.permission(null))
             .isExactlyInstanceOf(NullPointerException.class).hasMessage("node");
+    }
+
+    @Test
+    void playerOnlyPassesWhenTheExecutorOfTheSourceIsAPlayer() {
+        CommandSourceStack asPlayer = mock(CommandSourceStack.class);
+        when(asPlayer.getSender()).thenReturn(mock(CommandSender.class));
+        when(asPlayer.getExecutor()).thenReturn(mock(Player.class));
+        CommandSourceStack asEntity = mock(CommandSourceStack.class);
+        when(asEntity.getSender()).thenReturn(mock(Player.class));
+        when(asEntity.getExecutor()).thenReturn(mock(Entity.class));
+        CommandSourceStack noExecutor = mock(CommandSourceStack.class);
+        when(noExecutor.getSender()).thenReturn(mock(Player.class));
+        Predicate<CommandSourceStack> playerOnly = CommandHelpers.playerOnly();
+
+        assertThat(playerOnly.test(asPlayer)).isTrue();
+        assertThat(playerOnly.test(asEntity)).isFalse();
+        assertThat(playerOnly.test(noExecutor)).isFalse();
+        assertThat(CommandHelpers.playerOnly()).isSameAs(playerOnly);
+    }
+
+    @Test
+    void playerOnlyIsCheckedWhileParsingAgainstTheSourceThatTypedTheCommand() throws CommandSyntaxException {
+        CommandSourceStack typedByPlayer = mock(CommandSourceStack.class);
+        when(typedByPlayer.getExecutor()).thenReturn(mock(Player.class));
+        CommandSourceStack typedByConsole = mock(CommandSourceStack.class);
+        CommandSourceStack asZombie = mock(CommandSourceStack.class);
+        when(asZombie.getExecutor()).thenReturn(mock(Entity.class));
+        CommandSourceStack asPlayer = mock(CommandSourceStack.class);
+        when(asPlayer.getExecutor()).thenReturn(mock(Player.class));
+        List<CommandSourceStack> ran = new ArrayList<>();
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal("claim")
+            .requires(CommandHelpers.playerOnly())
+            .executes(context -> {
+                ran.add(context.getSource());
+                return Command.SINGLE_SUCCESS;
+            }));
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal("aszombie")
+            .redirect(dispatcher.getRoot(), context -> asZombie));
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal("asplayer")
+            .redirect(dispatcher.getRoot(), context -> asPlayer));
+
+        dispatcher.execute("aszombie claim", typedByPlayer);
+
+        assertThat(ran).containsExactly(asZombie);
+        assertThatThrownBy(() -> dispatcher.execute("asplayer claim", typedByConsole))
+            .isInstanceOf(CommandSyntaxException.class);
+        assertThat(ran).containsExactly(asZombie);
     }
 
     @Test

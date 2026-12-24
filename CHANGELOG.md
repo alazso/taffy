@@ -3,6 +3,21 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.29] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-platform`: `DurationFormat` writes a duration for a player, such as the time left on a cooldown, in a
+  clock style (`1:02:03`), a compact style (`1h 2m 3s`) or a full style (`1 hour 2 minutes 3 seconds`) with words
+  the plugin gives per language, `DurationFormat.ENGLISH` holding the English ones. A duration is rounded up to a
+  whole second, so a cooldown that has not run out never shows zero. `tag` offers it to a template, where
+  `<cooldown:clock>`, `<cooldown:compact>` or `<cooldown:full>` picks the style and `<cooldown>` is the compact one.
+- `taffy-platform`: `Messages.showBossBar` shows a player a new boss bar named by a message, with the progress,
+  color and overlay given, and returns the bar for the plugin to change and hide.
+- `taffy-platform`: `CommandHelpers.playerOnly()`, the check for `requires` of a Brigadier node that passes when a
+  player typed the command. Brigadier runs the check while it parses, so `/execute as` does not change its answer.
+
 ## [0.4.28] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.

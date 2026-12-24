@@ -1,5 +1,6 @@
 package so.alaz.taffy.platform;
 
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -1384,6 +1385,53 @@ final class MessagesTest {
         assertThat(first.times()).isEqualTo(times);
         assertThat(shown.getAllValues().getLast().subtitle()).isEqualTo(Component.empty());
         verify(player, never()).sendMessage(any(Component.class));
+    }
+
+    @Test
+    void aBossBarIsShownByKeyAndReturnedToThePlugin() {
+        Messages messages = Messages.load(folder, supplier("""
+            prefix: "[P] "
+            boss: "<prefix>Wave <n> %rank%"
+            quiet: ""
+            """), log.logger);
+        Text text = new Text(log.logger, pass, null);
+        Player player = viewer(Locale.ENGLISH);
+
+        BossBar bar = messages.showBossBar(
+            text, player, "boss", 0.25f, BossBar.Color.RED, BossBar.Overlay.NOTCHED_10, Placeholder.unparsed("n", "3"));
+        BossBar quiet = messages.showBossBar(text, player, "quiet", 1f, BossBar.Color.BLUE, BossBar.Overlay.PROGRESS);
+        BossBar missing = messages.showBossBar(text, player, "gone", 0f, BossBar.Color.BLUE, BossBar.Overlay.PROGRESS);
+
+        assertThat(plain(bar.name())).isEqualTo("[P] Wave 3 VIP");
+        assertThat(bar.progress()).isEqualTo(0.25f);
+        assertThat(bar.color()).isEqualTo(BossBar.Color.RED);
+        assertThat(bar.overlay()).isEqualTo(BossBar.Overlay.NOTCHED_10);
+        assertThat(quiet.name()).isEqualTo(Component.empty());
+        assertThat(quiet.progress()).isEqualTo(1f);
+        assertThat(plain(missing.name())).isEqualTo("missing:gone");
+        verify(player).showBossBar(bar);
+        verify(player, never()).showBossBar(quiet);
+        verify(player).showBossBar(missing);
+        verify(player, never()).sendMessage(any(Component.class));
+    }
+
+    @Test
+    void aBossBarRefusesAProgressOutsideZeroToOneAndANullColorOrOverlay() {
+        Messages messages = Messages.load(folder, supplier("boss: Wave"), log.logger);
+        Text text = new Text(log.logger, null, null);
+        Player player = viewer(Locale.ENGLISH);
+
+        for (float progress : new float[] {-0.01f, 1.01f, Float.NaN, Float.POSITIVE_INFINITY}) {
+            assertThatThrownBy(() -> messages.showBossBar(
+                text, player, "boss", progress, BossBar.Color.RED, BossBar.Overlay.PROGRESS))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("progress must be from 0 to 1, not " + progress);
+        }
+        assertThatThrownBy(() -> messages.showBossBar(text, player, "boss", 0.5f, null, BossBar.Overlay.PROGRESS))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("color");
+        assertThatThrownBy(() -> messages.showBossBar(text, player, "boss", 0.5f, BossBar.Color.RED, null))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("overlay");
+        verify(player, never()).showBossBar(any(BossBar.class));
     }
 
     @Test

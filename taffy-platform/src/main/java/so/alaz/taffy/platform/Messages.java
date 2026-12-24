@@ -1,5 +1,6 @@
 package so.alaz.taffy.platform;
 
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -48,6 +49,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1389,6 +1391,47 @@ public final class Messages {
             ticks(chain, key + ".fadeOut", Title.DEFAULT_TIMES.fadeOut()));
         String subtitle = key + ".subtitle";
         showTitle(text, player, key + ".title", lookup(chain, subtitle) == null ? null : subtitle, times, values);
+    }
+
+    /**
+     * Renders the message for {@code key} as {@link #render(Text, Player, String, TagResolver...)} does, with
+     * {@code player} as the viewer, and shows it to that player as the name of a new boss bar with the progress,
+     * the color and the overlay given. An empty message, as {@link #send} describes it, gives a bar that is not
+     * shown, so the plugin can change and hide it as any other. The prefix of {@link #withChatPrefix} is not
+     * added. Belongs on the thread that owns the player.
+     *
+     * <p>The bar is the plugin's: {@code Messages} keeps no reference to it, and neither hides it nor changes it.
+     * The plugin changes its progress through {@link BossBar#progress(float)}, its name in the player's language
+     * through {@link BossBar#name(Component)} with a new render of a key for the same player, and hides it through
+     * {@link Player#hideBossBar(BossBar)}, also when the player leaves.
+     *
+     * @return the bar, shown to the player unless the message is empty
+     * @throws IllegalArgumentException if {@code progress} is not a number from 0 to 1
+     * @throws NullPointerException if the color or the overlay is null
+     * @since 0.4.29
+     */
+    public BossBar showBossBar(
+        Text text,
+        Player player,
+        String key,
+        float progress,
+        BossBar.Color color,
+        BossBar.Overlay overlay,
+        TagResolver... values
+    ) {
+        if (!(progress >= BossBar.MIN_PROGRESS && progress <= BossBar.MAX_PROGRESS)) {
+            throw new IllegalArgumentException("progress must be from 0 to 1, not " + progress);
+        }
+        Objects.requireNonNull(color, "color");
+        Objects.requireNonNull(overlay, "overlay");
+        List<Map<String, List<String>>> chain = resolutionChain(locale(player));
+        String template = template(chain, key);
+        Component name = template.isEmpty() ? Component.empty() : render(text, player, chain, template, values);
+        BossBar bar = BossBar.bossBar(name, progress, color, overlay);
+        if (!template.isEmpty()) {
+            player.showBossBar(bar);
+        }
+        return bar;
     }
 
     private static Duration ticks(List<Map<String, List<String>>> chain, String key, Duration absent) {

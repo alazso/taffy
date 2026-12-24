@@ -19,10 +19,11 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * The pieces a plugin's commands repeat: the permission check of a Brigadier node, the candidates that start
- * with what was typed, and the player a typed name or UUID stands for.
+ * The pieces a plugin's commands repeat: the permission and player checks of a Brigadier node, the candidates
+ * that start with what was typed, and the player a typed name or UUID stands for.
  *
- * <p>{@link #permission} and {@link #suggest} serve a command registered through Paper's Brigadier command API.
+ * <p>{@link #permission}, {@link #playerOnly} and {@link #suggest} serve a command registered through Paper's
+ * Brigadier command API.
  * {@link #matching} takes and returns plain text, so it also serves the tab completion of a Bukkit command, and
  * {@link #target} serves either.
  *
@@ -33,6 +34,8 @@ public final class CommandHelpers {
 
     private static final Pattern UUID_TEXT = Pattern.compile(
         "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+    private static final Predicate<CommandSourceStack> PLAYER_ONLY = source -> source.getExecutor() instanceof Player;
 
     private CommandHelpers() {
     }
@@ -47,6 +50,27 @@ public final class CommandHelpers {
     public static Predicate<CommandSourceStack> permission(String node) {
         Objects.requireNonNull(node, "node");
         return source -> source.getSender().hasPermission(node);
+    }
+
+    /**
+     * The check for {@code requires} of a Brigadier node that only a player runs: whether the executor of the
+     * source, {@link CommandSourceStack#getExecutor()}, is a {@link Player}. A source with no executor, such as
+     * the console's, fails.
+     *
+     * <p>Brigadier checks {@code requires} while it parses the command, against the source of the one who typed
+     * it, and {@code /execute as} changes the source only when the command runs. So the check reads the executor
+     * of the typed source: the console fails also through {@code /execute as} a player, and a player passes also
+     * through {@code /execute as} another entity. A command body that needs the player checks
+     * {@code getExecutor() instanceof Player} itself rather than cast on the strength of this check.
+     *
+     * <p>A node that fails the check is left out of the sender's command tree and suggestions, and a sender who
+     * types it gets the server's unknown command error, not a message of the plugin's own: a plugin that answers
+     * with a line of its own checks the executor in the command's body instead.
+     *
+     * @since 0.4.29
+     */
+    public static Predicate<CommandSourceStack> playerOnly() {
+        return PLAYER_ONLY;
     }
 
     /**
