@@ -3,6 +3,8 @@ package so.alaz.taffy.hooks;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldguard.LocalPlayer;
+import com.sk89q.worldguard.config.ConfigurationManager;
+import com.sk89q.worldguard.config.WorldConfiguration;
 import com.sk89q.worldguard.internal.platform.WorldGuardPlatform;
 import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.flags.StateFlag;
@@ -24,6 +26,7 @@ import org.mockito.ArgumentMatchers;
 import so.alaz.taffy.platform.ErrorReports;
 import so.alaz.taffy.test.CapturedLog;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
 import java.util.HashSet;
@@ -58,6 +61,8 @@ final class WorldGuardRegionsTest {
     @SuppressWarnings("unchecked")
     private final Function<Location, BlockVector3> vectors = mock(Function.class);
     @SuppressWarnings("unchecked")
+    private final BiPredicate<Player, World> unguarded = mock(BiPredicate.class);
+    @SuppressWarnings("unchecked")
     private final BiPredicate<Player, World> bypasses = mock(BiPredicate.class);
     @SuppressWarnings("unchecked")
     private final BiPredicate<Player, Location> builds = mock(BiPredicate.class);
@@ -89,7 +94,8 @@ final class WorldGuardRegionsTest {
     }
 
     private WorldGuardRegions regions() {
-        return new WorldGuardRegions(plugin, logged.logger, errors, managers, vectors, bypasses, builds);
+        return new WorldGuardRegions(plugin, logged.logger, errors, managers, vectors, unguarded, bypasses,
+            builds);
     }
 
     private static ProtectedRegion region(String id) {
@@ -403,6 +409,7 @@ final class WorldGuardRegionsTest {
     @Test
     void aPlayerWorldGuardRefusesMayNotBuild() {
         assertThat(regions().canBuild(player, location)).isFalse();
+        verify(unguarded).test(player, world);
         verify(bypasses).test(player, world);
         verify(builds).test(player, location);
         assertThat(reported).isEmpty();
@@ -414,6 +421,16 @@ final class WorldGuardRegionsTest {
         when(builds.test(player, location)).thenReturn(true);
 
         assertThat(regions().canBuild(player, location)).isTrue();
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aPlayerMayBuildWithoutTheBypassOrARegionQueryWhereWorldGuardDoesNotGuard() {
+        when(unguarded.test(player, world)).thenReturn(true);
+
+        assertThat(regions().canBuild(player, location)).isTrue();
+        verify(unguarded).test(player, world);
+        verifyNoInteractions(bypasses, builds);
         assertThat(reported).isEmpty();
     }
 
@@ -431,14 +448,14 @@ final class WorldGuardRegionsTest {
         when(plugin.isEnabled()).thenReturn(false);
 
         assertThat(regions().canBuild(player, location)).isTrue();
-        verifyNoInteractions(bypasses, builds);
+        verifyNoInteractions(unguarded, bypasses, builds);
         assertThat(reported).isEmpty();
     }
 
     @Test
     void aLocationWithoutAWorldLetsAPlayerBuildWithoutACheck() {
         assertThat(regions().canBuild(player, new Location(null, 0, 64, 0))).isTrue();
-        verifyNoInteractions(bypasses, builds);
+        verifyNoInteractions(unguarded, bypasses, builds);
         assertThat(reported).isEmpty();
     }
 
@@ -448,7 +465,7 @@ final class WorldGuardRegionsTest {
         when(stale.getWorld()).thenThrow(new IllegalArgumentException("World unloaded"));
 
         assertThat(regions().canBuild(player, stale)).isTrue();
-        verifyNoInteractions(bypasses, builds);
+        verifyNoInteractions(unguarded, bypasses, builds);
         assertThat(reported).isEmpty();
     }
 
@@ -457,7 +474,7 @@ final class WorldGuardRegionsTest {
         loaded.remove(world);
 
         assertThat(regions().canBuild(player, location)).isTrue();
-        verifyNoInteractions(bypasses, builds);
+        verifyNoInteractions(unguarded, bypasses, builds);
         assertThat(reported).isEmpty();
     }
 
@@ -466,6 +483,7 @@ final class WorldGuardRegionsTest {
         World again = reloaded();
 
         assertThat(regions().canBuild(player, location)).isFalse();
+        verify(unguarded).test(player, again);
         verify(bypasses).test(player, again);
         verify(builds).test(ArgumentMatchers.eq(player), ArgumentMatchers.argThat(at -> at.getWorld() == again
             && at.getX() == 10.5 && at.getY() == 64 && at.getZ() == -3.2));
@@ -480,7 +498,7 @@ final class WorldGuardRegionsTest {
         doThrow(racing).when(server).getWorld(any(UUID.class));
 
         assertThat(regions().canBuild(player, location)).isTrue();
-        verifyNoInteractions(bypasses, builds);
+        verifyNoInteractions(unguarded, bypasses, builds);
         assertThat(reported).containsExactly("hook.worldguard");
         assertThat(failures).containsExactly(racing);
     }
@@ -495,7 +513,7 @@ final class WorldGuardRegionsTest {
         assertThatThrownBy(() -> regions.canBuild(player, null))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("location");
-        verifyNoInteractions(bypasses, builds);
+        verifyNoInteractions(unguarded, bypasses, builds);
         assertThat(reported).isEmpty();
     }
 
@@ -585,6 +603,18 @@ final class WorldGuardRegionsTest {
             StateFlag[].class);
         ApiLink.staticMethod(BukkitAdapter.class, "adapt", position, Location.class);
         ApiLink.staticMethod(BukkitAdapter.class, "adapt", weWorld, World.class);
+        ApiLink.instanceMethod(WorldGuardPlatform.class, "getGlobalStateManager", ConfigurationManager.class);
+        ApiLink.instanceMethod(ConfigurationManager.class, "get", WorldConfiguration.class, weWorld);
+        assertThat(field("useRegions").getType()).isEqualTo(boolean.class);
+        assertThat(field("fakePlayerBuildOverride").getType()).isEqualTo(boolean.class);
+    }
+
+    private static Field field(String name) {
+        try {
+            return WorldConfiguration.class.getField(name);
+        } catch (NoSuchFieldException ex) {
+            throw new AssertionError("WorldConfiguration has no field " + name, ex);
+        }
     }
 
     @Test

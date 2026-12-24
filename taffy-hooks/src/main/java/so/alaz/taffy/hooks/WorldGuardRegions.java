@@ -4,6 +4,8 @@ import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldguard.WorldGuard;
 import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
+import com.sk89q.worldguard.bukkit.util.InteropUtils;
+import com.sk89q.worldguard.config.WorldConfiguration;
 import com.sk89q.worldguard.internal.platform.WorldGuardPlatform;
 import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.managers.RegionManager;
@@ -38,17 +40,22 @@ final class WorldGuardRegions implements RegionProvider {
     private final ErrorReports errors;
     private final Function<World, @Nullable RegionManager> managers;
     private final Function<Location, BlockVector3> vectors;
+    // Whether WorldGuard lets a player build in a world without a region query: its regions are turned off there, or
+    // it counts the player as a fake player while fake-player-build-override is on there.
+    private final BiPredicate<Player, World> unguarded;
     private final BiPredicate<Player, World> bypasses;
     private final BiPredicate<Player, Location> builds;
 
     WorldGuardRegions(Plugin worldGuard, Logger logger, ErrorReports errors,
                       Function<World, @Nullable RegionManager> managers, Function<Location, BlockVector3> vectors,
-                      BiPredicate<Player, World> bypasses, BiPredicate<Player, Location> builds) {
+                      BiPredicate<Player, World> unguarded, BiPredicate<Player, World> bypasses,
+                      BiPredicate<Player, Location> builds) {
         this.worldGuard = worldGuard;
         this.throwLog = new ThrowLog(logger);
         this.errors = errors;
         this.managers = managers;
         this.vectors = vectors;
+        this.unguarded = unguarded;
         this.bypasses = bypasses;
         this.builds = builds;
     }
@@ -66,6 +73,11 @@ final class WorldGuardRegions implements RegionProvider {
         return new WorldGuardRegions(plugin, logger, errors,
             world -> WorldGuard.getInstance().getPlatform().getRegionContainer().get(BukkitAdapter.adapt(world)),
             location -> BukkitAdapter.asBlockVector(location),
+            (player, world) -> {
+                WorldConfiguration config = WorldGuard.getInstance().getPlatform().getGlobalStateManager()
+                    .get(BukkitAdapter.adapt(world));
+                return !config.useRegions || config.fakePlayerBuildOverride && InteropUtils.isFakePlayer(player);
+            },
             (player, world) -> WorldGuard.getInstance().getPlatform().getSessionManager()
                 .hasBypass(WorldGuardPlugin.inst().wrapPlayer(player), BukkitAdapter.adapt(world)),
             (player, location) -> WorldGuard.getInstance().getPlatform().getRegionContainer().createQuery()
@@ -119,7 +131,8 @@ final class WorldGuardRegions implements RegionProvider {
             if (loaded == null) {
                 return true;
             }
-            return bypasses.test(player, loaded.getWorld()) || builds.test(player, loaded);
+            return unguarded.test(player, loaded.getWorld()) || bypasses.test(player, loaded.getWorld())
+                || builds.test(player, loaded);
         } catch (Exception | LinkageError ex) {
             throwLog.warn("build", "WorldGuard could not check whether a player may build at a location (" + ex
                 + ").", ex);

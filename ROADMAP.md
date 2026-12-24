@@ -306,7 +306,7 @@ It runs in four phases:
 | 0.4.21 | Item references and menu patterns: a guard that keeps a plugin's items out of vanilla recipes, one `ItemSource` for every item reference with vanilla `/give` syntax, slot pattern strings, and layout buttons that show a custom item, model or head | TFY-280, TFY-279, TFY-278, TFY-184 |
 | 0.4.22 | Leaderboards and compact amounts: compact amount formatting, a leaderboard fed after commit with standard placeholders, and weighted random selection with world-name matching | TFY-156, TFY-282, TFY-182 |
 | 0.4.23 | Menu unregister and write queue depth: `Menus.unregister`, which takes a menu out and closes its open sessions, and `Storage.queuedWrites` with its diagnostics line | TFY-328, TFY-329 |
-| 0.4.24 | Region lookup status: `RegionProvider.lookup` with `RegionLookup`, which tells a failed region lookup from an empty one, and the rulings on what a patch may add and on the patch promise in the docs | TFY-344, TFY-339 (decision), TFY-262 (decision), TFY-326 (owner step) |
+| 0.4.24 | Region lookup status: `RegionProvider.lookup` with `RegionLookup`, which tells a failed region lookup from an empty one, the rulings on what a patch may add and on the patch promise in the docs, and `canBuild` answering `true` where WorldGuard's regions are off and for a fake player | TFY-344, TFY-339 (decision), TFY-262 (decision), TFY-356 |
 | 0.4.25 | WorldGuard PvP flags: a WorldGuard PvP and state flag query | TFY-336 |
 | 0.4.26 | Ordered shutdown and expiring counters: a close stack for ordered enable and disable, and a keyed counter that runs out | TFY-158, TFY-343 |
 | 0.4.27 | Team relations: a relation provider with a scoreboard team source and a combiner | TFY-337 |
@@ -324,7 +324,7 @@ It runs in four phases:
 | 0.5.4 | Condition trees: all, any, not and at_least over pass, fail and unavailable | TFY-341 |
 | 0.5.5 | Condition trees from config: the `taffy-config` reader of a condition tree | TFY-350 |
 | 0.5.6 | ComfiConf apply checks: checks before a ComfiConf edit is applied | TFY-331, TFY-241 |
-| Post-0.5 Candidates | Cards with no consumer yet, cards that wait on something outside Taffy, and the later parts of split cards | TFY-151 to TFY-154, TFY-157, TFY-160, TFY-161, TFY-165, TFY-181, TFY-183, TFY-185, TFY-186, TFY-218, TFY-227, TFY-228, TFY-234, TFY-239, TFY-248, TFY-258, TFY-288, TFY-294, TFY-340, TFY-342, TFY-345, TFY-351 to TFY-355 |
+| Post-0.5 Candidates | Cards with no consumer yet, cards that wait on something outside Taffy, and the later parts of split cards | TFY-151 to TFY-154, TFY-157, TFY-160, TFY-161, TFY-165, TFY-181, TFY-183, TFY-185, TFY-186, TFY-218, TFY-227, TFY-228, TFY-234, TFY-239, TFY-248, TFY-258, TFY-288, TFY-294, TFY-326 (owner step), TFY-340, TFY-342, TFY-345, TFY-351 to TFY-355 |
 
 ### How each release runs
 

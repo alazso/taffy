@@ -107,7 +107,8 @@ public interface RegionProvider {
      * Whether the region plugin lets a player build at a location. The WorldGuard provider answers {@code true} for a
      * player WorldGuard's own listeners let through, which is one with the permission
      * {@code worldguard.region.bypass.<world>} for the location's world who has not turned the bypass off, and a
-     * player another plugin marked as an NPC while WorldGuard's {@code fake-player-build-override} is on. For every
+     * player WorldGuard counts as a fake player, such as one another plugin marked as an NPC, while WorldGuard's
+     * {@code fake-player-build-override} is on in that world. For every
      * other player it answers what WorldGuard's region query gives for the {@code build} flag at the location: the
      * regions covering it, their members and owners, their priorities and the global region. A world WorldGuard's
      * regions are turned off in answers {@code true}, and a world whose region data WorldGuard could not load answers

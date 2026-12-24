@@ -31,6 +31,13 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 a
   plugin jar that shades 0.33.0 beside this release still starts FastStats. `Metrics.fastStatsSdk()` reads the
   version of the FastStats it shades, `bukkit 0.33.1` with 0.33.1.
 
+### Fixed
+- `taffy-hooks`: `RegionProvider.canBuild` answers `true` in a world WorldGuard's regions are turned off in, as its
+  documentation states. It answered `false` there for a player without the bypass permission.
+- `taffy-hooks`: `RegionProvider.canBuild` answers `true` for a player WorldGuard counts as a fake player, such as
+  one another plugin marked as an NPC, while WorldGuard's `regions.fake-player-build-override` is on in that world,
+  as its documentation states. It asked WorldGuard's regions for that player.
+
 ## [0.4.23] - 2026-12-19
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.0 and bStats 3.2.1.
