@@ -43,11 +43,22 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 final class WorldGuardRegionsTest {
+
+    interface Calls {
+        StateFlag named(String name);
+
+        StateFlag pvp();
+
+        boolean build(Player subject, Location location, StateFlag flag);
+
+        StateFlag.State state(Location location, Player subject, StateFlag flag);
+    }
 
     private static final UUID WORLD_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
@@ -67,6 +78,9 @@ final class WorldGuardRegionsTest {
     @SuppressWarnings("unchecked")
     private final BiPredicate<Player, Location> builds = mock(BiPredicate.class);
     private final Player player = mock(Player.class);
+    private final Player victim = mock(Player.class);
+    private final Calls flags = mock(Calls.class);
+    private final StateFlag pvp = new StateFlag("pvp", false);
     private final Location location = new Location(world, 10.5, 64, -3.2);
     private final List<String> reported = new ArrayList<>();
     private final List<Throwable> failures = new ArrayList<>();
@@ -94,8 +108,8 @@ final class WorldGuardRegionsTest {
     }
 
     private WorldGuardRegions regions() {
-        return new WorldGuardRegions(plugin, logged.logger, errors, managers, vectors, unguarded, bypasses,
-            builds);
+        return new WorldGuardRegions(plugin, logged.logger, errors, managers, vectors, unguarded, bypasses, builds,
+            new WorldGuardRegions.FlagCalls(flags::named, flags::pvp, flags::build, flags::state));
     }
 
     private static ProtectedRegion region(String id) {
@@ -588,6 +602,351 @@ final class WorldGuardRegionsTest {
         assertThatThrownBy(() -> idsOnly.canBuild(player, null))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("location");
+    }
+
+    @Test
+    void aFlagWhileWorldGuardIsDisabledIsUnavailableWithoutAQuery() {
+        when(plugin.isEnabled()).thenReturn(false);
+        WorldGuardRegions regions = regions();
+
+        assertThat(regions.flag(location, "pvp")).isEqualTo(FlagState.UNAVAILABLE);
+        assertThat(regions.flag(player, location, "pvp")).isEqualTo(FlagState.UNAVAILABLE);
+        verifyNoInteractions(flags);
+    }
+
+    @Test
+    void aFlagWorldGuardDoesNotHoldIsUnknown() {
+        assertThat(regions().flag(location, "no-such-flag")).isEqualTo(FlagState.UNKNOWN_FLAG);
+        verify(flags).named("no-such-flag");
+        verify(flags, never()).state(any(), any(), any());
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aFlagNameIsLoweredWithoutTheServersLocale() {
+        StateFlag invincible = new StateFlag("invincible", false);
+        when(flags.named("invincible")).thenReturn(invincible);
+        when(flags.state(location, null, invincible)).thenReturn(StateFlag.State.ALLOW);
+
+        assertThat(regions().flag(location, "INVINCIBLE")).isEqualTo(FlagState.ALLOW);
+    }
+
+    @Test
+    void aFlagNameWorldGuardStoredInTheServersLocaleIsFoundAsGiven() {
+        StateFlag item = new StateFlag("allow-item-use", false);
+        when(flags.named("ALLOW-Item-Use")).thenReturn(item);
+        when(flags.state(location, null, item)).thenReturn(StateFlag.State.DENY);
+        WorldGuardRegions regions = regions();
+
+        assertThat(regions.flag(location, "ALLOW-Item-Use")).isEqualTo(FlagState.DENY);
+        verify(flags).named("allow-item-use");
+        assertThat(regions.flag(location, "missing")).isEqualTo(FlagState.UNKNOWN_FLAG);
+        verify(flags, times(1)).named("missing");
+    }
+
+    @Test
+    void aFlagWhoseDefaultComesFromMembershipIsNotRead() {
+        StateFlag build = new StateFlag("build", true) {
+            @Override
+            public boolean usesMembershipAsDefault() {
+                return true;
+            }
+        };
+        when(flags.named("build")).thenReturn(build);
+
+        assertThat(regions().flag(location, "build")).isEqualTo(FlagState.UNKNOWN_FLAG);
+        assertThat(regions().flag(player, location, "build")).isEqualTo(FlagState.UNKNOWN_FLAG);
+        verify(flags, never()).state(any(), any(), any());
+    }
+
+    @Test
+    void aFlagGivesTheStateWorldGuardsQueryGivesForAPlayerWhoIsAMemberOfNoRegion() {
+        when(flags.named("pvp")).thenReturn(pvp);
+        WorldGuardRegions regions = regions();
+
+        when(flags.state(location, null, pvp)).thenReturn(StateFlag.State.ALLOW);
+        assertThat(regions.flag(location, "pvp")).isEqualTo(FlagState.ALLOW);
+        when(flags.state(location, null, pvp)).thenReturn(StateFlag.State.DENY);
+        assertThat(regions.flag(location, "pvp")).isEqualTo(FlagState.DENY);
+        when(flags.state(location, null, pvp)).thenReturn(null);
+        assertThat(regions.flag(location, "pvp")).isEqualTo(FlagState.UNSET);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aFlagForAPlayerIsQueriedWithThatPlayer() {
+        when(flags.named("pvp")).thenReturn(pvp);
+        when(flags.state(location, player, pvp)).thenReturn(StateFlag.State.DENY);
+        when(flags.state(location, null, pvp)).thenReturn(StateFlag.State.ALLOW);
+
+        assertThat(regions().flag(player, location, "pvp")).isEqualTo(FlagState.DENY);
+    }
+
+    @Test
+    void aFlagAtALocationWithoutALoadedWorldGivesTheFlagsDefaultWithoutAQuery() {
+        StateFlag allowing = new StateFlag("allowing", true);
+        when(flags.named("allowing")).thenReturn(allowing);
+        when(flags.named("pvp")).thenReturn(pvp);
+        WorldGuardRegions regions = regions();
+        Location nowhere = new Location(null, 0, 64, 0);
+
+        assertThat(regions.flag(nowhere, "allowing")).isEqualTo(FlagState.ALLOW);
+        assertThat(regions.flag(nowhere, "pvp")).isEqualTo(FlagState.UNSET);
+        loaded.remove(world);
+        assertThat(regions.flag(player, location, "pvp")).isEqualTo(FlagState.UNSET);
+        verify(flags, never()).state(any(), any(), any());
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aFlagAtALocationKeepingTheWorldOfAWorldLoadedAgainIsQueriedInTheLoadedWorld() {
+        World again = reloaded();
+        when(flags.named("pvp")).thenReturn(pvp);
+        when(flags.state(ArgumentMatchers.argThat(at -> at.getWorld() == again), ArgumentMatchers.isNull(),
+            ArgumentMatchers.same(pvp))).thenReturn(StateFlag.State.DENY);
+
+        assertThat(regions().flag(location, "pvp")).isEqualTo(FlagState.DENY);
+    }
+
+    @Test
+    void aFailingFlagQueryFailsAndIsLoggedAndReported() {
+        IllegalStateException broken = new IllegalStateException("registry closed");
+        when(flags.named("pvp")).thenThrow(broken);
+
+        assertThat(regions().flag(location, "pvp")).isEqualTo(FlagState.FAILED);
+        assertThat(reported).containsExactly("hook.worldguard");
+        assertThat(failures).containsExactly(broken);
+        assertThat(logged.lines()).containsExactly("WARNING WorldGuard could not read the flag pvp at a location"
+            + " (java.lang.IllegalStateException: registry closed).");
+    }
+
+    @Test
+    void aLinkageErrorInAFlagQueryFailsAndAnotherErrorIsRethrown() {
+        when(flags.named("pvp")).thenReturn(pvp);
+        when(flags.state(location, null, pvp)).thenThrow(new NoSuchMethodError("queryState"));
+        WorldGuardRegions regions = regions();
+
+        assertThat(regions.flag(location, "pvp")).isEqualTo(FlagState.FAILED);
+        doThrow(new OutOfMemoryError("heap")).when(flags).state(location, null, pvp);
+        assertThatThrownBy(() -> regions.flag(location, "pvp")).isInstanceOf(OutOfMemoryError.class);
+        assertThat(reported).containsExactly("hook.worldguard");
+    }
+
+    @Test
+    void aFlagQueryRefusesAMissingArgumentWithoutAReport() {
+        WorldGuardRegions regions = regions();
+
+        assertThatThrownBy(() -> regions.flag(null, "pvp")).isInstanceOf(NullPointerException.class)
+            .hasMessage("location");
+        assertThatThrownBy(() -> regions.flag(location, null)).isInstanceOf(NullPointerException.class)
+            .hasMessage("flag");
+        assertThatThrownBy(() -> regions.flag(null, location, "pvp")).isInstanceOf(NullPointerException.class)
+            .hasMessage("player");
+        assertThatThrownBy(() -> regions.flag(player, null, "pvp")).isInstanceOf(NullPointerException.class)
+            .hasMessage("location");
+        assertThatThrownBy(() -> regions.flag(player, location, null)).isInstanceOf(NullPointerException.class)
+            .hasMessage("flag");
+        assertThat(reported).isEmpty();
+    }
+
+    private void fighting() {
+        when(player.getUniqueId()).thenReturn(UUID.fromString("00000000-0000-0000-0000-00000000000a"));
+        when(victim.getUniqueId()).thenReturn(UUID.fromString("00000000-0000-0000-0000-00000000000b"));
+        when(player.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+        when(victim.getLocation()).thenReturn(location);
+        when(flags.pvp()).thenReturn(pvp);
+        when(flags.build(ArgumentMatchers.same(player), any(), ArgumentMatchers.same(pvp))).thenReturn(true);
+    }
+
+    @Test
+    void pvpWhileWorldGuardIsDisabledIsUnavailableWithoutAQuery() {
+        fighting();
+        when(plugin.isEnabled()).thenReturn(false);
+
+        assertThat(regions().pvp(player, victim)).isEqualTo(FlagState.UNAVAILABLE);
+        verifyNoInteractions(flags);
+    }
+
+    @Test
+    void pvpIsAllowedWhenThePvpFlagIsSetNowhereAndTheBuildTestPasses() {
+        fighting();
+
+        assertThat(regions().pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+        verify(flags).build(player, location, pvp);
+        verify(flags).state(new Location(world, 0, 64, 0), player, pvp);
+        verify(flags).state(location, player, pvp);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void pvpIsDeniedWhenTheBuildTestWithThePvpFlagFailsAtTheVictim() {
+        fighting();
+        when(flags.build(player, location, pvp)).thenReturn(false);
+
+        assertThat(regions().pvp(player, victim)).isEqualTo(FlagState.DENY);
+        verify(flags, never()).state(any(), any(), any());
+    }
+
+    @Test
+    void pvpIsDeniedWhenThePvpFlagDeniesAtTheAttackerOrAtTheVictim() {
+        fighting();
+        Location from = new Location(world, 0, 64, 0);
+        WorldGuardRegions regions = regions();
+
+        when(flags.state(from, player, pvp)).thenReturn(StateFlag.State.DENY);
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.DENY);
+        when(flags.state(from, player, pvp)).thenReturn(StateFlag.State.ALLOW);
+        when(flags.state(location, player, pvp)).thenReturn(StateFlag.State.DENY);
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.DENY);
+        when(flags.state(location, player, pvp)).thenReturn(StateFlag.State.ALLOW);
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+    }
+
+    @Test
+    void pvpIsAllowedWithoutAQueryForOnePlayerAnNpcOrAVictimOutsideALoadedWorld() {
+        fighting();
+        WorldGuardRegions regions = regions();
+
+        assertThat(regions.pvp(player, player)).isEqualTo(FlagState.ALLOW);
+        when(victim.hasMetadata("NPC")).thenReturn(true);
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+        when(victim.hasMetadata("NPC")).thenReturn(false);
+        when(player.hasMetadata("NPC")).thenReturn(true);
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+        when(player.hasMetadata("NPC")).thenReturn(false);
+        when(victim.getLocation()).thenReturn(new Location(null, 0, 64, 0));
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+        verify(flags, never()).build(any(), any(), any());
+        verify(flags, never()).state(any(), any(), any());
+    }
+
+    @Test
+    void pvpIsAllowedWithoutAQueryWhereWorldGuardDoesNotGuardTheAttackerInTheVictimsWorld() {
+        fighting();
+        World elsewhere = otherWorld();
+        when(player.getLocation()).thenReturn(new Location(elsewhere, 0, 64, 0));
+        when(unguarded.test(player, world)).thenReturn(true);
+
+        assertThat(regions().pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+        verify(unguarded).test(player, world);
+        verify(unguarded, never()).test(player, elsewhere);
+        verify(flags, never()).build(any(), any(), any());
+        verify(flags, never()).state(any(), any(), any());
+    }
+
+    @Test
+    void anAttackerWorldGuardDoesNotGuardInItsOwnWorldIsStillJudgedInTheVictimsWorld() {
+        fighting();
+        World elsewhere = otherWorld();
+        when(player.getLocation()).thenReturn(new Location(elsewhere, 0, 64, 0));
+        when(unguarded.test(player, elsewhere)).thenReturn(true);
+        when(flags.state(location, player, pvp)).thenReturn(StateFlag.State.DENY);
+
+        assertThat(regions().pvp(player, victim)).isEqualTo(FlagState.DENY);
+        verify(flags).build(player, location, pvp);
+        verify(unguarded, never()).test(player, elsewhere);
+    }
+
+    private World otherWorld() {
+        World elsewhere = mock(World.class);
+        when(elsewhere.getUID()).thenReturn(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+        loaded.add(elsewhere);
+        return elsewhere;
+    }
+
+    @Test
+    void anAttackerOutsideALoadedWorldIsJudgedAtTheVictimOnly() {
+        fighting();
+        when(player.getLocation()).thenReturn(new Location(null, 0, 64, 0));
+
+        assertThat(regions().pvp(player, victim)).isEqualTo(FlagState.ALLOW);
+        verify(flags).state(location, player, pvp);
+        verify(flags, times(1)).state(any(), any(), any());
+    }
+
+    @Test
+    void aFailingPvpCheckFailsAndIsLoggedAndReportedApartFromFlagQueries() {
+        fighting();
+        IllegalStateException broken = new IllegalStateException("query cache");
+        when(flags.build(player, location, pvp)).thenThrow(broken);
+        when(flags.named("pvp")).thenThrow(broken);
+        WorldGuardRegions regions = regions();
+
+        assertThat(regions.pvp(player, victim)).isEqualTo(FlagState.FAILED);
+        assertThat(regions.flag(location, "pvp")).isEqualTo(FlagState.FAILED);
+        assertThat(reported).containsExactly("hook.worldguard", "hook.worldguard");
+        assertThat(logged.lines()).containsExactly(
+            "WARNING WorldGuard could not check whether a player may attack another"
+                + " (java.lang.IllegalStateException: query cache).",
+            "WARNING WorldGuard could not read the flag pvp at a location"
+                + " (java.lang.IllegalStateException: query cache).");
+    }
+
+    @Test
+    void anErrorOtherThanALinkageErrorInThePvpCheckIsRethrownAndNotReported() {
+        fighting();
+        when(unguarded.test(player, world)).thenThrow(new OutOfMemoryError("heap"));
+        WorldGuardRegions regions = regions();
+
+        assertThatThrownBy(() -> regions.pvp(player, victim)).isInstanceOf(OutOfMemoryError.class);
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void thePvpCheckRefusesAMissingPlayerWithoutAReport() {
+        WorldGuardRegions regions = regions();
+
+        assertThatThrownBy(() -> regions.pvp(null, victim)).isInstanceOf(NullPointerException.class)
+            .hasMessage("attacker");
+        assertThatThrownBy(() -> regions.pvp(player, null)).isInstanceOf(NullPointerException.class)
+            .hasMessage("victim");
+        assertThat(reported).isEmpty();
+    }
+
+    @Test
+    void aProviderWithoutFlagQueriesOrAPvpCheckAnswersUnavailable() {
+        RegionProvider idsOnly = new RegionProvider() {
+            @Override
+            public boolean available() {
+                return true;
+            }
+
+            @Override
+            public List<String> regionsAt(Location at) {
+                return List.of();
+            }
+        };
+
+        assertThat(idsOnly.flag(location, "pvp")).isEqualTo(FlagState.UNAVAILABLE);
+        assertThat(idsOnly.flag(player, location, "pvp")).isEqualTo(FlagState.UNAVAILABLE);
+        assertThat(idsOnly.pvp(player, victim)).isEqualTo(FlagState.UNAVAILABLE);
+        assertThatThrownBy(() -> idsOnly.flag(null, "pvp")).isInstanceOf(NullPointerException.class)
+            .hasMessage("location");
+        assertThatThrownBy(() -> idsOnly.flag(location, null)).isInstanceOf(NullPointerException.class)
+            .hasMessage("flag");
+        assertThatThrownBy(() -> idsOnly.flag(null, location, "pvp")).isInstanceOf(NullPointerException.class)
+            .hasMessage("player");
+        assertThatThrownBy(() -> idsOnly.flag(player, null, "pvp")).isInstanceOf(NullPointerException.class)
+            .hasMessage("location");
+        assertThatThrownBy(() -> idsOnly.flag(player, location, null)).isInstanceOf(NullPointerException.class)
+            .hasMessage("flag");
+        assertThatThrownBy(() -> idsOnly.pvp(null, victim)).isInstanceOf(NullPointerException.class)
+            .hasMessage("attacker");
+        assertThatThrownBy(() -> idsOnly.pvp(player, null)).isInstanceOf(NullPointerException.class)
+            .hasMessage("victim");
+    }
+
+    @Test
+    void theFlagQueriesAndPvpCheckCallMethodsThePinnedWorldGuardAndWorldEditHold() {
+        Class<?> position = com.sk89q.worldedit.util.Location.class;
+
+        ApiLink.instanceMethod(com.sk89q.worldguard.protection.flags.registry.FlagRegistry.class, "get",
+            com.sk89q.worldguard.protection.flags.Flag.class, String.class);
+        ApiLink.instanceMethod(RegionQuery.class, "queryState", StateFlag.State.class, position,
+            com.sk89q.worldguard.protection.association.RegionAssociable.class, StateFlag[].class);
+        ApiLink.staticMethod(com.sk89q.worldguard.protection.association.Associables.class, "constant",
+            com.sk89q.worldguard.protection.association.RegionAssociable.class,
+            com.sk89q.worldguard.domains.Association.class);
     }
 
     @Test

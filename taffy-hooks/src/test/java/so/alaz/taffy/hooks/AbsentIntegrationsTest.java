@@ -243,6 +243,7 @@ final class AbsentIntegrationsTest {
             EconomyReceipt.class, EconomyCurrency.class, EconomyProvider.class, VaultOptions.class,
             VaultOptions.ThreadRule.class, VaultOptions.FundsCheck.class, EconomyWatcher.class, VaultWatch.class,
             PermissionProvider.class, RegionProvider.class, RegionLookup.class, RegionLookup.Status.class,
+            FlagState.class,
             BedrockProvider.class,
             PlaceholderExpansionBuilder.class, PlaceholderRegistration.class, PlaceholderCache.class,
             HologramPlugin.class,

@@ -3,6 +3,43 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.25] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-hooks`: `RegionProvider.flag(Location, String)` and `RegionProvider.flag(Player, Location, String)` give
+  the state of a WorldGuard flag that allows or denies, such as `pvp`, `mob-damage` or `damage-animals`, as a
+  `FlagState`: `ALLOW` or `DENY` when a region or the flag's default decides, `UNSET` when nothing does,
+  `UNKNOWN_FLAG` when WorldGuard has no such flag, `UNAVAILABLE` while WorldGuard is not enabled, and `FAILED` when
+  the query throws, which is logged as a warning, at most once a minute, and reported under `hook.worldguard`.
+  - The name is compared without regard to case, also on a server whose default locale is Turkish. The answer is
+    what WorldGuard's region query gives at the block: the regions covering it, their priorities, the flags they
+    inherit and the global region. A location with no loaded world, a world WorldGuard's regions are turned off in
+    and a world whose region data WorldGuard could not load give the flag's default.
+  - A flag that holds something other than allow or deny, and a flag whose default comes from membership, as
+    WorldGuard's `build` flag, which `canBuild` reads, give `UNKNOWN_FLAG`.
+  - The form without a player reads the flag as for a player who is a member of no region, skips values a region
+    limits to its members or owners, and may run on any thread. The form with a player counts those values when the
+    player is a member or owner, and runs on the thread that owns the player. Neither reads WorldGuard's bypass
+    permission. WorldGuard keeps the regions covering a block for up to two ticks, so a region that is added,
+    removed or redefined can take that long to show.
+- `taffy-hooks`: `RegionProvider.pvp(Player attacker, Player victim)` answers whether WorldGuard lets one player
+  attack another where they stand, as WorldGuard's damage listener judges it: `DENY` when WorldGuard's `build` test
+  with the `pvp` flag fails at the victim's location for the attacker, or when `pvp` is set to deny at either
+  player's location, and `ALLOW` otherwise. A world whose region data could not load denies it.
+  - It answers `ALLOW` without asking WorldGuard's regions for one player, for a player with the `NPC` metadata,
+    for a victim outside a loaded world or in a world WorldGuard's regions are turned off in, and for an attacker
+    WorldGuard counts as a fake player while its `regions.fake-player-build-override` is on. It gives `UNAVAILABLE`
+    while WorldGuard is not enabled and `FAILED` when a call into WorldGuard throws, logged and reported as a failed
+    flag query is.
+  - WorldGuard's bypass permission does not let a player attack another, as in WorldGuard, and WorldGuard's
+    `DisallowedPVPEvent` is not fired. The `invincible` flag and god mode are not judged. It runs on a thread that
+    owns both players.
+  - The three methods are default methods that answer `UNAVAILABLE`, so a `RegionProvider` a plugin or a test
+    implements keeps compiling. A later version may add values to `FlagState`, so a `switch` over it keeps a
+    `default` branch.
+
 ## [0.4.24] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
