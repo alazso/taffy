@@ -27,8 +27,10 @@ import java.util.Set;
  *     {@link HookState#NOT_REGISTERED}, {@link HookState#API_MISSING} and {@link HookState#FAILED}, for the same
  *     four states of {@link EconomyProvider#vaultUnlocked}, for the {@link HookState#NOT_REGISTERED} of
  *     {@link EconomyProvider#coinsEngine} and its {@link HookState#NOT_INSTALLED} while a plugin named
- *     {@code CoinsEngine} is installed, for a placeholder backend's {@link HookState#FAILED}, and for a
- *     {@link HookState#NOT_ENABLED} read after detection while another instance of the plugin is enabled
+ *     {@code CoinsEngine} is installed, for a placeholder backend's {@link HookState#FAILED}, for a
+ *     {@link HookState#NOT_ENABLED} read after detection while another instance of the plugin is enabled, and for
+ *     the {@link HookState#FAILED} that {@link RelationProvider#statuses} gives a source whose status throws or is
+ *     {@code null}
  */
 public record HookStatus(String plugin, HookState state, @Nullable String version, @Nullable String reason) {
 

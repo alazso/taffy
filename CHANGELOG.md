@@ -3,6 +3,30 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.27] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-hooks`: `RelationProvider` tells how one entity stands to another as a `Relation`: `FRIENDLY`, `NEUTRAL`,
+  `HOSTILE` or `UNKNOWN`, for a plugin with ally effects or area effects that spare friends.
+  `RelationProvider.combine(owner, errors, sources)` asks each `RelationSource` whose state is on, in order. The
+  first friendly answer wins and the sources after it are not asked; otherwise a source that failed or could not
+  tell makes the answer unknown; otherwise a hostile answer wins, and otherwise the pair is neutral. An entity and
+  itself are neutral. `statuses()` gives the status of each source for the startup log.
+  - A source fails when its status or its answer throws an exception or a `LinkageError` or is `null`, and a source
+    that is still loading, not visible, missing the API or failed makes the answer unknown without being asked. A
+    source that is switched off, not installed, not enabled or has nothing registered is not asked. Each time a
+    source's status or answer throws or is `null`, the failure is reported under `hook.relations` and logged as a
+    warning, at most once a minute per source. Any other `Error` propagates.
+  - `ScoreboardTeams` is a source over scoreboard teams, read from the actor's scoreboard: the player's own
+    scoreboard, or the main one for any other entity. Two entities on one counted team are friendly and two on
+    different counted teams are hostile. `Counted.FRIENDLY_FIRE_OFF` counts only teams with friendly fire off, and
+    `Counted.ALL` counts every team. It reads the server only when asked, so it may be built before the worlds load.
+  - A plugin implements `RelationSource`, a name, a `HookStatus` and an answer for two entities, over a party,
+    faction or claim plugin or its own data. `between` is called on a thread that owns both entities and never with
+    an entity and itself; `name` and `status` may be called from any thread.
+
 ## [0.4.26] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.

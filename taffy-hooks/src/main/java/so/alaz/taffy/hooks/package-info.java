@@ -3,8 +3,10 @@
  * currencies, PlayerPoints points, LuckPerms permissions, WorldGuard regions, Bedrock players through Floodgate and
  * Geyser, placeholder expansions for PlaceholderAPI and MiniPlaceholders, text holograms through DecentHolograms,
  * FancyHolograms, Holograms and HologramLib, or as display entities with no hologram plugin, and NPCs through
- * Citizens, FancyNpcs and ZNPCsPlus. A {@link so.alaz.taffy.hooks.ConditionRegistry} builds the conditions an owner
- * lists in a config file, over those integrations and over types the plugin registers.
+ * Citizens, FancyNpcs and ZNPCsPlus. A {@link so.alaz.taffy.hooks.RelationProvider} tells whether two entities are
+ * on the same side, from scoreboard teams and sources the plugin adds. A
+ * {@link so.alaz.taffy.hooks.ConditionRegistry} builds the conditions an owner lists in a config file, over those
+ * integrations and over types the plugin registers.
  *
  * <p>The module compiles against each integration's API but ships none of them, and its published metadata names
  * none of them. Floodgate and Geyser are the exception: they are read through method handles, so the module compiles
