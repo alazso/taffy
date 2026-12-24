@@ -124,6 +124,20 @@ final class YamlFolderVersionTest {
     }
 
     @Test
+    void reloadKeepsThePreviousEntryOfANewerFile() throws Exception {
+        write("gold.yml", "crate-version: 3\nreward: DIAMOND\n");
+        write("iron.yml", "crate-version: 2\nreward: IRON\n");
+
+        YamlFolder.Reloaded<String> reloaded = versioned(false).reload(Map.of("gold", "gold.yml=GOLD"), REWARD);
+
+        assertThat(reloaded.entries()).containsExactly(
+            Map.entry("gold", "gold.yml=GOLD"), Map.entry("iron", "iron.yml=IRON"));
+        assertThat(reloaded.kept()).containsExactly("gold");
+        assertThat(reloaded.errors()).containsExactly(
+            "gold.yml: crate-version is 3, newer than the version 2 this build knows, so the file is not read");
+    }
+
+    @Test
     void aNewerFileIsNotParsedAndNeverChanged() throws Exception {
         String newer = "crate-version: \"3\"\nreward: DIAMOND\nprize: x\n";
         Path file = write("gold.yml", newer);

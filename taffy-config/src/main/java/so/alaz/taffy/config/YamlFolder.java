@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,6 +41,9 @@ import java.util.logging.Logger;
  * {@link #loadReport} reads the folder the same way and also gives each failure, and each problem the parser
  * hands over for a file that loaded, as a {@link ConfigProblem}. The line of {@link StrictYaml#readLenient} is
  * not among them: it reaches only the consumer given to {@link #lenient}.
+ *
+ * <p>{@link #reload} reads the folder as {@link #load} does and keeps the entry a plugin already holds for a file
+ * that no longer loads, with the ids it kept and the ids whose file is gone.
  *
  * <p>A reader built with {@link #YamlFolder(Path)} or {@link #YamlFolder(Path, BiConsumer)} never writes to the
  * folder. Nothing is kept between calls, so one instance may be used from any thread. The reads block the
@@ -76,9 +80,9 @@ import java.util.logging.Logger;
  *       </li>
  * </ul>
  *
- * <p>Such a reader writes to the folder only inside {@link #load}, {@link #loadReport} and {@link #loadOne},
- * on the calling thread. Two loads of one folder that overlap both load every entry, and the one that comes
- * second to a file logs that it could not save it.
+ * <p>Such a reader writes to the folder only inside {@link #load}, {@link #loadReport}, {@link #reload} and
+ * {@link #loadOne}, on the calling thread. Two loads of one folder that overlap both load every entry, and the one
+ * that comes second to a file logs that it could not save it.
  */
 public final class YamlFolder {
 
@@ -193,6 +197,32 @@ public final class YamlFolder {
             entries = Collections.unmodifiableMap(new LinkedHashMap<>(entries));
             errors = List.copyOf(errors);
             problems = List.copyOf(problems);
+        }
+    }
+
+    /**
+     * What {@link #reload} made of the folder: the entries, a line for each file that did not load, the ids whose
+     * previous entry was kept and the ids that have no file any more. All four are unmodifiable copies.
+     *
+     * @param entries the entries by id: each entry that loaded, in the order {@link #load} gives them, and the
+     *     previous entry of each id in {@code kept}, in the place of the first file of that id
+     * @param errors one line for each file that failed, in the order of the file names, as {@link Loaded#errors()}
+     *     holds them. The file of a kept entry has its line here too.
+     * @param kept the ids of the previous entries kept because no file of that id loaded, in the order of their
+     *     file names
+     * @param removed the ids of the previous entries that no file of the folder has any more, in the order the
+     *     previous entries gave them
+     * @param <T> the entry
+     * @since 0.4.30
+     */
+    public record Reloaded<T>(Map<String, T> entries, List<String> errors, List<String> kept, List<String> removed) {
+
+        /** Copies {@code entries}, keeping its iteration order, {@code errors}, {@code kept} and {@code removed}. */
+        public Reloaded {
+            entries = Collections.unmodifiableMap(new LinkedHashMap<>(entries));
+            errors = List.copyOf(errors);
+            kept = List.copyOf(kept);
+            removed = List.copyOf(removed);
         }
     }
 
@@ -342,21 +372,98 @@ public final class YamlFolder {
      * @throws ConfigLoadException when the folder cannot be listed, as {@link #load} throws it
      */
     public <T> Report<T> loadReport(ReportingParser<T> parser) throws ConfigLoadException {
+        return readFolder(parser, null);
+    }
+
+    /**
+     * Reads every file of the folder as {@link #load} does, and keeps the previous entry of a file that no longer
+     * loads, so a reload does not drop an entry whose file an owner broke.
+     *
+     * <p>{@code previous} is what the plugin holds from its last load or reload, by id. For each id that has a
+     * file in the folder:
+     * <ul>
+     *   <li>When a file of that id loads, its new entry is used, as {@link #load} gives it, in the same order.</li>
+     *   <li>When every file of that id fails and {@code previous} has the id, the previous entry is kept in its
+     *       place and the id is added to {@link Reloaded#kept()}. The file still adds its line to
+     *       {@link Reloaded#errors()}, so the owner sees why the change did not take.</li>
+     *   <li>When every file of that id fails and {@code previous} does not have it, there is no entry, as with
+     *       {@link #load}.</li>
+     * </ul>
+     * An id of {@code previous} that no file of the folder has any more, a file whose name ends in {@code .yaml}
+     * not counting, is added to {@link Reloaded#removed()} and has no entry. A folder that does not exist or is
+     * not a directory has no files, so every id of {@code previous} is removed.
+     *
+     * <p>The ids of a kept entry and of a removed one are compared as {@link #load} gives them, in the letter
+     * case of the file name. {@code previous} is copied when the call starts, and nothing of it is kept after.
+     *
+     * @return the entries, the error lines, and the kept and removed ids
+     * @throws ConfigLoadException when the folder cannot be listed, as {@link #load} throws it. No file has been
+     *     read then, and the plugin keeps every previous entry itself.
+     * @throws NullPointerException if {@code previous}, an id or an entry of it, or the parser is null
+     * @since 0.4.30
+     */
+    public <T> Reloaded<T> reload(Map<String, ? extends T> previous, Parser<T> parser) throws ConfigLoadException {
+        Map<String, T> before = new LinkedHashMap<>();
+        for (Map.Entry<String, ? extends T> entry : Objects.requireNonNull(previous, "previous").entrySet()) {
+            before.put(Objects.requireNonNull(entry.getKey(), "a previous id"),
+                Objects.requireNonNull(entry.getValue(), "a previous entry"));
+        }
+        Map<String, Integer> places = new HashMap<>();
+        Report<T> report = readFolder(reporting(Objects.requireNonNull(parser, "parser")), places);
+        List<String> present = new ArrayList<>(places.keySet());
+        present.sort(Comparator.comparing(places::get));
+        Map<String, T> entries = new LinkedHashMap<>();
+        List<String> kept = new ArrayList<>();
+        for (String id : present) {
+            T loaded = report.entries().get(id);
+            if (loaded != null) {
+                entries.put(id, loaded);
+            } else if (before.containsKey(id)) {
+                entries.put(id, before.get(id));
+                kept.add(id);
+            }
+        }
+        List<String> removed = new ArrayList<>();
+        for (String id : before.keySet()) {
+            if (!places.containsKey(id)) {
+                removed.add(id);
+            }
+        }
+        return new Reloaded<>(entries, report.errors(), kept, removed);
+    }
+
+    /**
+     * Reads the folder for {@link #loadReport(ReportingParser)}. When {@code places} is not null, it maps the id of
+     * each {@code .yml} file listed to the place of the id among the files: the index of the first file of that id
+     * that loads, or of the first file of that id when none loads, so that the ids in the order of their places
+     * are in the order of the entries {@link #load} gives, each id that loaded none among them.
+     */
+    private <T> Report<T> readFolder(ReportingParser<T> parser, @Nullable Map<String, Integer> places)
+        throws ConfigLoadException {
         Map<String, T> entries = new LinkedHashMap<>();
         List<String> errors = new ArrayList<>();
         List<ConfigProblem> problems = new ArrayList<>();
         if (!Files.isDirectory(folder)) {
             return new Report<>(entries, errors, problems);
         }
+        int index = -1;
         for (Listed listed : list()) {
+            index++;
             String name = listed.name();
             if (hasSuffix(name, LONG_SUFFIX)) {
                 String fix = "rename it to " + name.substring(0, name.length() - LONG_SUFFIX.length()) + SUFFIX;
                 fail(name, name + ": " + fix + " to have it read", fix, errors, problems);
                 continue;
             }
-            read(listed.file(), name, name.substring(0, name.length() - SUFFIX.length()), parser, entries, errors,
-                problems);
+            String id = name.substring(0, name.length() - SUFFIX.length());
+            boolean loadedBefore = entries.containsKey(id);
+            read(listed.file(), name, id, parser, entries, errors, problems);
+            if (places != null) {
+                places.putIfAbsent(id, index);
+                if (!loadedBefore && entries.containsKey(id)) {
+                    places.put(id, index);
+                }
+            }
         }
         return new Report<>(entries, errors, problems);
     }

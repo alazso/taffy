@@ -18,6 +18,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Logger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -543,6 +544,169 @@ final class YamlFolderTest {
         assertThat(report.errors()).containsExactly(
             "a.yml: NullPointerException the parser returned null",
             "b.yml: NullPointerException the parser returned null");
+    }
+
+    @Test
+    void reloadKeepsThePreviousEntryOfAFileThatNoLongerLoads() throws Exception {
+        write("arena.yml", "title: Arena 2\n");
+        write("bank.yml", "name: Bank\n");
+        write("shop.yml", "title: [unclosed\n");
+        write("vault.yml", "title: Vault\n");
+        Map<String, String> previous = new LinkedHashMap<>();
+        previous.put("shop", "Shop");
+        previous.put("arena", "Arena");
+        previous.put("bank", "Bank");
+
+        YamlFolder.Reloaded<String> reloaded = new YamlFolder(folder()).reload(previous, TITLE);
+
+        assertThat(reloaded.entries()).containsExactly(
+            Map.entry("arena", "Arena 2"), Map.entry("bank", "Bank"), Map.entry("shop", "Shop"),
+            Map.entry("vault", "Vault"));
+        assertThat(reloaded.kept()).containsExactly("bank", "shop");
+        assertThat(reloaded.removed()).isEmpty();
+        assertThat(reloaded.errors()).hasSize(2);
+        assertThat(reloaded.errors().get(0)).isEqualTo("bank.yml: title is missing");
+        assertThat(reloaded.errors().get(1)).startsWith("shop.yml is not valid YAML: ");
+    }
+
+    @Test
+    void reloadGivesNoEntryForANewFileThatFails() throws Exception {
+        write("arena.yml", "name: Arena\n");
+
+        YamlFolder.Reloaded<String> reloaded = new YamlFolder(folder()).reload(Map.of(), TITLE);
+
+        assertThat(reloaded.entries()).isEmpty();
+        assertThat(reloaded.kept()).isEmpty();
+        assertThat(reloaded.removed()).isEmpty();
+        assertThat(reloaded.errors()).containsExactly("arena.yml: title is missing");
+    }
+
+    @Test
+    void reloadReportsTheIdsWhoseFileIsGoneInThePreviousOrder() throws Exception {
+        write("arena.yml", "title: Arena\n");
+        write("shop.yaml", "title: Shop\n");
+        Map<String, String> previous = new LinkedHashMap<>();
+        previous.put("shop", "Shop");
+        previous.put("arena", "Arena");
+        previous.put("bank", "Bank");
+
+        YamlFolder.Reloaded<String> reloaded = new YamlFolder(folder()).reload(previous, TITLE);
+
+        assertThat(reloaded.entries()).containsExactly(Map.entry("arena", "Arena"));
+        assertThat(reloaded.kept()).isEmpty();
+        assertThat(reloaded.removed()).containsExactly("shop", "bank");
+        assertThat(reloaded.errors()).containsExactly("shop.yaml: rename it to shop.yml to have it read");
+    }
+
+    @Test
+    void reloadComparesIdsInTheLetterCaseOfTheFileName() throws Exception {
+        write("Shop.yml", "name: Shop\n");
+
+        YamlFolder.Reloaded<String> reloaded = new YamlFolder(folder()).reload(Map.of("shop", "Shop"), TITLE);
+
+        assertThat(reloaded.entries()).isEmpty();
+        assertThat(reloaded.kept()).isEmpty();
+        assertThat(reloaded.removed()).containsExactly("shop");
+    }
+
+    @Test
+    void reloadOfAnAbsentFolderRemovesEveryPreviousId() throws Exception {
+        YamlFolder.Reloaded<String> reloaded =
+            new YamlFolder(root.resolve("menus")).reload(Map.of("shop", "Shop"), TITLE);
+
+        assertThat(reloaded.entries()).isEmpty();
+        assertThat(reloaded.errors()).isEmpty();
+        assertThat(reloaded.kept()).isEmpty();
+        assertThat(reloaded.removed()).containsExactly("shop");
+        assertThatThrownBy(() -> reloaded.removed().add("x")).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> reloaded.kept().add("x")).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> reloaded.entries().put("a", "A")).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void reloadOfAFolderThatCannotBeListedThrowsAsLoadDoes() {
+        Path folder = FakeFolders.unlistable(null);
+
+        assertThatThrownBy(() -> new YamlFolder(folder).reload(Map.of("shop", "Shop"), TITLE))
+            .isInstanceOf(ConfigLoadException.class)
+            .hasMessage("cannot read the folder " + folder + ": IOException access denied");
+    }
+
+    @Test
+    void reloadOrdersTheEntriesAsLoadDoesWhenTwoNamesGiveOneId() throws Exception {
+        Path upper = Files.createDirectories(root.resolve("upper"));
+        Path middle = Files.createDirectories(root.resolve("middle"));
+        Path lower = Files.createDirectories(root.resolve("lower"));
+        Path failing = Files.writeString(upper.resolve("kit.YML"), "name: Upper\n");
+        Path other = Files.writeString(middle.resolve("kit.Zzz.yml"), "title: Other\n");
+        Path loading = Files.writeString(lower.resolve("kit.yml"), "title: Lower\n");
+        Path folder = FakeFolders.unlistable(stream(List.of(loading, other, failing), null));
+        Path failingOnly = FakeFolders.unlistable(stream(List.of(other, failing), null));
+
+        YamlFolder.Loaded<String> loaded = new YamlFolder(folder).load(TITLE);
+        YamlFolder.Reloaded<String> reloaded = new YamlFolder(folder).reload(Map.of("kit", "Kit"), TITLE);
+        YamlFolder.Reloaded<String> kept = new YamlFolder(failingOnly).reload(Map.of("kit", "Kit"), TITLE);
+
+        assertThat(loaded.entries()).containsExactly(Map.entry("kit.Zzz", "Other"), Map.entry("kit", "Lower"));
+        assertThat(reloaded.entries()).containsExactly(Map.entry("kit.Zzz", "Other"), Map.entry("kit", "Lower"));
+        assertThat(reloaded.kept()).isEmpty();
+        assertThat(kept.entries()).containsExactly(Map.entry("kit", "Kit"), Map.entry("kit.Zzz", "Other"));
+        assertThat(kept.kept()).containsExactly("kit");
+    }
+
+    @Test
+    void reloadReadsThePreviousEntriesAsTheyWereWhenTheCallStarted() throws Exception {
+        write("a.yml", "title: A\n");
+        write("shop.yml", "name: Shop\n");
+        Map<String, String> previous = new LinkedHashMap<>();
+        previous.put("shop", "Shop");
+
+        YamlFolder.Reloaded<String> reloaded = new YamlFolder(folder()).reload(previous, (id, file, yaml) -> {
+            previous.put("shop", "Changed");
+            return TITLE.parse(id, file, yaml);
+        });
+
+        assertThat(reloaded.entries()).containsExactly(Map.entry("a", "A"), Map.entry("shop", "Shop"));
+        assertThat(reloaded.kept()).containsExactly("shop");
+    }
+
+    @Test
+    void reloadCopiesThePreviousEntriesAndRefusesNulls() throws Exception {
+        write("shop.yml", "name: Shop\n");
+        Map<String, String> previous = new LinkedHashMap<>();
+        previous.put("shop", "Shop");
+        YamlFolder folder = new YamlFolder(folder());
+        Map<String, String> withNullEntry = new LinkedHashMap<>();
+        withNullEntry.put("shop", null);
+        Map<String, String> withNullId = new LinkedHashMap<>();
+        withNullId.put(null, "Shop");
+
+        YamlFolder.Reloaded<String> reloaded = folder.reload(previous, TITLE);
+        previous.put("shop", "Changed");
+
+        assertThat(reloaded.entries()).containsExactly(Map.entry("shop", "Shop"));
+        assertThatThrownBy(() -> folder.reload(null, TITLE))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("previous");
+        assertThatThrownBy(() -> folder.reload(Map.of(), null))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("parser");
+        assertThatThrownBy(() -> folder.reload(withNullEntry, TITLE))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("a previous entry");
+        assertThatThrownBy(() -> folder.reload(withNullId, TITLE))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("a previous id");
+    }
+
+    @Test
+    void reloadOfAFolderWithSubfoldersKeepsTheEntryOfAFileInOne() throws Exception {
+        Files.createDirectories(folder().resolve("rare"));
+        write("rare/gold.yml", "name: Gold\n");
+        YamlFolder folder = new YamlFolder(folder(), Logger.getAnonymousLogger(), "v", 1,
+            ConfigUpgrade.none(), true);
+
+        YamlFolder.Reloaded<String> reloaded = folder.reload(Map.of("rare/gold", "Gold", "gone", "Gone"), TITLE);
+
+        assertThat(reloaded.entries()).containsExactly(Map.entry("rare/gold", "Gold"));
+        assertThat(reloaded.kept()).containsExactly("rare/gold");
+        assertThat(reloaded.removed()).containsExactly("gone");
     }
 
     /** A directory stream that gives {@code files}, then fails with {@code failure} when it is not {@code null}. */

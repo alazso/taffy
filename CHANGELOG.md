@@ -3,6 +3,16 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.30] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-config`: `YamlFolder.reload` reads a folder of entry files as `load` does and keeps the entry the plugin
+  already holds for a file that no longer loads, so a reload no longer drops a kit or a voucher whose file an owner
+  broke. The file's error line is still reported. The new `YamlFolder.Reloaded` result also lists the ids whose
+  previous entry was kept and the ids whose file is gone.
+
 ## [0.4.29] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
