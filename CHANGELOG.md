@@ -3,6 +3,33 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.28] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-platform`: `RecipeGuard` covers more stations on request, through new `RecipeGuard.Station` constants.
+  - `ANVIL` and `GRINDSTONE`: while either input holds one of the plugin's items, the station shows no result, and
+    a click that takes the result, or collects to the cursor in its view, is cancelled, so a result another plugin
+    set back is not taken.
+  - `ENCHANTING`: while the item or the lapis slot holds one of the plugin's items, the table offers nothing and
+    enchants nothing.
+  - `ITEM_USE`: one of the plugin's items is not placed as a block, and its own use from the hand is denied, so
+    it is not eaten, drunk, thrown or used through its own use on a block. A clicked block that would take it or
+    turn it into another item does not answer the click, such as a sign with an ink sac, a glow ink sac, honeycomb
+    or a dye, a cauldron, a composter, a respawn anchor with glowstone or a cake with a candle. A right click on a
+    mob that would take it, use it up or turn it into another item is cancelled, such as a name tag, a lead, a
+    saddle or armor the mob would wear, the mob's own food, a piglin's barter currency or an iron golem's iron
+    ingot. A dispenser keeps it rather than fire it. The Javadoc of `RecipeGuard` lists every block and mob case.
+    Other blocks still answer the click, a block that keeps the item whole, such as a decorated pot, still takes it,
+    any other right click on a mob, such as mounting it, trading, untying its leash or opening its inventory, is left
+    alone, and a dropper is let through.
+- `taffy-platform`: `RecipeGuard.protect(plugin, errors, isMine, stations, namespaces)` takes a
+  `RecipeGuard.Namespaces`. `MINECRAFT`, which the other forms pass, guards the built-in recipes as before, and
+  `EVERY` guards the recipes of every namespace, such as a datapack's or another plugin's, in the crafting grid,
+  the crafter and, with `SMITHING`, the smithing table, so there only a recipe that names the plugin's item through
+  an `ExactChoice` takes one.
+
 ## [0.4.27] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.

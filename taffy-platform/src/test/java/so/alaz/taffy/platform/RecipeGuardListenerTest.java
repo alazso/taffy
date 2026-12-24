@@ -1,5 +1,6 @@
 package so.alaz.taffy.platform;
 
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.Crafter;
@@ -7,6 +8,7 @@ import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.block.CrafterCraftEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.CraftItemEvent;
@@ -14,6 +16,7 @@ import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.CraftingInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
@@ -43,7 +46,8 @@ import static org.mockito.Mockito.when;
 final class RecipeGuardListenerTest {
 
     private static final List<Class<? extends Listener>> LISTENERS =
-        List.of(RecipeGuard.Crafting.class, RecipeGuard.Smithing.class);
+        List.of(RecipeGuard.Crafting.class, RecipeGuard.Smithing.class, RecipeGuard.Anvil.class,
+            RecipeGuard.Grindstone.class, RecipeGuard.Enchanting.class, RecipeGuard.ItemUse.class);
 
     private final RecipeGuard guard = new RecipeGuard(new CapturedLog().logger, new ErrorReports(),
         stack -> "voucher".equals(FakeItems.type(stack)), Set.of(RecipeGuard.Station.SMITHING), listener -> { },
@@ -66,6 +70,30 @@ final class RecipeGuardListenerTest {
                 "onCrafter(CrafterCraftEvent)");
         assertThat(handlers(RecipeGuard.Smithing.class).stream().map(RecipeGuardListenerTest::describe))
             .containsExactlyInAnyOrder("onPrepare(PrepareSmithingEvent)", "onSmith(SmithItemEvent)");
+        assertThat(handlers(RecipeGuard.Anvil.class).stream().map(RecipeGuardListenerTest::describe))
+            .containsExactlyInAnyOrder("onPrepare(PrepareAnvilEvent)", "onClick(InventoryClickEvent)");
+        assertThat(handlers(RecipeGuard.Grindstone.class).stream().map(RecipeGuardListenerTest::describe))
+            .containsExactlyInAnyOrder("onPrepare(PrepareGrindstoneEvent)", "onClick(InventoryClickEvent)");
+        assertThat(handlers(RecipeGuard.Enchanting.class).stream().map(RecipeGuardListenerTest::describe))
+            .containsExactlyInAnyOrder("onOffer(PrepareItemEnchantEvent)", "onEnchant(EnchantItemEvent)");
+        assertThat(handlers(RecipeGuard.ItemUse.class).stream().map(RecipeGuardListenerTest::describe))
+            .containsExactlyInAnyOrder("onPlace(BlockPlaceEvent)", "onInteract(PlayerInteractEvent)",
+                "onInteractEntity(PlayerInteractEntityEvent)", "onDispense(BlockDispenseEvent)");
+    }
+
+    @Test
+    void theItemUseExecutorReachesItsHandler() throws Exception {
+        RecipeGuard using = new RecipeGuard(new CapturedLog().logger, new ErrorReports(), stack -> true,
+            Set.of(RecipeGuard.Station.ITEM_USE), listener -> { }, listener -> { });
+        ItemStack paper = FakeItems.item(Material.PAPER, 1);
+        PlayerInteractEvent air = mock(PlayerInteractEvent.class);
+        when(air.getAction()).thenReturn(Action.RIGHT_CLICK_AIR);
+        when(air.getItem()).thenReturn(paper);
+
+        executor(RecipeGuard.ItemUse.class, "onInteract", PlayerInteractEvent.class)
+            .execute(using.listeners().get(1), air);
+
+        verify(air).setUseItemInHand(Event.Result.DENY);
     }
 
     @Test

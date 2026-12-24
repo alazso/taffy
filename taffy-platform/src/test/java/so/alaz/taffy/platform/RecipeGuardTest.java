@@ -489,6 +489,8 @@ final class RecipeGuardTest {
         verify(manager).registerEvents(same(guard.listeners().get(0)), same(plugin));
         verifyNoMoreInteractions(manager);
         assertThat(log.records).isEmpty();
+        assertThat(guard.guarded(shaped(new NamespacedKey("pack", "book"), Map.of()), false)).isFalse();
+        assertThat(guard.guarded(shaped(NamespacedKey.minecraft("book"), Map.of()), false)).isTrue();
         guard.close();
         assertThat(guard.closed()).isTrue();
     }
@@ -541,6 +543,8 @@ final class RecipeGuardTest {
         verify(manager).registerEvents(same(guard.listeners().get(0)), same(plugin));
         verify(manager).registerEvents(same(guard.listeners().get(1)), same(plugin));
         verifyNoMoreInteractions(manager);
+        assertThat(guard.guarded(shaped(new NamespacedKey("pack", "book"), Map.of()), false)).isFalse();
+        assertThat(guard.guarded(shaped(NamespacedKey.minecraft("book"), Map.of()), false)).isTrue();
     }
 
     @Test
@@ -627,7 +631,7 @@ final class RecipeGuardTest {
 
     @Test
     void theStationsAndTheSource() {
-        assertThat(RecipeGuard.Station.values()).containsExactly(RecipeGuard.Station.SMITHING);
+        assertThat(RecipeGuard.Station.values()).contains(RecipeGuard.Station.SMITHING);
         assertThat(RecipeGuard.SOURCE).isEqualTo("recipe-guard.check");
     }
 
