@@ -40,6 +40,11 @@ Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 a
     implements keeps compiling. A later version may add values to `FlagState`, so a `switch` over it keeps a
     `default` branch.
 
+### Changed
+- `so.alaz.taffy:taffy-catalog` raises three versions: `alaz.fancyholograms` from 2.12.0 to 2.13.0,
+  `alaz.holograms` from 1.5.4 to 1.5.5 and `alaz.fancynpcs` from 2.12.1 to 2.13.0. `taffy-hooks` is built against
+  FancyHolograms 2.13.0, Holograms 1.5.5 and FancyNpcs 2.13.0.
+
 ## [0.4.24] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
