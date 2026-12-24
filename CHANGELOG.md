@@ -3,6 +3,40 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.26] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-platform`: `ShutdownStack` holds the steps of a plugin's disable. `new ShutdownStack(logger, errors)`
+  takes the logger and the `ErrorReports` its failures go to. `add` and `register`, which adds the `close` of an
+  `AutoCloseable` and returns it, add a step that runs before the steps already added, and `addLast` adds a step that
+  runs after all of those, whenever it was added, as the metrics shutdown must. `close()` runs every step once, each
+  through `Shutdown.closeQuietly`, so a failing step is logged as a warning and reported under `shutdown` and the
+  steps after it still run.
+  - A plugin that adds its steps in the reverse of the disable order the `so.alaz.taffy.platform` package documents,
+    and the metrics shutdown with `addLast`, gets that order. The stack never clears its `ErrorReports`, so the
+    reports of the steps before the metrics shutdown reach the sink.
+  - A step added while `close()` runs, by a step or by another thread, joins the steps still to run, and a step
+    added after `close()` has returned runs at once on the calling thread, also through `closeQuietly`, for a part
+    whose start completes after the plugin disabled. Any thread may add a step, and `close()` runs them on the
+    calling thread.
+- `taffy-platform`: `ExpiringCounter<K>` keeps a count per key in memory that runs out a set time after it starts,
+  or after its last add, such as rage built by hits, a combo or a streak. `add(key, amount, maximum, lifetime,
+  window)` adds a positive or negative amount, keeps the count between 0 and the maximum, removes the key when it
+  reaches 0 and returns the count after the add. `Window.SLIDING` starts the time again at each add and
+  `Window.FIXED` keeps the end time set when the count started. `get`, `remaining`, `take`, which removes the key
+  and returns its count in one step, `forget`, `clear`, `size` and `purgeExpired` read and drop counts, and
+  `expired()` gives the running total of the counts dropped after they ran out.
+  - The constructor names the most keys kept. At that many, an add to a new key first drops the counts that have
+    run out and is refused, returning 0, when none can be dropped. An add to a key already kept always goes through,
+    and the maximum holds while many threads add new keys at once.
+  - Time is read from `System.nanoTime`, and a count read at exactly its end time has run out. A lifetime of zero or
+    less, a count maximum below 1 and a key maximum below 1 throw `IllegalArgumentException`, and a lifetime longer
+    than `Long.MAX_VALUE` nanoseconds is capped to that, about 292 years. Each call on a key is atomic, the counter
+    may be used from any thread, and it owns no thread: a plugin calls `purgeExpired` from its own timer. Nothing
+    survives a restart.
+
 ## [0.4.25] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
