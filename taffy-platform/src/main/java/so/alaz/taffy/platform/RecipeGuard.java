@@ -3,6 +3,7 @@ package so.alaz.taffy.platform;
 import io.papermc.paper.entity.Bucketable;
 import org.bukkit.Keyed;
 import org.bukkit.Material;
+import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
@@ -36,7 +37,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Sheep;
 import org.bukkit.entity.SkeletonHorse;
 import org.bukkit.entity.Steerable;
-import org.bukkit.entity.SulfurCube;
 import org.bukkit.entity.Tadpole;
 import org.bukkit.entity.Tameable;
 import org.bukkit.entity.Wolf;
@@ -341,12 +341,18 @@ public final class RecipeGuard implements AutoCloseable {
             case PARROT_POISONOUS_FOOD -> Tag.ITEMS_PARROT_POISONOUS_FOOD.isTagged(material);
             case SMALL_FLOWERS -> Tag.ITEMS_SMALL_FLOWERS.isTagged(material);
             case FROG_FOOD -> Tag.ITEMS_FROG_FOOD.isTagged(material);
-            case SULFUR_CUBE_FOOD -> Tag.ITEMS_SULFUR_CUBE_FOOD.isTagged(material);
-            case SULFUR_CUBE_SWALLOWABLE -> Tag.ITEMS_SULFUR_CUBE_SWALLOWABLE.isTagged(material);
+            case SULFUR_CUBE_FOOD -> tagged("sulfur_cube_food", material);
+            case SULFUR_CUBE_SWALLOWABLE -> tagged("sulfur_cube_swallowable", material);
             case COMPOSTABLE -> material.isCompostable();
         };
 
         boolean has(Kind kind, Material material);
+
+        // Read by key: a server older than the sulfur cube has no such tag, and Tag holds no constant for it there.
+        private static boolean tagged(String key, Material material) {
+            Tag<Material> tag = Bukkit.getTag(Tag.REGISTRY_ITEMS, NamespacedKey.minecraft(key), Material.class);
+            return tag != null && tag.isTagged(material);
+        }
     }
 
     private static final Set<Material> SIGN_TAKES = Set.of(Material.INK_SAC, Material.GLOW_INK_SAC,
@@ -356,6 +362,9 @@ public final class RecipeGuard implements AutoCloseable {
 
     /** The level a composter fills to before it stops taking a compostable stack. */
     private static final int COMPOSTER_FULL = 7;
+
+    // Looked up by name: the oldest supported paper-api has no sulfur cube, so this is null on its servers.
+    private static final @Nullable Class<?> SULFUR_CUBE = entityClass("org.bukkit.entity.SulfurCube");
 
     private final ErrorReports errors;
     private final Predicate<ItemStack> isMine;
@@ -602,6 +611,11 @@ public final class RecipeGuard implements AutoCloseable {
                 && !baby.isAdult() && !(mob instanceof ZombieHorse) && !(mob instanceof SkeletonHorse))) {
             return true;
         }
+        if (SULFUR_CUBE != null && SULFUR_CUBE.isInstance(mob) && mob instanceof Ageable cube) {
+            return cube.isAdult()
+                ? material == Material.FIRE_CHARGE || tags.has(Kind.SULFUR_CUBE_SWALLOWABLE, material)
+                : tags.has(Kind.SULFUR_CUBE_FOOD, material);
+        }
         return switch (mob) {
             case Tadpole tadpole -> tags.has(Kind.FROG_FOOD, material);
             case Piglin piglin -> piglin.isAdult()
@@ -611,9 +625,6 @@ public final class RecipeGuard implements AutoCloseable {
             case ZombieVillager zombie -> material == Material.GOLDEN_APPLE;
             case Creeper creeper -> tags.has(Kind.CREEPER_IGNITERS, material);
             case Dolphin dolphin -> tags.has(Kind.FISHES, material);
-            case SulfurCube cube -> cube.isAdult()
-                ? material == Material.FIRE_CHARGE || tags.has(Kind.SULFUR_CUBE_SWALLOWABLE, material)
-                : tags.has(Kind.SULFUR_CUBE_FOOD, material);
             case SkeletonHorse horse -> false;
             case HappyGhast ghast -> !ghast.isAdult() && ghast.isBreedItem(item);
             case AbstractHorse horse -> horse instanceof ChestedHorse chested && material == Material.CHEST
@@ -1087,6 +1098,14 @@ public final class RecipeGuard implements AutoCloseable {
                     event.setCancelled(true);
                 }
             }
+        }
+    }
+
+    private static @Nullable Class<?> entityClass(String name) {
+        try {
+            return Class.forName(name, false, Ageable.class.getClassLoader());
+        } catch (ClassNotFoundException absent) {
+            return null;
         }
     }
 }

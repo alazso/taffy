@@ -3,6 +3,16 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.31] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Fixed
+- `taffy-platform`: `RecipeGuard` compiles and loads against paper-api 26.1.2.build.66-stable again, the oldest
+  supported build. From 0.4.28 it named the sulfur cube and its two item tags, which that build lacks, so the
+  releases 0.4.28 to 0.4.30 failed the release check and were never published: their changes reach plugins with
+  this release. On a server without sulfur cubes, the sulfur cube rule of item use matches no mob.
+
 ## [0.4.30] - 2026-12-24
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
