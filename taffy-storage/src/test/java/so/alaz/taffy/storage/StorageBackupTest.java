@@ -79,14 +79,17 @@ final class StorageBackupTest {
         assertThat(reader.get(5, TimeUnit.SECONDS)).startsWith(NAME + "-db-");
         assertThat(backup).isNotDone();
         release.countDown();
-        Path copy = backup.get(10, TimeUnit.SECONDS);
+        // A thread that waits on a future runs its dependent stages once it completes, so the test waits on the
+        // stage that records the thread and not on the backup.
+        String thread = completedOn.get(10, TimeUnit.SECONDS);
+        Path copy = backup.join();
         CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)).join();
 
         assertThat(copy).isEqualTo(folder.resolve("backups").resolve(COPY));
         assertThat(ids(copy)).containsExactly(1, 2);
         assertThat(ids(folder.resolve("data.db"))).containsExactly(1, 2, 3);
         assertThat(names()).containsExactly(COPY);
-        assertThat(completedOn.join()).startsWith(NAME + "-db-").doesNotContain("writer");
+        assertThat(thread).startsWith(NAME + "-db-").doesNotContain("writer");
         assertThat(log.lines()).containsExactly("INFO Copied the database to backups/" + COPY + ".");
     }
 
