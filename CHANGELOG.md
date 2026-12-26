@@ -7,11 +7,20 @@ All notable changes to Taffy are documented here. This project follows
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
 
+### Added
+- `taffy-test`: `FakeItems.itemWithData` makes an item that holds data as a server item does: a
+  `FakeDataContainer` and an item meta with a name, an item name, lore, flags and `isUnbreakable`. A copy carries a
+  copy of the data, `isSimilar` compares it, and Paper's `lore` and item flag shortcuts on the item go through the
+  meta. So a test of an item marked with a key, a name or lore needs no server. Items from `FakeItems.item` are
+  unchanged.
+- `taffy-test`: `FakeDataContainer` is a `PersistentDataContainer` held in memory, which matches types by their
+  primitive type as a server does, including lists, nested containers and a boolean read as a byte.
+
 ### Fixed
 - `taffy-platform`: `RecipeGuard` compiles and loads against paper-api 26.1.2.build.66-stable again, the oldest
-  supported build. From 0.4.28 it named the sulfur cube and its two item tags, which that build lacks, so the
-  releases 0.4.28 to 0.4.30 failed the release check and were never published: their changes reach plugins with
-  this release. On a server without sulfur cubes, the sulfur cube rule of item use matches no mob.
+  supported build. From 0.4.28 it named the sulfur cube and its two item tags, which that build lacks, so 0.4.28
+  failed the release check, and 0.4.28 to 0.4.30 were never published: their changes reach plugins with this
+  release. On a server without sulfur cubes, the sulfur cube rule of item use matches no mob.
 
 ## [0.4.30] - 2026-12-24
 

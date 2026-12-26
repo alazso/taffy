@@ -1,21 +1,33 @@
 package so.alaz.taffy.test;
 
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoSession;
 import org.mockito.quality.Strictness;
 
+import java.util.List;
+import java.util.function.Consumer;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockitoSession;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static so.alaz.taffy.test.FakeItems.item;
+import static so.alaz.taffy.test.FakeItems.itemWithData;
 
 class FakeItemsTest {
+
+    private static final NamespacedKey CODE = new NamespacedKey("vouchers", "code");
 
     @Test
     void theAmountIsReadAndSetLikeARealStack() {
@@ -268,5 +280,281 @@ class FakeItemsTest {
 
         assertThat(gem).hasToString("gem x 2");
         assertThat(item(Material.DIAMOND, 3)).hasToString("diamond x 3");
+    }
+
+
+    @Test
+    void anItemWithoutDataKeepsMockitosDefaultForItsDataMethods() {
+        ItemStack gem = item("gem", 1);
+
+        assertThat(gem.getPersistentDataContainer()).isNull();
+        assertThat(gem.editMeta(meta -> { })).isFalse();
+        assertThat(gem.setItemMeta(null)).isFalse();
+    }
+
+    @Test
+    void anItemWithDataKeepsWhatItsContainerIsGiven() {
+        ItemStack voucher = itemWithData("voucher", 1);
+
+        assertThat(voucher.editPersistentDataContainer(data -> data.set(CODE, PersistentDataType.STRING, "SPRING")))
+            .isTrue();
+
+        assertThat(voucher.getPersistentDataContainer().get(CODE, PersistentDataType.STRING)).isEqualTo("SPRING");
+        assertThat(voucher.getPersistentDataContainer()).isInstanceOf(FakeDataContainer.class);
+        assertThat(voucher.hasItemMeta()).isTrue();
+    }
+
+    @Test
+    void anItemWithDataStartsWithNoneAndANewMetaEachRead() {
+        ItemStack voucher = itemWithData(Material.PAPER, 2);
+
+        ItemMeta meta = voucher.getItemMeta();
+
+        assertThat(voucher.hasItemMeta()).isFalse();
+        assertThat(voucher.getPersistentDataContainer().isEmpty()).isTrue();
+        assertThat(meta).isNotNull().isNotSameAs(voucher.getItemMeta());
+        assertThat(meta.hasCustomName()).isFalse();
+        assertThat(meta.customName()).isNull();
+        assertThat(meta.hasLore()).isFalse();
+        assertThat(meta.lore()).isNull();
+        assertThat(meta.getItemFlags()).isEmpty();
+        assertThat(meta.isUnbreakable()).isFalse();
+        assertThat(voucher.getType()).isEqualTo(Material.PAPER);
+        assertThat(voucher.getMaxStackSize()).isEqualTo(64);
+        assertThat(itemWithData("gem", 1, 16).getMaxStackSize()).isEqualTo(16);
+        assertThat(itemWithData(Material.PAPER, 1, 16).getMaxStackSize()).isEqualTo(16);
+    }
+
+    @Test
+    void aMetaIsACopyThatReachesTheItemOnlyWhenSet() {
+        ItemStack voucher = itemWithData("voucher", 1);
+        ItemMeta meta = voucher.getItemMeta();
+
+        meta.customName(Component.text("Spring voucher"));
+        meta.getPersistentDataContainer().set(CODE, PersistentDataType.STRING, "SPRING");
+
+        assertThat(voucher.getItemMeta().hasCustomName()).isFalse();
+        assertThat(voucher.getPersistentDataContainer().has(CODE)).isFalse();
+
+        assertThat(voucher.setItemMeta(meta)).isTrue();
+        meta.customName(Component.text("Changed"));
+
+        assertThat(voucher.getItemMeta().customName()).isEqualTo(Component.text("Spring voucher"));
+        assertThat(voucher.getPersistentDataContainer().get(CODE, PersistentDataType.STRING)).isEqualTo("SPRING");
+    }
+
+    @Test
+    void editMetaSetsWhatTheConsumerChanges() {
+        ItemStack voucher = itemWithData("voucher", 1);
+
+        boolean edited = voucher.editMeta(meta -> {
+            meta.displayName(Component.text("Key"));
+            meta.itemName(Component.text("Crate key"));
+            meta.lore(List.of(Component.text("Opens the vote crate")));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_UNBREAKABLE);
+            meta.setUnbreakable(true);
+        });
+
+        ItemMeta meta = voucher.getItemMeta();
+        assertThat(edited).isTrue();
+        assertThat(meta.customName()).isEqualTo(Component.text("Key"));
+        assertThat(meta.displayName()).isEqualTo(Component.text("Key"));
+        assertThat(meta.hasDisplayName()).isTrue();
+        assertThat(meta.hasItemName()).isTrue();
+        assertThat(meta.itemName()).isEqualTo(Component.text("Crate key"));
+        assertThat(meta.hasLore()).isTrue();
+        assertThat(meta.lore()).containsExactly(Component.text("Opens the vote crate"));
+        assertThat(meta.getItemFlags()).containsExactlyInAnyOrder(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_UNBREAKABLE);
+        assertThat(meta.hasItemFlag(ItemFlag.HIDE_ATTRIBUTES)).isTrue();
+        assertThat(meta.isUnbreakable()).isTrue();
+    }
+
+    @Test
+    void aMetaRemovesLoreAndFlagsAndItsReadsAreCopies() {
+        ItemStack voucher = itemWithData("voucher", 1);
+        voucher.editMeta(meta -> {
+            meta.lore(List.of(Component.text("one")));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        });
+        ItemMeta meta = voucher.getItemMeta();
+
+        meta.lore().add(Component.text("two"));
+        assertThatThrownBy(() -> meta.getItemFlags().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(meta.lore()).containsExactly(Component.text("one"));
+
+        meta.lore(List.of());
+        meta.removeItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        assertThat(meta.hasLore()).isFalse();
+        meta.lore(List.of(Component.text("three")));
+        meta.lore(null);
+        assertThat(meta.lore()).isNull();
+        assertThat(meta.hasItemFlag(ItemFlag.HIDE_ATTRIBUTES)).isFalse();
+    }
+
+    @Test
+    void editMetaOfAClassTheMetaIsNotChangesNothing() {
+        ItemStack voucher = itemWithData("voucher", 1);
+
+        boolean edited = voucher.editMeta(SkullMeta.class, meta -> meta.setUnbreakable(true));
+        boolean asMeta = voucher.editMeta(ItemMeta.class, meta -> meta.setUnbreakable(true));
+
+        assertThat(edited).isFalse();
+        assertThat(asMeta).isTrue();
+        assertThat(voucher.getItemMeta().isUnbreakable()).isTrue();
+    }
+
+    @Test
+    void setItemMetaRefusesAMetaThisClassDidNotMakeAndNullClearsTheData() {
+        ItemStack voucher = itemWithData("voucher", 1);
+        voucher.editMeta(meta -> meta.customName(Component.text("Key")));
+
+        assertThatThrownBy(() -> voucher.setItemMeta(mock(ItemMeta.class)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageStartingWith("the meta was not made by FakeItems");
+        assertThat(voucher.getItemMeta().hasCustomName()).isTrue();
+
+        assertThat(voucher.setItemMeta(null)).isTrue();
+        assertThat(voucher.hasItemMeta()).isFalse();
+        assertThat(voucher.getItemMeta().hasCustomName()).isFalse();
+    }
+
+    @Test
+    void aMetaCloneIsANewMetaWithACopyOfItsData() {
+        ItemMeta meta = itemWithData("voucher", 1).getItemMeta();
+        meta.customName(Component.text("Key"));
+
+        ItemMeta clone = meta.clone();
+        clone.customName(Component.text("Other"));
+
+        assertThat(meta.customName()).isEqualTo(Component.text("Key"));
+        assertThat(clone.customName()).isEqualTo(Component.text("Other"));
+        assertThat(clone).isNotEqualTo(meta).isEqualTo(clone);
+        assertThat(meta.toString()).contains("name=").contains("Key");
+    }
+
+    @Test
+    void aMetaMethodThatIsNotKeptGivesMockitosDefault() {
+        ItemMeta meta = itemWithData("voucher", 1).getItemMeta();
+
+        assertThat(meta.hasEnchants()).isFalse();
+        assertThat(meta.getEnchants()).isEmpty();
+        assertThat(meta.getMaxStackSize()).isZero();
+        assertThat(meta.getAttributeModifiers()).isNull();
+        assertThat(meta.getAsString()).isNull();
+    }
+
+    @Test
+    void theItemShortcutsForLoreAndFlagsGoThroughTheMeta() {
+        ItemStack voucher = itemWithData(Material.PAPER, 1);
+
+        voucher.lore(List.of(Component.text("Voucher")));
+        voucher.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_UNBREAKABLE);
+        voucher.removeItemFlags(ItemFlag.HIDE_UNBREAKABLE);
+
+        assertThat(voucher.lore()).containsExactly(Component.text("Voucher"));
+        assertThat(voucher.getItemMeta().hasLore()).isTrue();
+        assertThat(voucher.hasItemFlag(ItemFlag.HIDE_ATTRIBUTES)).isTrue();
+        assertThat(voucher.getItemFlags()).containsExactly(ItemFlag.HIDE_ATTRIBUTES);
+        assertThat(voucher.hasItemMeta()).isTrue();
+    }
+
+    @Test
+    void theItemShortcutsOfAnItemWithoutDataKeepMockitosDefault() {
+        ItemStack gem = item("gem", 1);
+
+        gem.lore(List.of(Component.text("Gem")));
+
+        assertThat(gem.lore()).isEmpty();
+        assertThat(gem.getItemFlags()).isEmpty();
+        assertThat(gem.getItemMeta()).isNull();
+    }
+
+    @Test
+    void metasWithEqualDataAreEqual() {
+        ItemStack voucher = itemWithData("voucher", 1);
+        voucher.editMeta(meta -> meta.customName(Component.text("Key")));
+        ItemStack other = itemWithData("voucher", 1);
+        other.editMeta(meta -> meta.customName(Component.text("Key")));
+
+        assertThat(voucher.getItemMeta()).isEqualTo(other.getItemMeta())
+            .hasSameHashCodeAs(other.getItemMeta())
+            .isNotEqualTo(itemWithData("voucher", 1).getItemMeta())
+            .isNotEqualTo(mock(ItemMeta.class))
+            .isNotEqualTo("Key");
+    }
+
+    @Test
+    void copiesOfAnItemWithDataCarryACopyOfIt() {
+        ItemStack voucher = itemWithData("voucher", 3);
+        voucher.editMeta(meta -> meta.customName(Component.text("Key")));
+        voucher.editPersistentDataContainer(data -> data.set(CODE, PersistentDataType.STRING, "SPRING"));
+
+        for (ItemStack copy : List.of(voucher.clone(), voucher.asOne(), voucher.asQuantity(5))) {
+            assertThat(copy.getItemMeta().customName()).isEqualTo(Component.text("Key"));
+            assertThat(copy.getPersistentDataContainer().get(CODE, PersistentDataType.STRING)).isEqualTo("SPRING");
+            assertThat(copy.isSimilar(voucher)).isTrue();
+            copy.editPersistentDataContainer(data -> data.remove(CODE));
+            assertThat(voucher.getPersistentDataContainer().has(CODE)).isTrue();
+        }
+    }
+
+    @Test
+    void itemsWithDataAreSimilarOnlyWhenTheirDataIsEqual() {
+        ItemStack one = itemWithData("voucher", 1);
+        ItemStack other = itemWithData("voucher", 2);
+        ItemStack gem = itemWithData("gem", 1);
+
+        assertThat(one.isSimilar(other)).isTrue();
+        assertThat(one.isSimilar(gem)).isFalse();
+
+        one.editPersistentDataContainer(data -> data.set(CODE, PersistentDataType.STRING, "SPRING"));
+        assertThat(one.isSimilar(other)).isFalse();
+        other.editPersistentDataContainer(data -> data.set(CODE, PersistentDataType.STRING, "SPRING"));
+        assertThat(one.isSimilar(other)).isTrue();
+
+        for (Consumer<ItemMeta> change : List.<Consumer<ItemMeta>>of(
+                meta -> meta.customName(Component.text("Key")),
+                meta -> meta.itemName(Component.text("Key")),
+                meta -> meta.lore(List.of(Component.text("Key"))),
+                meta -> meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES),
+                meta -> meta.setUnbreakable(true))) {
+            ItemStack changed = other.clone();
+            changed.editMeta(change);
+            assertThat(changed.isSimilar(other)).isFalse();
+            assertThat(other.isSimilar(changed)).isFalse();
+        }
+    }
+
+    @Test
+    void anItemWithoutDataIsSimilarToAnItemWithDataOfItsTypeThatHoldsNone() {
+        ItemStack plain = item("voucher", 1);
+        ItemStack empty = itemWithData("voucher", 1);
+        ItemStack marked = itemWithData("voucher", 1);
+        marked.editPersistentDataContainer(data -> data.set(CODE, PersistentDataType.STRING, "SPRING"));
+
+        assertThat(plain.isSimilar(empty)).isTrue();
+        assertThat(empty.isSimilar(plain)).isTrue();
+        assertThat(plain.isSimilar(marked)).isFalse();
+        assertThat(marked.isSimilar(plain)).isFalse();
+        assertThat(marked.isSimilar(null)).isFalse();
+        assertThat(marked.isSimilar(mock(ItemStack.class))).isFalse();
+    }
+
+    @Test
+    void anAirItemWithDataHoldsNone() {
+        ItemStack air = itemWithData(Material.AIR, 1);
+
+        assertThat(air.getItemMeta()).isNull();
+        assertThat(air.editMeta(meta -> meta.setUnbreakable(true))).isFalse();
+        assertThat(air.editPersistentDataContainer(data -> data.set(CODE, PersistentDataType.STRING, "A")))
+            .isFalse();
+        assertThat(air.setItemMeta(itemWithData("gem", 1).getItemMeta())).isFalse();
+        assertThat(air.setItemMeta(null)).isFalse();
+        assertThat(air.hasItemMeta()).isFalse();
+        assertThat(air.getPersistentDataContainer().isEmpty()).isTrue();
+        assertThatThrownBy(() -> air.lore(List.of(Component.text("A")))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> air.addItemFlags(ItemFlag.HIDE_ATTRIBUTES))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(air.lore()).isNull();
     }
 }
