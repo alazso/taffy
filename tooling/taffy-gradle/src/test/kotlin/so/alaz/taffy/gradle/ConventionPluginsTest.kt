@@ -1613,6 +1613,69 @@ class ConventionPluginsTest {
     }
 
     @Test
+    fun shadowJarMovesTheNoticeFilesAndTheRootLicenseFilesOfADependencyUnderItsArtifact() {
+        write("gradle.properties", "group=so.alaz.demo\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            dependencies {
+                implementation(files("libs/noticed-1.0.jar", "libs/rooted-2.0.jar"))
+            }
+            """,
+        )
+        jar(
+            "libs/noticed-1.0.jar",
+            mapOf(
+                "META-INF/LICENSE" to "Noticed license\n",
+                "META-INF/NOTICE" to "Noticed notice\n",
+                "META-INF/notice.txt" to "Noticed notice, as text\n",
+                "LICENSE" to "Noticed root license\n",
+            ),
+        )
+        jar(
+            "libs/rooted-2.0.jar",
+            mapOf(
+                "NOTICE.md" to "Rooted notice\n",
+                "LICENSE-APACHE-2.0.txt" to "Rooted Apache license\n",
+                "license_mit" to "Rooted MIT license\n",
+                "license.properties" to "key=value\n",
+                "LICENSES.txt" to "Not a license file name\n",
+                "org/example/rooted/LICENSE" to "Nested license\n",
+            ),
+        )
+        write("src/main/java/so/alaz/demo/Covered.java", covered)
+
+        val result = run("shadowJar")
+
+        assertThat(result.task(":shadowJar")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        ZipFile(projectDirectory.resolve("build/libs/demo-1.2.3.jar")).use { jar ->
+            val names = jar.entries().asSequence().map { it.name }.filter { !it.endsWith("/") }.toList()
+            assertThat(names.filter { it.contains("LICENSE", ignoreCase = true) || it.contains("NOTICE", true) })
+                .containsExactlyInAnyOrder(
+                    "META-INF/licenses/noticed-1.0/LICENSE",
+                    "META-INF/licenses/noticed-1.0/NOTICE",
+                    "META-INF/licenses/noticed-1.0/notice.txt",
+                    "META-INF/licenses/noticed-1.0/LICENSE-2",
+                    "META-INF/licenses/rooted-2.0/NOTICE.md",
+                    "META-INF/licenses/rooted-2.0/LICENSE-APACHE-2.0.txt",
+                    "META-INF/licenses/rooted-2.0/license_mit",
+                    "license.properties",
+                    "LICENSES.txt",
+                    "org/example/rooted/LICENSE",
+                )
+            assertThat(textOf(jar, "META-INF/licenses/noticed-1.0/NOTICE")).isEqualTo("Noticed notice\n")
+            assertThat(textOf(jar, "META-INF/licenses/noticed-1.0/LICENSE-2")).isEqualTo("Noticed root license\n")
+            assertThat(textOf(jar, "META-INF/licenses/rooted-2.0/LICENSE-APACHE-2.0.txt"))
+                .isEqualTo("Rooted Apache license\n")
+            assertThat(textOf(jar, "license.properties")).isEqualTo("key=value\n")
+        }
+    }
+
+    @Test
     fun shadowJarShipsTheRootLicenseAndKeepsADependencyLicenseUnderItsArtifact() {
         write("LICENSE", "Plugin license")
         write("gradle.properties", "group=so.alaz.demo\nversion=1.2.3\n")

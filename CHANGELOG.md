@@ -3,6 +3,31 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.32] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `.github/workflows/plugin-release.yml`, a reusable release workflow a plugin calls from its own `release.yml`
+  with `uses: alazso/taffy/.github/workflows/plugin-release.yml@v0.4.32`. On a pushed tag `v<version>` it checks
+  the tag against the `version` of `gradle.properties`, skips a tag whose GitHub Release exists, builds, then
+  publishes to repo.alaz.so when `maven-publish-task` is set, uploads the jar to Modrinth when `modrinth-id` is
+  set, and creates the GitHub Release last, with the jar and the version's `CHANGELOG.md` section as its notes. A
+  manual run with `dry-run` builds and stages only. A run again after a failed one skips a release that
+  repo.alaz.so already has complete. Its steps run Taffy's release scripts at the commit of the workflow file, so
+  a plugin pinned to a tag runs the scripts of that tag.
+- `.github/workflows/plugin-ci.yml`, a reusable CI workflow that builds and tests a plugin, uploads its test
+  reports, and uploads the plugin jar as `<repository>-snapshot-<sha>` when `jar` is set.
+
+### Changed
+- The `shadowJar` of `so.alaz.taffy.paper-plugin` also moves the `NOTICE` files of each shaded jar, the files
+  directly in `META-INF` whose name starts with `NOTICE` in any case, and the license files at the root of each
+  shaded jar, such as `LICENSE`, `NOTICE.txt` or `LICENSE-APACHE-2.0.txt`, to
+  `META-INF/licenses/<jar file name without .jar>/`. Before, the first copy of each such path won and the others
+  were dropped. A root file holds a license when its name is `LICENSE` or `NOTICE` in any case, optionally followed
+  by `-` or `_` and more text in which each dot comes before a digit, with no extension or the extension `txt`,
+  `md`, `html` or `htm`.
+
 ## [0.4.31] - 2026-12-25
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.

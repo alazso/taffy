@@ -1,0 +1,288 @@
+name: Plugin Release
+
+# A plugin's release workflow calls this one with
+#   uses: alazso/taffy/.github/workflows/plugin-release.yml@v<taffy version>
+# and the github context, the checkout and the token are the plugin's. The steps run the scripts under
+# .github/scripts and gradle/skip-published-releases.gradle.kts of this repository at the commit of this file.
+on:
+  workflow_call:
+    inputs:
+      jar:
+        description: Path of the plugin jar after the build, relative to the checkout, {version} for the version
+        type: string
+        required: true
+      dry-run:
+        description: Build and stage only, on a manual run; publish nothing
+        type: boolean
+        default: false
+      build-arguments:
+        description: Gradle tasks and arguments of the build, before --no-configuration-cache --stacktrace
+        type: string
+        default: build
+      java-version:
+        description: Java version of the runner
+        type: string
+        default: "25"
+      maven-publish-task:
+        description: Gradle task that publishes to repo.alaz.so; empty publishes nothing there
+        type: string
+        default: ""
+      modrinth-id:
+        description: Modrinth project id; empty uploads nothing to Modrinth
+        type: string
+        default: ""
+      modrinth-loaders:
+        description: Modrinth loaders, one per line
+        type: string
+        default: |
+          paper
+          folia
+          purpur
+      modrinth-game-versions:
+        description: Minecraft versions of the Modrinth upload, one per line; required with modrinth-id
+        type: string
+        default: ""
+    secrets:
+      ALAZSO_REPO_USER:
+        required: false
+      ALAZSO_REPO_TOKEN:
+        required: false
+      MODRINTH_TOKEN:
+        required: false
+    outputs:
+      version:
+        description: The version of the release
+        value: ${{ jobs.verify.outputs.version }}
+      tag:
+        description: The tag of the release
+        value: ${{ jobs.verify.outputs.tag }}
+      skipped:
+        description: true when the GitHub Release of the tag already existed and nothing was published
+        value: ${{ jobs.verify.outputs.skip }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build & Stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: taffy-plugin-release-verify-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      skip: ${{ steps.published.outputs.skip }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the commit of this workflow
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ]; then
+            echo "::error::The runner gives no job.workflow_repository or job.workflow_sha for the release scripts."
+            exit 1
+          fi
+
+      - name: Checkout the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .taffy-release
+          sparse-checkout: |
+            /.github/scripts/
+            /gradle/skip-published-releases.gradle.kts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # The plugin's build and git status see none of Taffy's files.
+      - name: Move the release scripts out of the checkout
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/taffy-release-scripts"
+          cp .taffy-release/.github/scripts/* .taffy-release/gradle/skip-published-releases.gradle.kts \
+            "$RUNNER_TEMP/taffy-release-scripts/"
+          rm -rf .taffy-release
+
+      - name: Resolve version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+        run: bash "$RUNNER_TEMP/taffy-release-scripts/resolve-release-version.sh"
+
+      - name: Skip if release already published
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: bash "$RUNNER_TEMP/taffy-release-scripts/release-published.sh"
+
+      # A dry run builds even when the release is already published.
+      - name: Set up JDK
+        if: steps.published.outputs.skip != 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry-run)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+
+      - name: Set up Gradle
+        if: steps.published.outputs.skip != 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry-run)
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Build
+        if: steps.published.outputs.skip != 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry-run)
+        env:
+          BUILD_ARGUMENTS: ${{ inputs.build-arguments }}
+        run: |
+          set -euo pipefail -o noglob
+          # BUILD_ARGUMENTS splits into words at spaces, tabs and line breaks.
+          # shellcheck disable=SC2086
+          ./gradlew $BUILD_ARGUMENTS --no-configuration-cache --stacktrace
+
+      - name: Stage the jar and the release notes
+        if: steps.published.outputs.skip != 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry-run)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          JAR: ${{ inputs.jar }}
+          STAGING: ${{ runner.temp }}/taffy-plugin-release
+        run: bash "$RUNNER_TEMP/taffy-release-scripts/stage-plugin-release.sh"
+
+      - name: Upload the staged files
+        if: steps.published.outputs.skip != 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry-run)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taffy-plugin-release-${{ steps.version.outputs.tag }}
+          path: ${{ runner.temp }}/taffy-plugin-release
+          if-no-files-found: error
+
+  # One publish at a time per plugin, with up to 100 waiting. A dry run never reaches this job.
+  publish:
+    name: Publish
+    needs: verify
+    if: needs.verify.outputs.skip != 'true' && (github.event_name == 'push' || inputs.dry-run != true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: taffy-plugin-release-publish-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+    env:
+      HAS_MAVEN_CREDENTIALS: ${{ secrets.ALAZSO_REPO_USER != '' && secrets.ALAZSO_REPO_TOKEN != '' }}
+      HAS_MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN != '' }}
+    steps:
+      - name: Check the inputs and secrets of each target
+        env:
+          MAVEN_PUBLISH_TASK: ${{ inputs.maven-publish-task }}
+          MODRINTH_ID: ${{ inputs.modrinth-id }}
+          MODRINTH_GAME_VERSIONS: ${{ inputs.modrinth-game-versions }}
+        run: |
+          set -euo pipefail
+          FAILED=0
+          if [ -n "$MAVEN_PUBLISH_TASK" ] && [ "$HAS_MAVEN_CREDENTIALS" != "true" ]; then
+            echo "::error::maven-publish-task is set; pass the secrets ALAZSO_REPO_USER and ALAZSO_REPO_TOKEN."
+            FAILED=1
+          fi
+          if [ -n "$MODRINTH_ID" ] && [ "$HAS_MODRINTH_TOKEN" != "true" ]; then
+            echo "::error::modrinth-id is set but the secret MODRINTH_TOKEN is not passed."
+            FAILED=1
+          fi
+          if [ -n "$MODRINTH_ID" ] && [ -z "$(printf '%s' "$MODRINTH_GAME_VERSIONS" | tr -d '[:space:]')" ]; then
+            echo "::error::modrinth-id is set but modrinth-game-versions names no Minecraft version."
+            FAILED=1
+          fi
+          exit "$FAILED"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .taffy-release
+          sparse-checkout: |
+            /.github/scripts/
+            /gradle/skip-published-releases.gradle.kts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # The plugin's build and git status see none of Taffy's files.
+      - name: Move the release scripts out of the checkout
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/taffy-release-scripts"
+          cp .taffy-release/.github/scripts/* .taffy-release/gradle/skip-published-releases.gradle.kts \
+            "$RUNNER_TEMP/taffy-release-scripts/"
+          rm -rf .taffy-release
+
+      - name: Download the staged files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: taffy-plugin-release-${{ needs.verify.outputs.tag }}
+          path: ${{ runner.temp }}/taffy-plugin-release
+
+      - name: Set up JDK
+        if: inputs.maven-publish-task != ''
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+
+      # No Gradle User Home cache and no build cache: entries restored from other jobs and workflows
+      # can hold outputs written while tests ran third-party code, and this job holds the publish secrets.
+      - name: Set up Gradle
+        if: inputs.maven-publish-task != ''
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+
+      # The GitHub Release is created last, so a failed upload leaves the tag retryable. The init script skips a
+      # release publish to the alazso repository that already has the release complete, so a rerun gets past it.
+      - name: Publish to repo.alaz.so
+        if: inputs.maven-publish-task != ''
+        env:
+          ALAZSO_REPO_USER: ${{ secrets.ALAZSO_REPO_USER }}
+          ALAZSO_REPO_TOKEN: ${{ secrets.ALAZSO_REPO_TOKEN }}
+          MAVEN_PUBLISH_TASK: ${{ inputs.maven-publish-task }}
+          TAFFY_RELEASE_SCRIPTS: ${{ runner.temp }}/taffy-release-scripts
+        run: |
+          set -euo pipefail
+          ./gradlew --init-script "$TAFFY_RELEASE_SCRIPTS/skip-published-releases.init.gradle.kts" \
+            "$MAVEN_PUBLISH_TASK" --no-build-cache --no-configuration-cache --stacktrace
+
+      - name: Publish to Modrinth
+        if: inputs.modrinth-id != ''
+        uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3.3.2
+        with:
+          modrinth-id: ${{ inputs.modrinth-id }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          files: ${{ runner.temp }}/taffy-plugin-release/files/*.jar
+          name: v${{ needs.verify.outputs.version }}
+          version: ${{ needs.verify.outputs.version }}
+          version-type: release
+          changelog-file: ${{ runner.temp }}/taffy-plugin-release/notes.md
+          loaders: ${{ inputs.modrinth-loaders }}
+          game-versions: ${{ inputs.modrinth-game-versions }}
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          STAGING: ${{ runner.temp }}/taffy-plugin-release
+        run: bash "$RUNNER_TEMP/taffy-release-scripts/publish-plugin-release.sh"

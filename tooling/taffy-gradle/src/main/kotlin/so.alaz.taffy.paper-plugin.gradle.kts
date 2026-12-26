@@ -110,7 +110,7 @@ tasks.named<ProcessResources>("processResources") {
 }
 
 val collectDependencyLicenses = tasks.register<CollectDependencyLicenses>("collectDependencyLicenses") {
-    description = "Copies the license files of the shaded dependency jars to META-INF/licenses/<jar name>/."
+    description = "Copies the license and notice files of the shaded dependency jars to META-INF/licenses/<jar name>/."
     // A provider mapped from the shadowJar task would make this task depend on it.
     jars.from(provider { tasks.named<ShadowJar>("shadowJar").get().includedDependencies })
     outputDirectory.set(layout.buildDirectory.dir("generated/resources/dependencyLicenses"))

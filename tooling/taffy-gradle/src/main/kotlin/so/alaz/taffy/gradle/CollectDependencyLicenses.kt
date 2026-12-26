@@ -18,7 +18,10 @@ import org.gradle.api.tasks.TaskAction
 
 /**
  * Copies the license files of each jar of [jars] to `META-INF/licenses/<jar file name without .jar>/` under
- * [outputDirectory]. A license file is a file directly in `META-INF` whose name starts with `LICENSE` in any case.
+ * [outputDirectory]. A license file is a file directly in `META-INF` whose name starts with `LICENSE` or `NOTICE`,
+ * or a file at the root of the jar named `LICENSE` or `NOTICE`, optionally followed by `-` or `_` and more text in
+ * which each dot precedes a digit, with no extension or the extension `txt`, `md`, `html` or `htm`, such as
+ * `LICENSE`, `NOTICE.txt` or `LICENSE-APACHE-2.0.txt`. Names are compared without case.
  *
  * A jar whose file name, compared without case, was already used by an earlier jar of [jars] gets the suffix `-2`,
  * `-3` and so on, and so does a license file whose name, compared without case, repeats within one jar. A jar
@@ -59,8 +62,9 @@ abstract class CollectDependencyLicenses : DefaultTask() {
     }
 
     /**
-     * Excludes a license file at its own path in `META-INF` when it lies under [expandedArchives], the directory
-     * Gradle expands each shaded jar into, which drops the copies Shadow takes from the dependency jars.
+     * Excludes a license file, as [isLicense] reads its path, at its own path in `META-INF` or at the root when it
+     * lies under [expandedArchives], the directory Gradle expands each shaded jar into, which drops the copies Shadow
+     * takes from the dependency jars.
      */
     internal class DropShadedCopies(private val expandedArchives: Provider<Directory>) : Action<FileCopyDetails> {
 
@@ -75,8 +79,19 @@ abstract class CollectDependencyLicenses : DefaultTask() {
 
     internal companion object {
 
-        fun isLicense(segments: List<String>): Boolean = segments.size == 2 &&
-            segments[0].equals("META-INF", ignoreCase = true) && segments[1].startsWith("LICENSE", ignoreCase = true)
+        /** `LICENSE` or `NOTICE`, a suffix such as `-APACHE-2.0` whose dots each precede a digit, an extension. */
+        private val ROOT_LICENSE = Regex(
+            "(?:LICENSE|NOTICE)(?:[-_][^.]*(?:\\.[0-9][^.]*)*)?(?:\\.(?:txt|md|html|htm))?",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun isLicense(segments: List<String>): Boolean = when (segments.size) {
+            1 -> ROOT_LICENSE.matches(segments[0])
+            2 -> segments[0].equals("META-INF", ignoreCase = true) &&
+                (segments[1].startsWith("LICENSE", ignoreCase = true) ||
+                    segments[1].startsWith("NOTICE", ignoreCase = true))
+            else -> false
+        }
 
         /**
          * [name], or [name] with the first of the suffixes `-2`, `-3` and so on that gives a name not in [taken],

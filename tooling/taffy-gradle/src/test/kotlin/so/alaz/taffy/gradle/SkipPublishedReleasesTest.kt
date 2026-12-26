@@ -11,7 +11,11 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
-/** Taffy's own gradle/skip-published-releases.gradle.kts, applied to a build that publishes to [repository]. */
+/**
+ * Taffy's own gradle/skip-published-releases.gradle.kts, applied to a build that publishes to [repository] by the
+ * build itself or by .github/scripts/skip-published-releases.init.gradle.kts, the init script of the plugin release
+ * workflow.
+ */
 class SkipPublishedReleasesTest {
 
     @TempDir
@@ -21,6 +25,9 @@ class SkipPublishedReleasesTest {
 
     private val script = File(System.getProperty("taffy.sourceRoot"))
         .resolve("gradle/skip-published-releases.gradle.kts")
+
+    private val initScript = File(System.getProperty("taffy.sourceRoot"))
+        .resolve(".github/scripts/skip-published-releases.init.gradle.kts")
 
     private val module = "so/alaz/demo/demo"
 
@@ -180,7 +187,43 @@ class SkipPublishedReleasesTest {
         assertThat(repository.uploadedFiles()).contains("$module/1.2.3/demo-1.2.3.jar")
     }
 
-    private fun demo(version: String, repositoryName: String = "alazso", url: String = repository.url) {
+    @Test
+    fun theInitScriptAppliesTheScriptToABuildThatDoesNotApplyItAndARerunSkipsTheRelease() {
+        demo("1.2.3", applyScript = false)
+        val scripts = projectDirectory.resolve("release-scripts").apply { mkdirs() }
+        script.copyTo(scripts.resolve("skip-published-releases.gradle.kts"))
+        val environment = System.getenv() + ("TAFFY_RELEASE_SCRIPTS" to scripts.path)
+
+        val first = runner(publishToAlazso, "--init-script", initScript.path).withEnvironment(environment).build()
+        repository.clearUploads()
+        val second = runner(publishToAlazso, "--init-script", initScript.path).withEnvironment(environment).build()
+
+        assertThat(first.task(publishToAlazso)?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        assertThat(second.task(publishToAlazso)?.outcome).isEqualTo(TaskOutcome.SKIPPED)
+        assertThat(second.output).contains("$module/1.2.3/demo-1.2.3.pom is already complete in the alazso repository")
+        assertThat(repository.uploaded()).isEmpty()
+    }
+
+    @Test
+    fun theInitScriptFailsTheBuildWithoutTheDirectoryOfTheScript() {
+        demo("1.2.3", applyScript = false)
+        val unset = System.getenv() - "TAFFY_RELEASE_SCRIPTS"
+        val empty = System.getenv() + ("TAFFY_RELEASE_SCRIPTS" to projectDirectory.resolve("none").path)
+
+        val withoutVariable = runner("help", "--init-script", initScript.path).withEnvironment(unset).buildAndFail()
+        val withoutScript = runner("help", "--init-script", initScript.path).withEnvironment(empty).buildAndFail()
+
+        assertThat(withoutVariable.output)
+            .contains("TAFFY_RELEASE_SCRIPTS names no directory that holds skip-published-releases.gradle.kts.")
+        assertThat(withoutScript.output).contains("skip-published-releases.gradle.kts does not exist.")
+    }
+
+    private fun demo(
+        version: String,
+        repositoryName: String = "alazso",
+        url: String = repository.url,
+        applyScript: Boolean = true,
+    ) {
         write("settings.gradle.kts", "rootProject.name = \"demo\"\n")
         write(
             "build.gradle.kts",
@@ -204,8 +247,7 @@ class SkipPublishedReleasesTest {
                     }
                 }
             }
-            apply(from = "${script.invariantSeparatorsPath}")
-            """.trimIndent() + "\n",
+            """.trimIndent() + "\n" + if (applyScript) "apply(from = \"${script.invariantSeparatorsPath}\")\n" else "",
         )
         write("src/main/java/so/alaz/demo/Demo.java", "package so.alaz.demo;\n\npublic interface Demo {\n}\n")
     }
