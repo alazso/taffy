@@ -3,10 +3,12 @@
 [versions]
 shadow = "9.6.1"
 foojay = "1.0.0"
+snakeyaml-engine = "3.2"
 
 [libraries]
 shadow-gradle-plugin = { module = "com.gradleup.shadow:shadow-gradle-plugin", version.ref = "shadow" }
 foojay-resolver      = { module = "org.gradle.toolchains:foojay-resolver",    version.ref = "foojay" }
+snakeyaml-engine     = { module = "org.snakeyaml:snakeyaml-engine",           version.ref = "snakeyaml-engine" }
 
 [plugins]
 foojay = { id = "org.gradle.toolchains.foojay-resolver-convention", version.ref = "foojay" }

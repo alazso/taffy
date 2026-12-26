@@ -112,6 +112,7 @@ updates:
     allow:
       - dependency-name: "com.gradleup.shadow:*"
       - dependency-name: "org.gradle.toolchains*"
+      - dependency-name: "org.snakeyaml:snakeyaml-engine"
 
   - package-ecosystem: github-actions
     directory: /

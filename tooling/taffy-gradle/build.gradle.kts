@@ -23,6 +23,7 @@ tasks.withType<JavaCompile>().configureEach {
 dependencies {
     implementation(libs.shadow.gradle.plugin)
     implementation(libs.foojay.resolver)
+    implementation(libs.snakeyaml.engine)
 
     testImplementation(gradleTestKit())
     testImplementation(alaz.junit.jupiter)

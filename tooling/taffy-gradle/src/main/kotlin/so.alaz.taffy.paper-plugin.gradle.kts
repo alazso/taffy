@@ -6,7 +6,13 @@ import so.alaz.taffy.gradle.MinimumGradle
 import so.alaz.taffy.gradle.PaperPluginExtension
 import so.alaz.taffy.gradle.PluginGroup
 import so.alaz.taffy.gradle.TaffyBuild
+import so.alaz.taffy.gradle.VerifyPluginDescriptor
 import so.alaz.taffy.gradle.VerifyPluginLoader
+import so.alaz.taffy.gradle.VerifyTaffyVersions
+import org.gradle.api.artifacts.ExternalDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
 plugins {
     id("so.alaz.taffy.coverage")
@@ -109,6 +115,58 @@ tasks.named<ProcessResources>("processResources") {
     }
 }
 
+val verifyPluginDescriptor = tasks.register<VerifyPluginDescriptor>("verifyPluginDescriptor") {
+    group = "verification"
+    description = "Warns when paper-plugin.yml names a class the jar lacks or omits an integration the build uses."
+    descriptors.from(
+        sourceSets.named("main").map { main -> main.resources.matching { include("paper-plugin.yml") } },
+    )
+    classes.from(sourceSets.named("main").map { it.output.classesDirs })
+    classes.from(configurations.named("runtimeClasspath"))
+    integrations.set(
+        provider {
+            fun modules(name: String): Set<String> =
+                configurations.getByName(name).allDependencies.withType(ExternalDependency::class.java)
+                    .mapNotNull { dependency -> dependency.group?.let { "$it:${dependency.name}" } }.toSet()
+            (modules("compileClasspath") - modules("runtimeClasspath")).toList()
+        },
+    )
+    projectDirectory.set(layout.projectDirectory)
+}
+
+val verifyTaffyVersions = tasks.register<VerifyTaffyVersions>("verifyTaffyVersions") {
+    group = "verification"
+    description = "Warns when the plugin jar takes Taffy modules of another version than the Taffy Gradle plugins."
+    expected.set(TaffyBuild.VERSION)
+    resolved.set(
+        configurations.named("runtimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->
+            val seen = mutableSetOf<ResolvedComponentResult>()
+            val queue = ArrayDeque(listOf(root))
+            while (queue.isNotEmpty()) {
+                val component = queue.removeFirst()
+                if (seen.add(component)) {
+                    component.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { queue += it.selected }
+                }
+            }
+            seen.mapNotNull { component ->
+                (component.id as? ModuleComponentIdentifier)?.takeIf { it.group == "so.alaz.taffy" }
+                    ?.let { "${it.module}:${it.version}" }
+            }
+        },
+    )
+    declared.set(
+        provider {
+            configurations.getByName("runtimeClasspath").allDependencies.withType(ExternalDependency::class.java)
+                .filter { it.group == "so.alaz.taffy" }
+                .flatMap { dependency ->
+                    val constraint = dependency.versionConstraint
+                    listOf(constraint.strictVersion, constraint.requiredVersion, constraint.preferredVersion)
+                        .filter { it.isNotEmpty() }.distinct().map { "${dependency.name}:$it" }
+                }
+        },
+    )
+}
+
 val collectDependencyLicenses = tasks.register<CollectDependencyLicenses>("collectDependencyLicenses") {
     description = "Copies the license and notice files of the shaded dependency jars to META-INF/licenses/<jar name>/."
     // A provider mapped from the shadowJar task would make this task depend on it.
@@ -143,6 +201,10 @@ tasks.named<ShadowJar>("shadowJar") {
 
 tasks.named<Jar>("jar") {
     enabled = false
+}
+
+tasks.named("check") {
+    dependsOn(verifyPluginDescriptor, verifyTaffyVersions)
 }
 
 tasks.named("assemble") {

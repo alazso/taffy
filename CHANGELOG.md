@@ -3,6 +3,27 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.33] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `so.alaz.taffy.paper-plugin` registers `verifyPluginDescriptor`, which `check` runs. It reads
+  `src/main/resources/paper-plugin.yml` as YAML and warns when the file is not valid YAML, has no `main` key, or
+  names in `main`, `loader` or `bootstrapper` a class that is in neither the compiled classes nor the jars on the
+  runtime classpath. It also warns when the build declares an integration API of the `alaz` catalog on
+  `compileOnly`, such as `alaz.placeholderapi`, and the file does not list its plugin under `dependencies.server`,
+  so Paper would hide the integration's classes from the plugin. The warning names the plugin to add. The file is
+  read as Paper reads it: a name counts only in its exact case, an entry whose `join-classpath` is false or that has
+  no value does not count, the older list form of `dependencies` counts except a `bootstrap: true` entry, a file
+  with `has-open-classloader: true` is not checked for integrations, and nightcore, MythicLib and WorldEdit count as
+  seen through a listed `ExcellentEconomy`, `MMOItems` or `WorldGuard` whose API the build declares too. The check
+  never fails the build.
+- `so.alaz.taffy.paper-plugin` registers `verifyTaffyVersions`, which `check` runs. It warns when the runtime
+  classpath holds a Taffy module of another version than the Taffy Gradle plugins, naming every Taffy module and
+  its version, and when the build asks for a Taffy module by a range, a `+` version or a `latest.` version, even
+  one that resolves to the right version. The check never fails the build.
+
 ## [0.4.32] - 2026-12-25
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
