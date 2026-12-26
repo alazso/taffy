@@ -3,6 +3,23 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.4.34] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `taffy-expression`, a new opt-in module, `alaz.taffy.expression` in the catalog. `Formula.compile` reads a number
+  formula such as `min(12, fall_distance * 0.65 + level)` over the variables the plugin declares for that use, and
+  `Formula.evaluate` gives its number for the values the plugin passes by index. A formula has decimal numbers,
+  `+ - * / %`, a minus sign, parentheses, `min`, `max`, `clamp`, `abs`, `floor`, `ceil`, `round`, the comparisons,
+  `and`, `or` and `if(condition, then, else)`; `if`, `and` and `or` evaluate only what they need. A name such as
+  `counter.momentum` may hold dots. An unknown variable or function, a malformed source and a source past the
+  limits on length, nesting and size fail the compile with a `FormulaProblem` that gives the reason, the line and
+  the column. A division by zero, a result too large for a `double` and a value the plugin passes as
+  `Formula.MISSING` fail the evaluation the same way, so a result is always a finite number. A compiled formula is
+  immutable and is evaluated from any thread, and an evaluation allocates nothing. The module is plain Java with no
+  dependency.
+
 ## [0.4.33] - 2026-12-25
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.

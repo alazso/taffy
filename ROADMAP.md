@@ -26,7 +26,8 @@ Taffy is built out and made stable first. Plugins move onto it after that.
   `taffy-comficonf` may also name `com.comficonf.api` types: `ApiRules` allows them only when the scanned class
   and the rules test's anchor are both in `so.alaz.taffy.comficonf`.
 - Every runtime module depends only on `taffy-platform`, plus `taffy-test` for its tests. `taffy-comficonf` also
-  depends on `taffy-config`, which it builds on. `taffy-test` depends on no Taffy module.
+  depends on `taffy-config`, which it builds on. `taffy-test` and `taffy-expression` depend on no Taffy module, and
+  `taffy-expression` names no type outside the JDK and its own package.
 - The library ships no resource files and holds no static plugin, logger, executor or thread. The owner
   passes them in. Two classes own threads on purpose: `Storage` (its database threads, which it drains
   at close) and `DiscordWebhook` (its HTTP client). A `taffy-test` helper may own a thread for the
@@ -55,6 +56,7 @@ listed in `taffy.modules` has no `PublicApiRulesTest`; it does not read the test
 | `taffy-gui` | 53 classes, 28 of them public, 1003 tests as of 0.4.23. Published in 0.1.0. From 0.4.3 `Prompts` is also built over `Menus.Parts` and asks with a `TextRequest`, and `PromptMode.DIALOG` is experimental until its live check. From 0.4.15 `Menus.animate` redraws an open menu every few ticks until it closes. From 0.4.21 `SlotPattern` reads a menu drawn as rows of characters, and a layout item shows an item model, the item a reference names through `Menus.Parts.itemSource`, or a player head. From 0.4.23 `Menus.unregister` takes a menu out and closes its open sessions on the next tick. |
 | `taffy-metrics` | 10 classes, 3 of them public, 640 tests as of 0.4.20. Published in 0.1.0. From 0.4.10 it is built for FastStats 0.33.0, which a plugin jar must shade, and holds `Metrics.diagnostics`. From 0.4.20 it holds `MetricChart.drilldown`. |
 | `taffy-comficonf` | 8 classes, 6 of them public, 160 tests as of 0.4.16. Published in 0.1.0, `ComfiConfStatus.line()` in 0.4.10. |
+| `taffy-expression` | 5 classes with their nested types, 3 of them public, 213 tests as of 0.4.34. Added in 0.4.34: `Formula`, `FormulaException` and `FormulaProblem`. |
 
 ## What `taffy-platform` holds
 
@@ -206,6 +208,21 @@ gives up early, handled errors, diagnostics and disable.
 plugin's main class may hold them; `ComfiConfRegistration` and `YamlFileProvider` do. The plugin keeps its
 schema, its field mapping and its resource id. The package Javadoc walks through the integration class, enable,
 reloads and the plugin's own writes, the status line and disable.
+
+## What `taffy-expression` holds
+
+From 0.4.34. Plain Java: no Paper type, no dependency, no Taffy module.
+
+| Area | Classes |
+|---|---|
+| Formulas | `Formula.compile(source, variables)` reads a number formula over the variables a use declares, and `Formula.evaluate(double...)` gives a finite number for the values passed by index. `uses(name)` tells whether the source names a variable. `MISSING` is the value passed for an input a use does not have. `MAX_LENGTH`, `MAX_DEPTH` and `MAX_NODES` are the limits. |
+| Failures | `FormulaException`, thrown by a failed compile and a failed evaluation, and `FormulaProblem` with its `Reason`, line, column, subject and message. |
+
+The grammar is decimal numbers, `+ - * / %`, a minus sign, parentheses, `min`, `max`, `clamp`, `abs`, `floor`,
+`ceil`, `round`, the six comparisons, `and`, `or` and `if(condition, then, else)`, with numbers and conditions
+told apart at compile time. A compiled formula is an immutable tree; an evaluation of an array with one value per
+variable reads it, allocates nothing and throws only `FormulaException`s made at compile time. The `Formula` Javadoc states the grammar. Later
+additions are TFY-340, and a JMH benchmark of compile and evaluate is TFY-355.
 
 ## Design defaults
 
@@ -488,7 +505,7 @@ A `v*` tag publishes everything, runtime modules included. These are permanent s
 | Decision | Today |
 |---|---|
 | Plugin ids | `so.alaz.taffy.settings`, `so.alaz.taffy.repositories`, `so.alaz.taffy.java`, `so.alaz.taffy.coverage`, `so.alaz.taffy.paper-api`, `so.alaz.taffy.library`, `so.alaz.taffy.paper-plugin` |
-| Version model | One version for the plugins, the catalog and the runtime modules. The catalog has a `taffy` version and one library per module: `alaz.taffy.platform`, `alaz.taffy.test`, `alaz.taffy.config`, `alaz.taffy.storage`, `alaz.taffy.hooks`, `alaz.taffy.gui`, `alaz.taffy.metrics`, `alaz.taffy.comficonf`. |
+| Version model | One version for the plugins, the catalog and the runtime modules. The catalog has a `taffy` version and one library per module: `alaz.taffy.platform`, `alaz.taffy.test`, `alaz.taffy.config`, `alaz.taffy.storage`, `alaz.taffy.hooks`, `alaz.taffy.gui`, `alaz.taffy.metrics`, `alaz.taffy.comficonf`, `alaz.taffy.expression` (from 0.4.34). |
 | Version numbers | Semantic Versioning from `0.1.0`. Before `1.0.0`, a breaking change raises the minor version and an addition or a fix raises the patch version; from `1.0.0`, a breaking change raises the major version, an addition the minor version and a fix the patch version. A breaking change removes or changes, incompatibly, a public type or member, a plugin id, a catalog alias or documented behaviour. |
 | Patches | A patch adds catalog entries and repositories only for a new integration, each repository filtered to that integration's group, or for a new module, which is opt-in and adds its name to the version model and its `alaz.taffy.<name>` library to the catalog (TFY-339). It changes no existing version except FastStats, bStats and a library whose new version fixes a security issue. It changes a convention only to fix a defect in it, listed under Fixed, which can stop a build that was already wrong, as 0.4.1 and 0.4.2 do, and it can add a runtime check that refuses a plugin jar that was already wrong, as 0.4.1 adds `Relocation.check()`; it can add a convention check that only warns and a convention setting that changes nothing until a build sets it, as 0.4.5 adds `paperPlugin.generateLoader`. It never changes the paper-api pin or the oldest supported server. The promise covers `taffy-test` as it covers the runtime modules. Each release names the FastStats and bStats versions it was tested with, and a plugin that declares others runs an untested pairing. Once 0.5.0 exists, security, item-loss, money and data fixes are backported to the last 0.4.x line while a plugin in production runs it. |
 | Removals | A public element is marked `@Deprecated(forRemoval = true)`, with Javadoc naming its replacement and a `### Deprecated` entry in the changelog, in a release before the one that removes it. |
