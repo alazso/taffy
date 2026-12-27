@@ -359,53 +359,52 @@ It runs in four phases:
   card never moves into a patch: it stays in its minor, moves to the next minor of the first phase, or takes its
   non-breaking form. Each minor does its breaking cards first. A safety fix never moves past 0.4.1.
 - An inserted release, or an override that removes a minor's only break, renames every later cycle, this table,
-  Plugin readiness, TFY-102 and every card that names a version, in one pass before any code of the renamed
-  release.
+  Plugin readiness, the 1.0.0 exit criteria and every card that names a version, in one pass before any code of
+  the renamed release.
 - Live checks run on one test server with Paper 26.3 and Folia 26.3, plus a smoke run of each checklist on Paper
-  26.2 build 135, set up in 0.2.2 (TFY-97) and kept, with the plugin jars TFY-147 decides. A check that cannot run is written on its card as untested, never as passed.
+  26.1.2 build 66, the oldest supported build, set up in 0.2.2 (TFY-97) and kept, with the plugin jars TFY-147 decides. A check that cannot run is written on its card as untested, never as passed.
 - A `v` tag is never moved once its publish has started. A failed publish is rerun on the same commit, which
   uploads only what is missing; a release that needs a code fix after any upload ships as the next patch.
 - A release ends with its version in `gradle.properties`, its CHANGELOG section, the taffy-docs pages it touched,
   the state table above, the `v<version>` tag, the next `-SNAPSHOT`, and its cards moved to Released.
 
-### Production gate
+### 1.0.0 exit criteria
 
-No plugin runs Taffy in production before TFY-102 passes. It ran on the 0.4.1 jars and again on the 0.4.2 jars and
-has not passed: on both runs items failed or waited on the owner, and the live checks did not run. Its next run is on
-the 0.4.19 jars. The live checks are owner actions on the owner's test server (TFY-97), scheduled before Ledger's
-first tag. A failed item is fixed in the next patch before any phase 2 card, and the gate runs again on those jars.
-Readiness is judged for the whole library, not per module (TFY-207), so a plugin that takes one module waits for the
-gate too.
-The gate covers a plugin jar that carries Taffy at runtime. A test-scope dependency on `taffy-test` and a proof of
-concept that never reaches a production server are outside it.
+TFY-102, the production gate of 0.4.1 to 0.4.19, is cancelled, and these criteria replace it (TFY-349). A plugin's
+first Taffy build in production waits for its seven-day run on the test server (TFY-209) and pins an exact
+released Taffy version. Taffy is 1.0.0 when every item below holds on the jars of one release candidate. Each item
+is checked on those jars and then challenged by a second reader, and the results are written on the gate card of
+the 1.0.0 cycle, which is created once 0.5.0 is tagged.
 
-- 0.1.1 to 0.4.2 are published from `v` tags by `release.yml`, and every card in their cycles is Released.
-- No bug or security card is open outside Post-0.5 Candidates. Every triage card is closed, and no security,
-  item-loss, money or data finding is carded past the gate release.
-- No breaking change is waiting outside the 0.5.0 cycle, so every release before 0.5.0 is a patch.
-- CI is green on the gate tag: the unit tests, the MySQL 8.4, MariaDB 11.4 and PostgreSQL 17 suites and `sslTest`,
-  `ConventionPluginsTest`, `PublicApiRulesTest` in every module, the coverage gate and javadoc with doclint. The
-  upgrade tests from a 0.1.0 database and `config.yml` (TFY-100) pass on the gate jars, and every bug card closed
-  since 0.1.0 has a regression test that fails without its fix.
-- The live checks TFY-14, TFY-15, TFY-23, TFY-26, TFY-28 and TFY-36 passed with notes on their cards, and ran
-  again on the gate jars on Paper 26.3 and Folia 26.3, with the smoke run on Paper 26.2 build 135.
-- The docs name the gate release, the Upgrading from 0.1 page (TFY-101) matches the CHANGELOG Breaking and Changed entries,
-  and the docs tell a plugin to pin an exact released Taffy version.
-- A plugin jar built with the conventions relocates Taffy, has a loader key when it lists runtime libraries and
-  carries its own `META-INF/LICENSE`.
+- No breaking change is waiting: every decision card with a breaking option is answered and its break shipped, and
+  no element is marked `@Deprecated(forRemoval = true)`.
+- No bug or security card is open outside Post-0.5 Candidates, and no security, item-loss, money or data finding is
+  open at all.
+- CI is green on the candidate tag: the unit tests, the MySQL 8.4, MariaDB 11.4 and PostgreSQL 17 suites and
+  `sslTest`, `ConventionPluginsTest`, `PublicApiRulesTest` in every module, the coverage gate, javadoc with doclint
+  and the compile against the oldest supported Paper build. The upgrade tests from a 0.1.0 database and `config.yml`
+  (TFY-100) pass.
+- The live checks TFY-14, TFY-15, TFY-23, TFY-26, TFY-28 and TFY-36, with the client steps of their checklists,
+  pass on the candidate jars on Paper 26.3 and Folia 26.3, with the smoke run on Paper 26.1.2 build 66.
+- At least one plugin has run a released Taffy in production for 30 days with FastStats error tracking on, and no
+  card it opened against Taffy is open.
+- The docs name the candidate release, the Upgrading from 0.1 page matches every CHANGELOG Breaking, Changed and
+  Removed entry, and the copied `<prefix>schema_version` of 0.1.0 to 0.3.2 has a decided end (TFY-237).
+- A plugin jar built with the conventions relocates Taffy, has a loader key that names a class of the jar when it
+  lists runtime libraries, and carries its own `META-INF/LICENSE`.
 
 ### Plugin readiness
 
-Every plugin's first step onto Taffy needs only the fixes, so it can start once the gate passes. A need below is
+Every plugin's first step onto Taffy needs only the fixes, so it can start once its seven-day run passes. A need below is
 a card whose plugin list names code the plugin runs today; planned capabilities are not needs. Later releases
 replace copies a plugin keeps until then.
 
 | Plugin | Needs complete at | What it waits for |
 |---|---|---|
-| ProVouchers | 0.4.1 for its first step, 0.4.10 for all | Its first step is `taffy-metrics` and one `taffy-platform` `ErrorReports`, once the gate passes and its seven-day run is done. Its platform, metrics and config code and the item building of `CustomItems` are where Taffy came from. Its own player cache (0.4.5), item setters (0.4.6), Vault lookup (0.4.7), sends by key and section lists (0.4.8), YAML writer (0.4.9), and status lines, diagnostics and command helpers (0.4.10) are replaced later. |
+| ProVouchers | 0.4.1 for its first step, 0.4.10 for all | Its first step is `taffy-metrics` and one `taffy-platform` `ErrorReports`, once its seven-day run (TFY-209) is done, pinned to an exact released Taffy version. Its platform, metrics and config code and the item building of `CustomItems` are where Taffy came from. Its own player cache (0.4.5), item setters (0.4.6), Vault lookup (0.4.7), sends by key and section lists (0.4.8), YAML writer (0.4.9), and status lines, diagnostics and command helpers (0.4.10) are replaced later. |
 | Tradefloor | 0.4.7 | Bedrock detection (0.4.3), scheduling, `tryStart` and `PdcKey.remove` (0.4.4), the test kit and player cache (0.4.5), `ItemBuilder` and amounts (0.4.6), prefix and cached placeholders and the change-only Vault lookup (0.4.7). |
 | Slate | 0.4.11 | Dialog prompts outside a Taffy menu (0.4.3), scheduling (0.4.4), `ItemBuilder` (0.4.6), placeholders and the item reload callback (0.4.7), the Kotlin answer and language and config readers (0.4.8), the storage and config tools (0.4.9), diagnostics, command helpers and the update notice (0.4.10), and display holograms (0.4.11). |
-| Conduit | 0.4.10 for its runtime step, 0.4.19 for the `conduit-api` rules check | Test scope first, outside the production gate: `RaceRunner` and `FaultyDataSource` from `taffy-test`, then the `ApiRules` instance form for `conduit-api` (TFY-187). Runtime modules only after Conduit's contract 1.1 release, private and relocated in `conduit-core`, never in `conduit-api` or `conduit-test-fixtures`: the task handles (0.4.4), cached placeholders (0.4.7), the update check (0.4.10), config and metrics. No PlayerPoints hook: Conduit's bridge owns its adaptation. |
+| Conduit | 0.4.10 for its runtime step, 0.4.19 for the `conduit-api` rules check | Test scope first, which needs no seven-day run: `RaceRunner` and `FaultyDataSource` from `taffy-test`, then the `ApiRules` instance form for `conduit-api` (TFY-187). Runtime modules only after Conduit's contract 1.1 release, private and relocated in `conduit-core`, never in `conduit-api` or `conduit-test-fixtures`: the task handles (0.4.4), cached placeholders (0.4.7), the update check (0.4.10), config and metrics. No PlayerPoints hook: Conduit's bridge owns its adaptation. |
 | Ledger | 0.4.19 | Its plugin internals only; no Taffy type crosses the Conduit boundary. `taffy-storage` on SQLite as the transaction base of its engine (proof of concept on 0.4.18), `MinorUnits` and a connection discarded after a failed rollback (0.4.19), amounts (0.4.6), language files from a folder and sends by key (0.4.8), batch statements (0.4.9), diagnostics and command helpers (0.4.10), and the importer shell as optional command plumbing (0.4.15). No PlayerPoints hook: Ledger's live adapter retires in favour of Conduit's bridge. Its jar must relocate Taffy before its first Taffy build. |
 
 Each plugin's first Taffy build runs on the test server for seven days with FastStats error tracking on before
@@ -413,8 +412,8 @@ it reaches production (TFY-209). Each plugin's run is a card on that plugin's ow
 closes on its own scope.
 
 ProVouchers' first step takes `taffy-metrics` and one `taffy-platform` `ErrorReports` held behind its own static
-`ErrorReports` facade, with the clear and the metrics shutdown moved to its last disable step. It waits for TFY-102
-on the 0.4.1 jars, which covers the metrics cards TFY-78, TFY-79, TFY-80, TFY-81, TFY-168 and TFY-169, the release
+`ErrorReports` facade, with the clear and the metrics shutdown moved to its last disable step. The 1.0.0 exit
+criteria check the released metrics cards TFY-78, TFY-79, TFY-80, TFY-81, TFY-168 and TFY-169, the release
 guards TFY-88 and TFY-83, and the shaded-jar guard TFY-99, so no ProVouchers check stands in for an unreleased Taffy
 guard. Its live check is TFY-26 on the test server with Folia (TFY-97) and the probe jars (TFY-147), then the
 seven-day run (TFY-209). The platform classes it takes next are not a drop-in swap: `CooldownManager`, `TaskGate`,
@@ -427,11 +426,18 @@ stay in ProVouchers.
 ### Decisions
 
 Open decision cards: TFY-147 (which plugin jars run the live checks, 0.2.3), the backlog cards TFY-218, TFY-228,
-TFY-230 to TFY-234, TFY-236 to TFY-239, TFY-244, TFY-249, TFY-254, TFY-258 and TFY-261 from the gate runs,
-of which TFY-230 to TFY-233, TFY-236 to TFY-238, TFY-244, TFY-249, TFY-254 and TFY-261 have an option that waits for 0.5.0,
-TFY-339 and TFY-262 (the patch rulings, answered in 0.4.24), TFY-271 and TFY-349 (the 1.0.0 exit criteria) in
-0.5.0, TFY-340 (later taffy-expression additions, in Post-0.5 Candidates), and TFY-145 and TFY-146
-(cross-server coordination, answered in 0.5.0, and a command module, answered in 0.4.29). Each carries a suggested answer. Of the board
+TFY-234, TFY-239 and TFY-258 from the gate runs, and TFY-340 (later taffy-expression additions, in Post-0.5
+Candidates). Each carries a suggested answer. TFY-339 and TFY-262, the patch rulings, were answered in 0.4.24 and
+TFY-146, a command module, in 0.4.29.
+
+Answered in 0.5.0, each with its ruling on the card. A click is checked against `ItemLayout.permission` (TFY-232), a
+chat line typed while the `Answer.Later` of an ask in chat runs reaches no one (TFY-231), runtime libraries without a
+`paper-plugin.yml` fail the build (TFY-244), a loader key that names a class the jar lacks fails it (TFY-271), a
+root project without a `LICENSE` warns (TFY-254), the catalog carries `mockito-junit-jupiter` (TFY-249), and the
+1.0.0 exit criteria replace the production gate (TFY-349). Left as released: the listeners `Menus.shutdown` keeps
+(TFY-230), `Menus.Parts` taking `EntityThread` (TFY-233), `SslMode.PREFER` on MariaDB (TFY-236), the copied version
+table (TFY-237, until the 1.0.0 criteria), the default version table name (TFY-238) and the asks one `Menus` ends
+(TFY-261). Taffy stays single-server before 1.0 (TFY-145), as Not planned states. Of the board
 moves proposed in Taffy Gaps for ProVouchers, none that waits on TFY-96 or TFY-207 applies: TFY-35, TFY-104,
 TFY-105, TFY-128 and the 0.4.12 to 0.4.15 cards keep their releases under the TFY-96 answer, and TFY-102, TFY-147,
 TFY-26, TFY-28, the 0.2.1 metrics cards, TFY-99 and TFY-85 keep theirs under the TFY-207 answer. The moves that
@@ -461,8 +467,8 @@ Answered: TFY-191. A patch keeps consumer builds unchanged except for a new inte
 bStats or security bumps, as the Patches row of Versioning and publishing states, and safety fixes are backported
 to the last 0.4.x line once 0.5.0 exists.
 
-Answered: TFY-207. The single gate stands: readiness is judged for the whole library, and TFY-102 is the gate for
-every plugin's first step.
+Answered: TFY-207. The single gate stands: readiness is judged for the whole library. TFY-102 was that gate until it
+was cancelled, and from 0.5.0 the 1.0.0 exit criteria are.
 
 Answered: TFY-192. From 0.2.0 Taffy compiles against the newest 26.3 stable paper-api and supports Paper 26.2
 build 135 (the final 26.2 build) or newer and Folia 26.3 build 8 or newer, since Folia 26.2 has no stable build.
@@ -486,17 +492,17 @@ unrelocated fixes its own packaging.
   check runs again on each one.
 - The paid item plugins and Geyser may not all be available on the test server. Checks they need stay on mocks
   and are written as untested.
-- Paper 26.2 is unsupported upstream, so the floor gets no exploit fixes. A plugin built on 0.2.0 still loads on
+- Paper 26.1.2 is unsupported upstream, so the floor gets no exploit fixes. A plugin built on 0.2.0 still loads on
   an older server, because `paper-plugin.yml` rejects only an api-version below 1.19, and fails at the first
   missing method. Integrations pinned to versions that do not declare 26.3 (Vault, MiniPlaceholders, ItemsAdder,
-  HeadDatabase, PlayerPoints, HologramLib, WorldEdit 7.4.4) and WorldGuard 7.0.19 on 26.2 are checked live.
-- A build against the 26.3 pin can call a method Paper 26.2 lacks. TFY-193 compiles the main sources against
-  26.2 build 135 from 0.2.0, and the pin stays unchanged within a minor.
+  HeadDatabase, PlayerPoints, HologramLib, WorldEdit 7.4.4) and WorldGuard 7.0.19 on 26.1.2 are checked live.
+- A build against the 26.3 pin can call a method the oldest supported Paper lacks. TFY-193 compiles the main
+  sources against that build, 26.1.2 build 66 from 0.4.18, and the pin stays unchanged within a minor.
 - `Messages` fills lower-case placeholder names only unless the plugin opts in: from 0.4.8
   `withBracedNamesIgnoringCase()` lets the `{name}` alias match camelCase names (TFY-175). A Kotlin plugin is
   tested beside the conventions from 0.4.8 (TFY-119); the catalog has no Kotlin entry until the owner rules on it.
-- Triage can confirm more safety findings than one release holds. They take a follow-up patch before the gate,
-  never a later release.
+- Triage can confirm more safety findings than one release holds. They take a follow-up patch before the 1.0.0
+  release candidate, never a later release.
 
 ## Versioning and publishing
 
@@ -764,5 +770,8 @@ plugins on a server.
   TFY-165.
 - Persistent idempotency, rounding modes, currency arithmetic or exchange helpers: Ledger owns financial
   semantics. `MinorUnits` converts and refuses, nothing more.
+- Cross-server messaging, cache invalidation and a Redis module (TFY-145): Taffy stays single-server before 1.0. A
+  named database lock in `taffy-storage` returns with a card that states the critical section it guards and
+  whether the hold outlives a transaction.
 - A mock server library for tests.
 - Shipping Taffy as a standalone plugin.

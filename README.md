@@ -151,7 +151,11 @@ and runs javadoc with `-Xdoclint:all,-missing` and `--no-fonts`, so a broken com
 - relocation of `org.bstats`, `dev.faststats` and `so.alaz.taffy` to `<group>.libs.*`, and a build failure when
   the group is blank, or is `so.alaz.taffy` or a package inside it,
 - `RuntimeLibraries.COORDINATES` in the `<group>` package when `paperPlugin.runtimeLibraries` is not empty, and a
-  build failure when `paper-plugin.yml` then has no `loader` key or the key has no value,
+  build failure when the main resources then hold no `paper-plugin.yml`, when its `loader` key is missing or has no
+  value, or when the key names a class that is in neither the compiled classes nor the jars the plugin jar is built
+  from,
+- `META-INF/taffy/channel` in the jar when `paperPlugin.channel` is set, such as `modrinth`, which
+  `MetricsBuilder.downloadSource()` reports as the `download_source` chart,
 - `compileAgainstPaperFloor`, which compiles the main Java sources against paper-api 26.1.2.build.66-stable, the
   oldest Paper build Taffy supports. No other task depends on it;
   `tasks.check { dependsOn("compileAgainstPaperFloor") }` makes it part of `check`.

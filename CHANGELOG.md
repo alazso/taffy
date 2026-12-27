@@ -3,6 +3,48 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.0] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `MetricsBuilder.downloadSource()` adds a `download_source` chart to bStats and FastStats with the place the
+  plugin's jar was downloaded from, so the charts show how many running servers each marketplace brought. The place
+  is the first line of `META-INF/taffy/channel` in the plugin's jar, in lowercase and cut at 32 characters, and
+  `other` for a jar without it.
+- `paperPlugin.channel` of `so.alaz.taffy.paper-plugin` names the place a build is published to, such as `modrinth`
+  or `hangar`, and `processResources` writes it to `META-INF/taffy/channel`. A value that is not 1 to 32 letters,
+  digits, hyphens and underscores fails `generatePluginChannel`. A build that does not set it writes nothing.
+- `StorageSettings.versionTableFor(Plugin)` gives the name of the table that records the applied migrations of the
+  storage started for the plugin with those settings: the name set with `versionTable`, or else the default named
+  after the plugin.
+- The `alaz` catalog has `alaz.mockito.junit.jupiter`, at the version of `alaz.mockito.core`, so a plugin test can
+  use `MockitoExtension`.
+
+### Changed
+- Breaking: a click that would run the action of a menu item whose `ItemLayout.permission` the viewer lacks is
+  cancelled, runs no handler and draws the menu again, which leaves the item out. Before, a viewer who lost the
+  permission while the menu was open could click the item until the next redraw.
+- Breaking: while the future of an `Answer.Later`, or of a `TextRequest` whose check decides later, runs for an ask
+  in chat, a chat line the asked player types is cancelled and reaches no one, as an answer would. Before, it was
+  sent as public chat.
+- Breaking: the built-in `region` condition denies with `condition.region-unavailable` when the region lookup
+  fails, as it does while no region plugin is available. Before, a failed lookup denied with `condition.region`, as
+  if the player stood in none of the listed regions.
+- Breaking: `verifyPluginLoader` fails a build that lists `paperPlugin.runtimeLibraries` while
+  the main resources hold no `paper-plugin.yml`, since nothing then names a loader that downloads them.
+- Breaking: `verifyPluginDescriptor` fails the build when the `loader` key of `paper-plugin.yml` names a class that
+  is in neither the compiled classes nor the jars the plugin jar is built from, such as a mistyped loader name. The
+  same check for `main` and `bootstrapper` still only warns.
+- `verifyPluginDescriptor` warns when the root project has no `LICENSE` file, since the conventions then add no
+  `META-INF/LICENSE` to the plugin jar. The licenses of the jars it shades stay under `META-INF/licenses`.
+
+### Removed
+- Breaking: `Menus.listener()` and `Prompts.listener()` are gone. The menus and the prompts register their own
+  listener when they are built, so remove the `registerEvents` call that took one of them.
+- Breaking: `EconomyProvider.vault(Plugin, ErrorReports, boolean, Scheduler.Mode, Integer)` is gone. Call
+  `EconomyProvider.vault(owner, errors, switchedOn, mode == Scheduler.Mode.FOLIA, scale)`.
+
 ## [0.4.34] - 2026-12-26
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
