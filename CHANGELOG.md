@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.4] - Unreleased
+## [0.5.4] - 2026-12-26
 
 ### Added
 - `ConditionTree` composes conditions a plugin supplies with `all`, `any`, `not` and `atLeast`, over a value of the
