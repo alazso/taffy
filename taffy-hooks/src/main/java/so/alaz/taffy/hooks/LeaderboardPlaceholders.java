@@ -23,8 +23,11 @@ final class LeaderboardPlaceholders {
         return rank.isPresent() ? Integer.toString(rank.getAsInt()) : "";
     }
 
-    static String rankDisplay(Leaderboard board, UUID id, String none) {
+    static String rankDisplay(Leaderboard board, UUID id, String none, String loading) {
         Leaderboard.Snapshot snapshot = board.snapshot();
+        if (!snapshot.loaded()) {
+            return loading;
+        }
         OptionalInt rank = snapshot.rank(id);
         if (rank.isPresent()) {
             return Integer.toString(rank.getAsInt());
@@ -37,7 +40,7 @@ final class LeaderboardPlaceholders {
     }
 
     static @Nullable String top(Leaderboard board, Function<BigDecimal, @Nullable String> value, String none,
-                                String rest) {
+                                String loading, String rest) {
         int split = -1;
         for (int index = 0; index < rest.length(); index++) {
             char c = rest.charAt(index);
@@ -65,6 +68,9 @@ final class LeaderboardPlaceholders {
             return null;
         }
         Leaderboard.Snapshot snapshot = board.snapshot();
+        if (!snapshot.loaded()) {
+            return loading;
+        }
         List<Leaderboard.Entry> top = snapshot.top();
         if (place > top.size()) {
             return none;

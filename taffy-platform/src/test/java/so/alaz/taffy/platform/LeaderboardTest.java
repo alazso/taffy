@@ -240,6 +240,17 @@ final class LeaderboardTest {
         assertThat(snapshot.tracked(ONE)).isFalse();
         assertThat(snapshot.rank(ONE)).isEmpty();
         assertThat(snapshot.exactRanks()).isEqualTo(2_000);
+        assertThat(snapshot.loaded()).isFalse();
+    }
+
+    @Test
+    void aFirstReconcileThatRanksNobodyGivesALoadedEmptySnapshot() {
+        Leaderboard board = loaded(board());
+
+        Snapshot snapshot = board.snapshot();
+        assertThat(snapshot.loaded()).isTrue();
+        assertThat(snapshot.top()).isEmpty();
+        assertThat(snapshot.tracked(ONE)).isFalse();
     }
 
     @Test
@@ -265,10 +276,12 @@ final class LeaderboardTest {
         verify(scheduler).repeatingAsyncTask(run.capture(), any(), any());
         run.getValue().run();
         assertThat(board.snapshot().top()).hasSize(1);
+        assertThat(board.snapshot().loaded()).isTrue();
 
         board.close();
 
         verify(task).cancel();
+        assertThat(board.snapshot().loaded()).isFalse();
         assertThat(board.snapshot().top()).isEmpty();
         assertThat(board.snapshot().tracked(ONE)).isFalse();
         assertThat(board.snapshot().exactRanks()).isEqualTo(3_000);
@@ -702,6 +715,26 @@ final class LeaderboardTest {
     }
 
     @Test
+    void aFilterThatThrowsAtTheFirstSortLeavesTheBoardNotLoadedUntilASortSucceeds() {
+        AtomicReference<RuntimeException> failure = new AtomicReference<>(new IllegalStateException("broken"));
+        Leaderboard board = loaded(board(DEFAULTS, (id, value) -> {
+            RuntimeException thrown = failure.get();
+            if (thrown != null) {
+                throw thrown;
+            }
+            return true;
+        }), entry(ONE, "Ann", "5"));
+        assertThat(board.snapshot().loaded()).isFalse();
+
+        failure.set(null);
+        advance(Duration.ofSeconds(5));
+        board.tick();
+
+        assertThat(board.snapshot().loaded()).isTrue();
+        assertThat(ids(board.snapshot())).containsExactly(ONE);
+    }
+
+    @Test
     void aFilterThatThrowsKeepsTheSnapshotIsReportedAndRetriedAfterOneSortInterval() {
         AtomicReference<RuntimeException> failure = new AtomicReference<>();
         Leaderboard board = loaded(board(DEFAULTS, (id, value) -> {
@@ -1073,6 +1106,7 @@ final class LeaderboardTest {
         advance(Duration.ofSeconds(10));
         board.tick();
         assertThat(board.snapshot().top()).isEmpty();
+        assertThat(board.snapshot().loaded()).isFalse();
 
         advance(Duration.ofSeconds(20));
         board.tick();
@@ -1081,6 +1115,7 @@ final class LeaderboardTest {
 
         assertThat(calls).hasValue(2);
         assertThat(board.snapshot().top()).containsExactly(entry(ONE, "Ann", "5"), entry(LAST, "Zed", "2"));
+        assertThat(board.snapshot().loaded()).isTrue();
     }
 
     @Test

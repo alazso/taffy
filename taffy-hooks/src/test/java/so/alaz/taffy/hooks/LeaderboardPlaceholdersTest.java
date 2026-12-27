@@ -36,6 +36,7 @@ final class LeaderboardPlaceholdersTest {
     private static final UUID NAMELESS = UUID.fromString("1234abcd-0000-0000-0000-000000000003");
     private static final UUID STRANGER = UUID.fromString("ffffffff-0000-0000-0000-000000000000");
     private static final Function<BigDecimal, String> VALUE = amount -> "$" + amount.toPlainString();
+    private static final String LOADING = "...";
 
     private final ErrorReports errors = new ErrorReports();
     private final CapturedLog log = new CapturedLog();
@@ -85,7 +86,7 @@ final class LeaderboardPlaceholdersTest {
     }
 
     private static String top(Leaderboard board, String rest) {
-        return LeaderboardPlaceholders.top(board, VALUE, "-", rest);
+        return LeaderboardPlaceholders.top(board, VALUE, "-", LOADING, rest);
     }
 
     @Test
@@ -102,9 +103,9 @@ final class LeaderboardPlaceholdersTest {
     void rankDisplayGivesTheRankThenTheExactRanksWithAPlusThenNone() {
         Leaderboard board = deep();
 
-        assertThat(LeaderboardPlaceholders.rankDisplay(board, id(1_002), "-")).isEqualTo("1");
-        assertThat(LeaderboardPlaceholders.rankDisplay(board, id(2), "-")).isEqualTo("1000+");
-        assertThat(LeaderboardPlaceholders.rankDisplay(board, STRANGER, "-")).isEqualTo("-");
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, id(1_002), "-", LOADING)).isEqualTo("1");
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, id(2), "-", LOADING)).isEqualTo("1000+");
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, STRANGER, "-", LOADING)).isEqualTo("-");
     }
 
     @Test
@@ -175,21 +176,46 @@ final class LeaderboardPlaceholdersTest {
     void theValueTextComesFromTheFunctionAndNullGivesNoValue() {
         Leaderboard board = board(entry(ANN, "Ann", "5"));
 
-        assertThat(LeaderboardPlaceholders.top(board, amount -> amount.toPlainString() + " coins", "-", "1_value"))
+        Function<BigDecimal, String> coins = amount -> amount.toPlainString() + " coins";
+        assertThat(LeaderboardPlaceholders.top(board, coins, "-", LOADING, "1_value"))
             .isEqualTo("5 coins");
-        assertThat(LeaderboardPlaceholders.top(board, amount -> null, "-", "1_value")).isNull();
+        assertThat(LeaderboardPlaceholders.top(board, amount -> null, "-", LOADING, "1_value")).isNull();
     }
 
     @Test
-    void aPlaceBeforeTheFirstReconcileGivesNoneAtOnce() {
+    void aPlaceBeforeTheFirstReconcileGivesTheLoadingTextAtOnce() {
         Leaderboard board = rig(LeaderboardSettings.DEFAULTS, CompletableFuture::new).board();
 
         assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
-            assertThat(top(board, "1_name")).isEqualTo("-");
+            assertThat(top(board, "1_name")).isEqualTo(LOADING);
+            assertThat(top(board, "1_value")).isEqualTo(LOADING);
+            assertThat(top(board, "1_rank")).isEqualTo(LOADING);
             assertThat(LeaderboardPlaceholders.rank(board, ANN)).isEmpty();
-            assertThat(LeaderboardPlaceholders.rankDisplay(board, ANN, "-")).isEqualTo("-");
+            assertThat(LeaderboardPlaceholders.rankDisplay(board, ANN, "-", LOADING)).isEqualTo(LOADING);
             assertThat(LeaderboardPlaceholders.tracked(board, ANN)).isEqualTo("false");
         });
+        assertThat(top(board, "11_name")).isNull();
+        assertThat(top(board, "1_other")).isNull();
+    }
+
+    @Test
+    void aLoadedBoardThatRanksNobodyGivesTheNoneText() {
+        Leaderboard board = board();
+
+        assertThat(board.snapshot().loaded()).isTrue();
+        assertThat(top(board, "1_name")).isEqualTo("-");
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, ANN, "-", LOADING)).isEqualTo("-");
+    }
+
+    @Test
+    void aClosedBoardGivesTheLoadingTextAgain() {
+        Leaderboard board = board(entry(ANN, "Ann", "5"));
+        assertThat(top(board, "1_name")).isEqualTo("Ann");
+
+        board.close();
+
+        assertThat(top(board, "1_name")).isEqualTo(LOADING);
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, ANN, "-", LOADING)).isEqualTo(LOADING);
     }
 
     @Test
@@ -197,7 +223,7 @@ final class LeaderboardPlaceholdersTest {
         assertThat(Locale.getDefault().getLanguage()).isEqualTo("tr");
         Leaderboard board = deep();
 
-        assertThat(LeaderboardPlaceholders.rankDisplay(board, id(1), "-")).isEqualTo("1000+");
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, id(1), "-", LOADING)).isEqualTo("1000+");
         assertThat(LeaderboardPlaceholders.tracked(board, id(1))).isEqualTo("true");
         assertThat(top(board, "1_name")).isEqualTo("IRMAK");
         assertThat(top(board, "1_value")).isEqualTo("$1002");
@@ -207,9 +233,9 @@ final class LeaderboardPlaceholdersTest {
     void theNoneTextIsPassedOnAsWritten() {
         Leaderboard board = board(entry(ANN, "Ann", "5"));
 
-        assertThat(LeaderboardPlaceholders.top(board, VALUE, "", "2_name")).isEmpty();
-        assertThat(LeaderboardPlaceholders.top(board, VALUE, "<red>-", "2_name")).isEqualTo("<red>-");
-        assertThat(LeaderboardPlaceholders.rankDisplay(board, STRANGER, "<red>-")).isEqualTo("<red>-");
+        assertThat(LeaderboardPlaceholders.top(board, VALUE, "", LOADING, "2_name")).isEmpty();
+        assertThat(LeaderboardPlaceholders.top(board, VALUE, "<red>-", LOADING, "2_name")).isEqualTo("<red>-");
+        assertThat(LeaderboardPlaceholders.rankDisplay(board, STRANGER, "<red>-", LOADING)).isEqualTo("<red>-");
     }
 
     @Test

@@ -83,6 +83,7 @@ import java.util.logging.Logger;
  * <p><b>Reads.</b> {@link #snapshot()} reads one field and never waits. A snapshot is replaced as a whole, so a
  * reader sees one sort's ranking: never part of one, and never none in place of one. Until the first reconcile is
  * applied the snapshot is empty, so the board never ranks the few ids changed since it started as if they were all.
+ * {@link Snapshot#loaded()} tells that empty snapshot apart from a sorted one that ranks nobody.
  * Two changes that commit together, such as both sides of a transfer, reach the board as two calls, so one snapshot
  * can hold one of them without the other.
  *
@@ -349,7 +350,8 @@ public final class Leaderboard implements AutoCloseable {
     }
 
     /**
-     * The ranking of the last sort: empty before the first reconcile is applied and after {@link #close()}. Never
+     * The ranking of the last sort: empty and not {@linkplain Snapshot#loaded() loaded} before the first sort, which
+     * follows the first reconcile applied, and after {@link #close()}. Never
      * waits and never returns {@code null}. A later call can give a newer snapshot, so a caller that reads several
      * things of one ranking keeps one snapshot. Any thread.
      *
@@ -631,7 +633,7 @@ public final class Leaderboard implements AutoCloseable {
             }
         }
         Snapshot next = new Snapshot(List.copyOf(selected.subList(0, Math.min(current.topSize(), selected.size()))),
-            places, exact);
+            places, exact, true);
         synchronized (lock) {
             if (closed) {
                 return;
@@ -703,15 +705,29 @@ public final class Leaderboard implements AutoCloseable {
         private final List<Entry> top;
         private final Map<UUID, Integer> places;
         private final int exactRanks;
+        private final boolean loaded;
 
-        private Snapshot(List<Entry> top, Map<UUID, Integer> places, int exactRanks) {
+        private Snapshot(List<Entry> top, Map<UUID, Integer> places, int exactRanks, boolean loaded) {
             this.top = top;
             this.places = places;
             this.exactRanks = exactRanks;
+            this.loaded = loaded;
         }
 
         static Snapshot empty(int exactRanks) {
-            return new Snapshot(List.of(), Map.of(), exactRanks);
+            return new Snapshot(List.of(), Map.of(), exactRanks, false);
+        }
+
+        /**
+         * Whether a sort made this snapshot, which the board runs only once a reconcile has been applied, so an
+         * empty snapshot that is loaded ranks nobody. {@code false} for the empty snapshot the board gives before
+         * its first sort, also while a first reconcile keeps failing or the filter throws at every sort, and after
+         * {@link Leaderboard#close()}.
+         *
+         * @since 0.5.3
+         */
+        public boolean loaded() {
+            return loaded;
         }
 
         /**

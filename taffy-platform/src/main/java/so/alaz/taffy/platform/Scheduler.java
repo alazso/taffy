@@ -38,9 +38,10 @@ import java.util.function.Supplier;
  * completes exceptionally, {@link #asyncExecutor} rejects, and {@link #asyncOrRun} runs the task on the calling
  * thread. The methods that return a {@link ScheduledTask} ({@link #repeatingAsyncTask}, {@link #delayedGlobal},
  * {@link #repeatingGlobal}, {@link #delayedEntity}, {@link #repeatingEntity}, {@link #region},
- * {@link #delayedRegion} and {@link #repeatingRegion}) return {@code null} and run nothing, and the two entity
- * ones first run {@code retired} on the calling thread. A {@code null} from them always means the task was
- * refused: besides a plugin that is not enabled, only an entity that is already removed gives one.
+ * {@link #delayedRegion}, {@link #repeatingRegion} and the four {@code repeating...WithHandle} methods) return
+ * {@code null} and run nothing, and the entity ones first run {@code retired} on the calling thread. A
+ * {@code null} from them always means the task was refused: besides a plugin that is not enabled, only an entity
+ * that is already removed gives one.
  *
  * <p>A returned {@link ScheduledTask} is Paper's own handle, and its {@code cancel()} stops that one task. The
  * global, entity and region schedulers count in server ticks of 50 ms, so a {@link Duration} given to
@@ -49,11 +50,14 @@ import java.util.function.Supplier;
  * one tick, zero and negative values included, is one tick: Paper accepts no shorter delay or period. The async
  * methods pass milliseconds and count no ticks.
  *
- * <p>A task is not passed its own handle. A task that stops itself cancels the returned handle, which its caller
- * keeps where the task's thread reads it, in a {@code volatile} field or an
- * {@link java.util.concurrent.atomic.AtomicReference}. When the scheduling call is made on another thread than the
- * one that runs the task, a first run can start before the caller has stored the handle, as it can at once with a
- * zero initial delay of {@link #repeatingAsyncTask}. Such a run finds no handle to cancel, and a later run does.
+ * <p>{@link #repeatingAsyncWithHandle}, {@link #repeatingGlobalWithHandle}, {@link #repeatingEntityWithHandle}
+ * and {@link #repeatingRegionWithHandle} pass the task its own {@link ScheduledTask} on every run, the handle they
+ * return, so a task stops itself with {@code cancel()} on the handle it is given, also on a first run that starts
+ * before the scheduling call has returned. A task of the other methods is not passed its handle: one that stops
+ * itself cancels the returned handle, which its caller keeps where the task's thread reads it, in a
+ * {@code volatile} field or an {@link java.util.concurrent.atomic.AtomicReference}, and a first run that starts
+ * before the caller has stored the handle, as it can at once with a zero initial delay of
+ * {@link #repeatingAsyncTask}, finds no handle to cancel.
  *
  * <p>A task Paper accepted but has not run by the time the owning plugin disables may never run: an entity
  * task then runs neither its task nor its retired callback, and a delayed task is cancelled. {@link #close}
@@ -70,8 +74,9 @@ import java.util.function.Supplier;
  * it was built with, under the source {@code scheduler.global}, {@code scheduler.async} or
  * {@code scheduler.entity}, and then rethrows it unchanged, so Paper logs and handles it as it would without the
  * scheduler. The same holds for the methods that return a {@link ScheduledTask}: the global ones report under
- * {@code scheduler.global}, {@link #repeatingAsyncTask} under {@code scheduler.async}, the entity ones under
- * {@code scheduler.entity} and the region ones under {@code scheduler.region}. The report is made through
+ * {@code scheduler.global}, {@link #repeatingAsyncTask} and {@link #repeatingAsyncWithHandle} under
+ * {@code scheduler.async}, the entity ones under {@code scheduler.entity} and the region ones under
+ * {@code scheduler.region}. The report is made through
  * {@link ErrorReports#reportUnhandled}, since nothing handles the error.
  * Each throw is reported once: a repeating task that throws on several runs is reported for each of them. A task
  * or {@code retired} callback run on the calling thread is not reported, and what it throws reaches the caller.
@@ -225,6 +230,21 @@ public final class Scheduler implements Dispatcher {
     }
 
     /**
+     * {@link #repeatingAsyncTask} for a task that is passed its own handle on every run, the task this method
+     * returns, so it can cancel itself, also on its first run. Everything else is as {@link #repeatingAsyncTask}
+     * states.
+     *
+     * @throws NullPointerException when {@code task} is {@code null}, before anything is scheduled
+     * @since 0.5.3
+     */
+    public @Nullable ScheduledTask repeatingAsyncWithHandle(Consumer<ScheduledTask> task, Duration initialDelay,
+                                                           Duration period) {
+        Consumer<ScheduledTask> run = reportedHandle(ASYNC_SOURCE, task);
+        return repeating(() -> server.getAsyncScheduler().runAtFixedRate(
+            plugin, run, initialDelay.toMillis(), period.toMillis(), TimeUnit.MILLISECONDS));
+    }
+
+    /**
      * Runs {@code task} once on the global region thread after {@code delay}, in ticks as the class description
      * states. Returns {@code null} when the plugin is not enabled (before {@code onEnable} or once it is
      * disabling): the task will never run. Paper cancels the task when the plugin disables, so one not yet due
@@ -245,6 +265,21 @@ public final class Scheduler implements Dispatcher {
     public @Nullable ScheduledTask repeatingGlobal(Runnable task, Duration initialDelay, Duration period) {
         return repeating(() -> server.getGlobalRegionScheduler().runAtFixedRate(
             plugin, reported(GLOBAL_SOURCE, task), ticks(initialDelay), ticks(period)));
+    }
+
+    /**
+     * {@link #repeatingGlobal} for a task that is passed its own handle on every run, the task this method
+     * returns, so it can cancel itself, also on its first run. Everything else is as {@link #repeatingGlobal}
+     * states.
+     *
+     * @throws NullPointerException when {@code task} is {@code null}, before anything is scheduled
+     * @since 0.5.3
+     */
+    public @Nullable ScheduledTask repeatingGlobalWithHandle(Consumer<ScheduledTask> task, Duration initialDelay,
+                                                            Duration period) {
+        Consumer<ScheduledTask> run = reportedHandle(GLOBAL_SOURCE, task);
+        return repeating(() -> server.getGlobalRegionScheduler().runAtFixedRate(
+            plugin, run, ticks(initialDelay), ticks(period)));
     }
 
     /**
@@ -301,8 +336,28 @@ public final class Scheduler implements Dispatcher {
     }
 
     /**
+     * {@link #repeatingRegion} for a task that is passed its own handle on every run, the task this method
+     * returns, so it can cancel itself, also on its first run. Everything else is as {@link #repeatingRegion}
+     * states.
+     *
+     * @throws NullPointerException when {@code task} is {@code null} or {@code location} has no world, before
+     *     anything is scheduled
+     * @throws IllegalArgumentException when the world of {@code location} is unloaded, as
+     *     {@link Location#getWorld()} throws it, before anything is scheduled
+     * @since 0.5.3
+     */
+    public @Nullable ScheduledTask repeatingRegionWithHandle(
+        Location location, Consumer<ScheduledTask> task, Duration initialDelay, Duration period) {
+        Objects.requireNonNull(task, "task");
+        return repeating(inRegion(location, reportedHandle(REGION_SOURCE, task), (world, chunkX, chunkZ, run) ->
+            server.getRegionScheduler().runAtFixedRate(
+                plugin, world, chunkX, chunkZ, run, ticks(initialDelay), ticks(period))));
+    }
+
+    /**
      * Cancels every task {@link #repeatingAsync}, {@link #repeatingAsyncTask}, {@link #repeatingGlobal},
-     * {@link #repeatingEntity} and {@link #repeatingRegion} started through this instance, whichever class
+     * {@link #repeatingEntity}, {@link #repeatingRegion} and the {@code repeating...WithHandle} methods started
+     * through this instance, whichever class
      * started it, and completes every future {@link #dispatch} returned whose task has not started, as a refused
      * call does: with {@link RejectedExecutionException} for {@link ThreadTag#GLOBAL} and {@link ThreadTag#ASYNC},
      * and with {@link EntityUnavailableException} for an entity tag. A task whose future is completed here never runs,
@@ -403,12 +458,28 @@ public final class Scheduler implements Dispatcher {
     public @Nullable ScheduledTask repeatingEntity(
         Entity entity, Runnable task, Runnable retired, Duration initialDelay, Duration period) {
         Objects.requireNonNull(task, "task");
+        return repeatingEntityWithHandle(entity, scheduled -> task.run(), retired, initialDelay, period);
+    }
+
+    /**
+     * {@link #repeatingEntity} for a task that is passed its own handle on every run, the task this method
+     * returns, so it can cancel itself, also on its first run. A task that cancels itself stops without
+     * {@code retired}. Everything else is as {@link #repeatingEntity} states.
+     *
+     * @throws NullPointerException when {@code task} or {@code retired} is {@code null}, before anything is
+     *     scheduled
+     * @since 0.5.3
+     */
+    public @Nullable ScheduledTask repeatingEntityWithHandle(
+        Entity entity, Consumer<ScheduledTask> task, Runnable retired, Duration initialDelay, Duration period) {
+        Objects.requireNonNull(task, "task");
         Objects.requireNonNull(retired, "retired");
         AtomicBoolean retiredRan = new AtomicBoolean();
         Runnable retiredByPaper = reporting(ENTITY_SOURCE, retired);
+        Consumer<ScheduledTask> run = reportedHandle(ENTITY_SOURCE, task);
         ScheduledTask added = repeating(() -> entity.getScheduler().runAtFixedRate(
             plugin,
-            reported(ENTITY_SOURCE, task),
+            run,
             () -> {
                 if (retiredRan.compareAndSet(false, true)) {
                     retiredByPaper.run();
@@ -506,6 +577,19 @@ public final class Scheduler implements Dispatcher {
     }
 
     /** {@code task} wrapped so that anything it throws is reported as unhandled, then rethrown unchanged. */
+    private Consumer<ScheduledTask> reportedHandle(String source, Consumer<ScheduledTask> task) {
+        Objects.requireNonNull(task, "task");
+        return scheduled -> {
+            try {
+                task.accept(scheduled);
+            } catch (Throwable failure) {
+                errors.reportUnhandled(source, failure);
+                throw failure;
+            }
+        };
+    }
+
+    /** {@code task} wrapped so that anything it throws is reported as unhandled, then rethrown unchanged. */
     private Runnable reporting(String source, Runnable task) {
         return () -> {
             try {
@@ -569,10 +653,15 @@ public final class Scheduler implements Dispatcher {
     /** A submission of {@code task} to the region owning the block {@code location} names at this call. */
     private Supplier<@Nullable ScheduledTask> inRegion(Location location, Runnable task, RegionSubmission submission) {
         Objects.requireNonNull(task, "task");
+        return inRegion(location, reported(REGION_SOURCE, task), submission);
+    }
+
+    private Supplier<@Nullable ScheduledTask> inRegion(Location location, Consumer<ScheduledTask> run,
+                                                       RegionSubmission submission) {
         World world = Objects.requireNonNull(location.getWorld(), "location world");
         int chunkX = location.getBlockX() >> 4;
         int chunkZ = location.getBlockZ() >> 4;
-        return () -> submission.submit(world, chunkX, chunkZ, reported(REGION_SOURCE, task));
+        return () -> submission.submit(world, chunkX, chunkZ, run);
     }
 
     /** {@code duration} in server ticks of 50 ms, rounded up, and at least one. */

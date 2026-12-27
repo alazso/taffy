@@ -3,6 +3,21 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.3] - Unreleased
+
+### Added
+- `Scheduler.repeatingAsyncWithHandle`, `repeatingGlobalWithHandle`, `repeatingEntityWithHandle` and
+  `repeatingRegionWithHandle` pass a repeating task its own `ScheduledTask` on every run, so a task that is done
+  stops itself with `cancel()`, also on a first run that starts before the scheduling call has returned. A task
+  that throws is reported and rethrown, an entity task's `retired` callback runs at most once, and a call while the
+  plugin is not enabled is refused, as for the other repeating methods.
+- `Leaderboard.Snapshot.loaded()` tells the empty snapshot a board gives before its first sort (so before its first
+  reconcile is applied, while a first reconcile keeps failing or the filter throws at every sort) and after
+  `close()` from a sorted snapshot that ranks nobody.
+  `PlaceholderExpansionBuilder.leaderboard(board, value, none, loading)` shows `loading` in the rank display and
+  top placeholders while the board has not loaded and after it is closed, so a scoreboard reads `...` rather than
+  an empty ranking right after a restart. The three-argument form shows `none` in both cases, as before.
+
 ## [0.5.2] - 2026-12-26
 
 ### Added

@@ -828,6 +828,65 @@ final class PlaceholderExpansionBuilderTest {
     }
 
     @Test
+    void theLoadingTextShowsUntilTheFirstReconcileAndTheNoneTextAfterIt() {
+        enabled(false, true);
+        Player viewer = mock(Player.class);
+        when(viewer.getUniqueId()).thenReturn(ANN);
+        Scheduler scheduler = mock(Scheduler.class);
+        when(scheduler.repeatingAsyncTask(any(), any(), any())).thenReturn(mock(ScheduledTask.class));
+        CompletableFuture<List<Leaderboard.Entry>> read = new CompletableFuture<>();
+        Leaderboard board = Leaderboard.start(scheduler, errors, log.logger, "baltop", LeaderboardSettings.DEFAULTS,
+            (id, value) -> true, () -> read);
+        ArgumentCaptor<Runnable> tick = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).repeatingAsyncTask(tick.capture(), any(), any());
+        register(new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(board, dollars(), "-", "..."));
+        String line = "<ledger_baltop_top:1:name>|<ledger_baltop_rank_display>|<ledger_baltop_rank>"
+            + "|<ledger_baltop_tracked>";
+
+        tick.getValue().run();
+        String loading = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            line, viewer, MiniPlaceholders.audienceGlobalPlaceholders()));
+        read.complete(List.of());
+        tick.getValue().run();
+        String loaded = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            line, viewer, MiniPlaceholders.audienceGlobalPlaceholders()));
+
+        assertThat(loading).isEqualTo("...|...||false");
+        assertThat(loaded).isEqualTo("-|-||false");
+    }
+
+    @Test
+    void theThreeArgumentFormGivesTheNoneTextBeforeTheFirstReconcileAndAfterClose() {
+        enabled(false, true);
+        Player viewer = mock(Player.class);
+        when(viewer.getUniqueId()).thenReturn(ANN);
+        Scheduler scheduler = mock(Scheduler.class);
+        when(scheduler.repeatingAsyncTask(any(), any(), any())).thenReturn(mock(ScheduledTask.class));
+        CompletableFuture<List<Leaderboard.Entry>> read = new CompletableFuture<>();
+        Leaderboard board = Leaderboard.start(scheduler, errors, log.logger, "baltop", LeaderboardSettings.DEFAULTS,
+            (id, value) -> true, () -> read);
+        ArgumentCaptor<Runnable> tick = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).repeatingAsyncTask(tick.capture(), any(), any());
+        register(new PlaceholderExpansionBuilder().identifier("ledger").leaderboard(board, dollars(), "-"));
+        String line = "<ledger_baltop_top:1:name>|<ledger_baltop_top:1:value>|<ledger_baltop_rank_display>";
+
+        tick.getValue().run();
+        String before = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            line, viewer, MiniPlaceholders.audienceGlobalPlaceholders()));
+        read.complete(List.of(new Leaderboard.Entry(ANN, "Ann", new BigDecimal("5"))));
+        tick.getValue().run();
+        String loaded = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            line, viewer, MiniPlaceholders.audienceGlobalPlaceholders()));
+        board.close();
+        String closed = PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(
+            line, viewer, MiniPlaceholders.audienceGlobalPlaceholders()));
+
+        assertThat(before).isEqualTo("-|-|-");
+        assertThat(loaded).isEqualTo("Ann|$5|1");
+        assertThat(closed).isEqualTo("-|-|-");
+    }
+
+    @Test
     void aValueFunctionThatThrowsGivesNoValueAndIsLoggedNotReported() {
         enabled(false, true);
         Player viewer = mock(Player.class);
@@ -871,6 +930,16 @@ final class PlaceholderExpansionBuilderTest {
             .isExactlyInstanceOf(NullPointerException.class).hasMessage("value");
         assertThatThrownBy(() -> builder.leaderboard(board, dollars(), null))
             .isExactlyInstanceOf(NullPointerException.class).hasMessage("none");
+        assertThatThrownBy(() -> builder.leaderboard(null, null, null))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("board");
+        assertThatThrownBy(() -> builder.leaderboard(null, dollars(), "-", "..."))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("board");
+        assertThatThrownBy(() -> builder.leaderboard(board, null, "-", "..."))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("value");
+        assertThatThrownBy(() -> builder.leaderboard(board, dollars(), null, "..."))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("none");
+        assertThatThrownBy(() -> builder.leaderboard(board, dollars(), "-", null))
+            .isExactlyInstanceOf(NullPointerException.class).hasMessage("loading");
 
         List<?> arguments = placeholderApiArguments(builder);
         assertThat(keys(arguments.get(3))).isEmpty();

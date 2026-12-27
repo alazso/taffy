@@ -267,9 +267,11 @@ public final class PlaceholderExpansionBuilder {
      * when asked without a player. MiniPlaceholders answers them through the player form for a player audience. The
      * top placeholders are one global prefix placeholder, {@code <board>_top}, which needs no player. Each
      * placeholder reads {@link Leaderboard#snapshot()} once when it is asked, never waits and never reads storage;
-     * before the board's first reconcile it answers as for an empty ranking. Digits are written with
-     * {@link Integer#toString(int)}, the same in every locale. A name and a value resolved for one line can come from
-     * two snapshots when a sort ran between them.
+     * while the board's snapshot is not {@linkplain Leaderboard.Snapshot#loaded() loaded}, as before its first
+     * reconcile and after it is closed, it answers as for an empty ranking, and
+     * {@link #leaderboard(Leaderboard, Function, String, String)} gives a text of its own for that case. Digits are
+     * written with {@link Integer#toString(int)}, the same in every locale. A name and a value resolved for one line
+     * can come from two snapshots when a sort ran between them.
      *
      * <p>{@code value} is called on the thread that asks for the placeholder, often the server thread or a Folia
      * region thread, with the value as recorded, its scale kept, so it is thread-safe and does not block, as
@@ -291,16 +293,43 @@ public final class PlaceholderExpansionBuilder {
         Objects.requireNonNull(board, "board");
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(none, "none");
+        return leaderboard(board, value, none, none);
+    }
+
+    /**
+     * {@link #leaderboard(Leaderboard, Function, String)} with a text of its own for a board whose snapshot is not
+     * {@linkplain Leaderboard.Snapshot#loaded() loaded}: until its first sort, so before its first reconcile is
+     * applied, while a first reconcile keeps failing or the filter throws at every sort, and after it is closed.
+     * The rank display placeholder and every top placeholder whose rest is valid then give {@code loading}, and
+     * {@code none} keeps its meaning of a ranking that does not reach the player or the place. The rank placeholder
+     * still gives empty text and the tracked placeholder {@code false}.
+     *
+     * @param board the leaderboard whose snapshot the placeholders read
+     * @param value gives the text of a value
+     * @param none the text for a player the loaded ranking does not rank and for a place it does not reach
+     * @param loading the text while the board has not loaded, such as {@code "..."} or {@code "loading"}, passed on
+     *     as written
+     * @return this builder
+     * @throws NullPointerException if an argument is {@code null}, with the message {@code board}, {@code value},
+     *     {@code none} or {@code loading}; nothing is added then
+     * @since 0.5.3
+     */
+    public PlaceholderExpansionBuilder leaderboard(Leaderboard board, Function<BigDecimal, @Nullable String> value,
+                                                   String none, String loading) {
+        Objects.requireNonNull(board, "board");
+        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(none, "none");
+        Objects.requireNonNull(loading, "loading");
         String name = board.name();
         player(name + "_rank", player -> LeaderboardPlaceholders.rank(board, player.getUniqueId()));
         offline(name + "_rank", player -> LeaderboardPlaceholders.rank(board, player.getUniqueId()));
         player(name + "_rank_display",
-            player -> LeaderboardPlaceholders.rankDisplay(board, player.getUniqueId(), none));
+            player -> LeaderboardPlaceholders.rankDisplay(board, player.getUniqueId(), none, loading));
         offline(name + "_rank_display",
-            player -> LeaderboardPlaceholders.rankDisplay(board, player.getUniqueId(), none));
+            player -> LeaderboardPlaceholders.rankDisplay(board, player.getUniqueId(), none, loading));
         player(name + "_tracked", player -> LeaderboardPlaceholders.tracked(board, player.getUniqueId()));
         offline(name + "_tracked", player -> LeaderboardPlaceholders.tracked(board, player.getUniqueId()));
-        globalPrefix(name + "_top", rest -> LeaderboardPlaceholders.top(board, value, none, rest));
+        globalPrefix(name + "_top", rest -> LeaderboardPlaceholders.top(board, value, none, loading, rest));
         return this;
     }
 

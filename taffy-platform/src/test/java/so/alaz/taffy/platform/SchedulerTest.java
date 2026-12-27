@@ -33,6 +33,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -1334,6 +1335,164 @@ final class SchedulerTest {
 
         assertThat(marked).containsExactlyInAnyOrder("global", "async", "delayedAsync", "repeatingAsync");
         assertThat(unmarked).contains("repeatingAsyncTask", "delayedGlobal", "repeatingGlobal", "delayedEntity",
-            "repeatingEntity", "region", "delayedRegion", "repeatingRegion");
+            "repeatingEntity", "region", "delayedRegion", "repeatingRegion", "repeatingAsyncWithHandle",
+            "repeatingGlobalWithHandle", "repeatingEntityWithHandle", "repeatingRegionWithHandle");
+    }
+
+    /** A Paper task whose handle remembers whether it was cancelled. */
+    private static ScheduledTask cancellable() {
+        ScheduledTask handle = mock(ScheduledTask.class);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        doAnswer(call -> {
+            cancelled.set(true);
+            return ScheduledTask.CancelledState.CANCELLED_BY_CALLER;
+        }).when(handle).cancel();
+        when(handle.isCancelled()).thenAnswer(call -> cancelled.get());
+        return handle;
+    }
+
+    /** Runs the task Paper received three times, as Paper repeats it, while its handle is not cancelled. */
+    private static ScheduledTask repeatAtOnce(Consumer<ScheduledTask> task, ScheduledTask handle) {
+        for (int run = 0; run < 3 && !handle.isCancelled(); run++) {
+            task.accept(handle);
+        }
+        return handle;
+    }
+
+    @Test
+    void aTaskWithItsHandleThatCancelsItselfOnItsFirstRunDoesNotRunAgainOnEveryForm() {
+        ScheduledTask async = cancellable();
+        ScheduledTask global = cancellable();
+        ScheduledTask entity = cancellable();
+        ScheduledTask region = cancellable();
+        when(asyncScheduler.runAtFixedRate(eq(plugin), any(), eq(0L), eq(1000L), eq(TimeUnit.MILLISECONDS)))
+            .thenAnswer(call -> repeatAtOnce(call.getArgument(1), async));
+        when(globalScheduler.runAtFixedRate(eq(plugin), any(), eq(1L), eq(20L)))
+            .thenAnswer(call -> repeatAtOnce(call.getArgument(1), global));
+        when(entityScheduler.runAtFixedRate(eq(plugin), any(), any(), eq(1L), eq(20L)))
+            .thenAnswer(call -> repeatAtOnce(call.getArgument(1), entity));
+        when(regionScheduler.runAtFixedRate(eq(plugin), eq(world), eq(1), eq(-1), any(), eq(1L), eq(20L)))
+            .thenAnswer(call -> repeatAtOnce(call.getArgument(4), region));
+        List<ScheduledTask> given = new ArrayList<>();
+        Consumer<ScheduledTask> stopAtOnce = handle -> {
+            given.add(handle);
+            handle.cancel();
+        };
+        Duration second = Duration.ofSeconds(1);
+
+        assertThat(scheduler.repeatingAsyncWithHandle(stopAtOnce, Duration.ZERO, second)).isSameAs(async);
+        assertThat(scheduler.repeatingGlobalWithHandle(stopAtOnce, Duration.ZERO, second)).isSameAs(global);
+        assertThat(scheduler.repeatingEntityWithHandle(player, stopAtOnce, retiredRuns::incrementAndGet,
+            Duration.ZERO, second)).isSameAs(entity);
+        assertThat(scheduler.repeatingRegionWithHandle(new Location(world, 16, 64, -1), stopAtOnce,
+            Duration.ZERO, second)).isSameAs(region);
+
+        assertThat(given).containsExactly(async, global, entity, region);
+        assertThat(retiredRuns).hasValue(0);
+    }
+
+    @Test
+    void aTaskWithItsHandleRunsUntilItCancelsItself() {
+        ScheduledTask global = cancellable();
+        when(globalScheduler.runAtFixedRate(eq(plugin), any(), anyLong(), anyLong()))
+            .thenAnswer(call -> repeatAtOnce(call.getArgument(1), global));
+        AtomicInteger runs = new AtomicInteger();
+
+        scheduler.repeatingGlobalWithHandle(handle -> {
+            if (runs.incrementAndGet() == 2) {
+                handle.cancel();
+            }
+        }, Duration.ZERO, Duration.ofSeconds(1));
+
+        assertThat(runs).hasValue(2);
+    }
+
+    @Test
+    void aThrowingTaskWithItsHandleIsReportedUnderItsSourceAndRethrown() {
+        List<Consumer<ScheduledTask>> received = new ArrayList<>();
+        when(asyncScheduler.runAtFixedRate(eq(plugin), any(), anyLong(), anyLong(), any())).thenAnswer(call -> {
+            received.add(call.getArgument(1));
+            return scheduled;
+        });
+        when(globalScheduler.runAtFixedRate(eq(plugin), any(), anyLong(), anyLong())).thenAnswer(call -> {
+            received.add(call.getArgument(1));
+            return scheduled;
+        });
+        when(entityScheduler.runAtFixedRate(eq(plugin), any(), any(), anyLong(), anyLong())).thenAnswer(call -> {
+            received.add(call.getArgument(1));
+            return scheduled;
+        });
+        when(regionScheduler.runAtFixedRate(eq(plugin), eq(world), anyInt(), anyInt(), any(), anyLong(), anyLong()))
+            .thenAnswer(call -> {
+                received.add(call.getArgument(4));
+                return scheduled;
+            });
+        IllegalStateException failure = new IllegalStateException("handled task failed");
+        Consumer<ScheduledTask> throwing = handle -> {
+            throw failure;
+        };
+        Duration second = Duration.ofSeconds(1);
+        scheduler.repeatingAsyncWithHandle(throwing, second, second);
+        scheduler.repeatingGlobalWithHandle(throwing, second, second);
+        scheduler.repeatingEntityWithHandle(player, throwing, retiredRuns::incrementAndGet, second, second);
+        scheduler.repeatingRegionWithHandle(new Location(world, 0, 64, 0), throwing, second, second);
+
+        assertThat(received).hasSize(4).allSatisfy(task ->
+            assertThatThrownBy(() -> task.accept(scheduled)).isSameAs(failure));
+        assertThat(reports).extracting(Report::source).containsExactly(Scheduler.ASYNC_SOURCE,
+            Scheduler.GLOBAL_SOURCE, Scheduler.ENTITY_SOURCE, Scheduler.REGION_SOURCE);
+        assertThat(reports).allSatisfy(report -> assertThat(report.error()).isSameAs(failure));
+        assertThat(handledReports).isEmpty();
+    }
+
+    @Test
+    void aTaskWithItsHandleIsRefusedLikeTheRunnableFormsAndClosedByClose() {
+        ScheduledTask async = cancellable();
+        when(asyncScheduler.runAtFixedRate(eq(plugin), any(), anyLong(), anyLong(), any())).thenReturn(async);
+        AtomicInteger runs = new AtomicInteger();
+        Consumer<ScheduledTask> counting = handle -> runs.incrementAndGet();
+        Duration second = Duration.ofSeconds(1);
+        assertThat(scheduler.repeatingAsyncWithHandle(counting, second, second)).isSameAs(async);
+        scheduler.close();
+        assertThat(async.isCancelled()).isTrue();
+
+        when(plugin.isEnabled()).thenReturn(false);
+        assertThat(scheduler.repeatingAsyncWithHandle(counting, second, second)).isNull();
+        assertThat(scheduler.repeatingGlobalWithHandle(counting, second, second)).isNull();
+        assertThat(scheduler.repeatingRegionWithHandle(new Location(world, 0, 64, 0), counting, second, second))
+            .isNull();
+        assertThat(scheduler.repeatingEntityWithHandle(player, counting, retiredRuns::incrementAndGet, second,
+            second)).isNull();
+        assertThat(retiredRuns).hasValue(1);
+        assertThat(runs).hasValue(0);
+
+        assertThatNullPointerException().isThrownBy(() -> scheduler.repeatingAsyncWithHandle(null, second, second))
+            .withMessage("task");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.repeatingGlobalWithHandle(null, second, second))
+            .withMessage("task");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.repeatingRegionWithHandle(
+            new Location(world, 0, 64, 0), null, second, second)).withMessage("task");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.repeatingEntityWithHandle(player, null,
+            retiredRuns::incrementAndGet, second, second)).withMessage("task");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.repeatingEntityWithHandle(player, counting,
+            null, second, second)).withMessage("retired");
+    }
+
+    @Test
+    void anEntityTaskWithItsHandleRunsRetiredOnceWhenPaperRetiresIt() {
+        AtomicReference<Runnable> retiredByPaper = new AtomicReference<>();
+        when(entityScheduler.runAtFixedRate(eq(plugin), any(), any(), anyLong(), anyLong())).thenAnswer(call -> {
+            retiredByPaper.set(call.getArgument(2));
+            return scheduled;
+        });
+        Duration second = Duration.ofSeconds(1);
+
+        scheduler.repeatingEntityWithHandle(player, handle -> taskRuns.incrementAndGet(),
+            retiredRuns::incrementAndGet, second, second);
+        retiredByPaper.get().run();
+        retiredByPaper.get().run();
+
+        assertThat(retiredRuns).hasValue(1);
+        assertThat(taskRuns).hasValue(0);
     }
 }
