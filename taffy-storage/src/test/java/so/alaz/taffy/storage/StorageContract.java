@@ -254,6 +254,66 @@ abstract class StorageContract {
     }
 
     @Test
+    void storedCooldownsWriteAndReadTheirDocumentedTable() throws Exception {
+        String table = storage().table("cooldowns");
+        storage().async(tx -> {
+            tx.execute("DROP TABLE IF EXISTS " + table);
+            tx.execute(StoredCooldownsTest.tableSql(dialect(), table));
+            return null;
+        }).join();
+        UUID player = UUID.randomUUID();
+        try {
+            StoredCooldowns cooldowns = new StoredCooldowns(storage(), "cooldowns");
+            assertThat(cooldowns.load(player).get(10, TimeUnit.SECONDS)).isZero();
+            assertThat(cooldowns.tryStart(player, "kit", Duration.ofHours(1))).isTrue();
+            cooldowns.set(player, "crate", Duration.ofMinutes(5));
+            cooldowns.set(player, "crate", Duration.ofMinutes(10));
+            cooldowns.extend(player, "crate", Duration.ofMinutes(1));
+            cooldowns.set(player, "gone", Duration.ofMinutes(1));
+            cooldowns.set(player, "gone", Duration.ZERO).join();
+
+            StoredCooldowns restarted = new StoredCooldowns(storage(), "cooldowns");
+            assertThat(restarted.load(player).get(10, TimeUnit.SECONDS)).isEqualTo(2);
+            assertThat(restarted.remaining(player, "kit")).isPositive().isLessThanOrEqualTo(Duration.ofHours(1));
+            assertThat(restarted.remaining(player, "crate")).isGreaterThan(Duration.ofMinutes(9))
+                .isLessThanOrEqualTo(Duration.ofMinutes(10));
+            assertThat(restarted.isOnCooldown(player, "gone")).isFalse();
+            assertThat(restarted.deleteExpired().get(10, TimeUnit.SECONDS)).isZero();
+
+            cooldowns.set(player, "Case", Duration.ofMinutes(1));
+            cooldowns.set(player, "case", Duration.ofMinutes(2));
+            cooldowns.set(player, "CASE", Duration.ZERO).join();
+            StoredCooldowns cased = new StoredCooldowns(storage(), "cooldowns");
+            assertThat(cased.load(player).get(10, TimeUnit.SECONDS)).isEqualTo(4);
+            assertThat(cased.remaining(player, "Case")).isGreaterThan(Duration.ofSeconds(50))
+                .isLessThanOrEqualTo(Duration.ofMinutes(1));
+            assertThat(cased.remaining(player, "case")).isGreaterThan(Duration.ofSeconds(110))
+                .isLessThanOrEqualTo(Duration.ofMinutes(2));
+            assertThat(cased.isOnCooldown(player, "CASE")).isFalse();
+
+            cooldowns.set(player, "space", Duration.ofMinutes(1));
+            cooldowns.set(player, "space ", Duration.ofMinutes(3));
+            cooldowns.extend(player, "space", Duration.ofSeconds(30));
+            cooldowns.extend(player, "fresh", Duration.ofMinutes(4));
+            StoredCooldowns other = new StoredCooldowns(storage(), "cooldowns");
+            other.extend(player, "space ", Duration.ofMinutes(2)).join();
+            StoredCooldowns spaced = new StoredCooldowns(storage(), "cooldowns");
+            assertThat(spaced.load(player).get(10, TimeUnit.SECONDS)).isEqualTo(7);
+            assertThat(spaced.remaining(player, "space")).isGreaterThan(Duration.ofSeconds(50))
+                .isLessThanOrEqualTo(Duration.ofMinutes(1));
+            assertThat(spaced.remaining(player, "space ")).isGreaterThan(Duration.ofSeconds(170))
+                .isLessThanOrEqualTo(Duration.ofMinutes(3));
+            assertThat(spaced.remaining(player, "fresh")).isGreaterThan(Duration.ofSeconds(230))
+                .isLessThanOrEqualTo(Duration.ofMinutes(4));
+        } finally {
+            storage().async(tx -> {
+                tx.execute("DROP TABLE IF EXISTS " + table);
+                return null;
+            }).join();
+        }
+    }
+
+    @Test
     void everyBoundTypeRoundTripsExactly() {
         UUID id = UUID.randomUUID();
         BigDecimal amount = new BigDecimal("922337203685477.5807");

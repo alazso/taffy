@@ -1333,7 +1333,11 @@ public final class Storage {
         }
     }
 
-    private void handled(String message, Throwable failure) {
+    Clock clock() {
+        return clock;
+    }
+
+    void handled(String message, Throwable failure) {
         log(Level.WARNING, message, failure);
         errors.report(ERROR_SOURCE, failure);
     }

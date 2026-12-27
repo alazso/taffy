@@ -3,6 +3,21 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.2] - Unreleased
+
+### Added
+- `StoredCooldowns` keeps cooldowns per player and key in a table of the plugin's database, so a kit, crate or
+  voucher cooldown lasts through a restart and a relog. The plugin creates the table in its own migration from the
+  scripts the class documents, whose key column keeps keys that differ only in case apart on MySQL and MariaDB
+  too. `loadOnJoin` builds the `PlayerCache` that reads a player's cooldowns at each join and tries again while a
+  read fails. Until the read of the player's latest join has succeeded, `tryStart` refuses and `isOnCooldown` is
+  `true`, so a relog, also a quick quit and rejoin, cannot run an action twice while the cooldowns are still being
+  read. A server that shares the database reads a cooldown when it loads the player, once the write of the server
+  that started it has committed. `tryStart`, `set` and `extend` change the memory at once and write the change off the calling thread,
+  in order per player on every database, and `extend` never shortens a stored cooldown, also one another server
+  wrote. `forget(player)` frees a player's memory at a quit, and `deleteExpired()` removes the rows of cooldowns
+  that have ended.
+
 ## [0.5.1] - 2026-12-26
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
