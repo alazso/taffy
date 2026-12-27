@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.2] - Unreleased
+## [0.5.2] - 2026-12-26
 
 ### Added
 - `StoredCooldowns` keeps cooldowns per player and key in a table of the plugin's database, so a kit, crate or
