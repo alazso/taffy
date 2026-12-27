@@ -3,6 +3,17 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.4] - Unreleased
+
+### Added
+- `ConditionTree` composes conditions a plugin supplies with `all`, `any`, `not` and `atLeast`, over a value of the
+  plugin's own type such as a trigger's activation. Every node gives `PASS`, `FAIL` or `UNAVAILABLE`, so a condition
+  that cannot read what it tests, such as a damage cause on a trigger that has none, stays unavailable under `not`
+  instead of passing. Children are tested in order and a composite stops once its outcome is decided. The result names
+  the path of the node that decided it, such as `conditions[1].any[0]`, and carries what that condition threw when it
+  threw. A tree is immutable, may be evaluated from several threads at once, and is at most `MAX_DEPTH` (16) levels
+  deep with at most `MAX_NODES` (1000) nodes.
+
 ## [0.5.3] - 2026-12-26
 
 ### Added

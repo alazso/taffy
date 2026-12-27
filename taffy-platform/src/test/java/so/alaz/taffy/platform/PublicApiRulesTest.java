@@ -15,7 +15,8 @@ class PublicApiRulesTest {
                 ItemSource.Miss.class, VanillaItems.class, Leaderboard.class, Leaderboard.Entry.class,
                 Leaderboard.Snapshot.class, LeaderboardSettings.class, LeaderboardSettings.Order.class,
                 LeaderboardSettings.Ties.class, WeightedPicker.class, WorldMatcher.class, ShutdownStack.class,
-                ExpiringCounter.class, ExpiringCounter.Window.class)
+                ExpiringCounter.class, ExpiringCounter.Window.class, ConditionTree.class, ConditionTree.Outcome.class,
+                ConditionTree.Kind.class, ConditionTree.Leaf.class, ConditionTree.Result.class)
             .allSatisfy(type -> assertThat(type.getPackageName()).startsWith(getClass().getPackageName()));
     }
 
