@@ -71,6 +71,9 @@ class ConventionPluginsTest {
         }
     """
 
+    /** The PluginLoader class the fixtures' `paper-plugin.yml` names; only its presence in the jar is checked. */
+    private val demoLoader = "package so.alaz.demo;\n\nfinal class DemoLoader {\n}\n"
+
     private val covered = """
         package so.alaz.demo;
 
@@ -122,7 +125,14 @@ class ConventionPluginsTest {
                 implementation("org.bstats:bstats-base:3.2.1")
             }
             coverage {
-                exclusions.set(listOf("so/alaz/demo/Demo.class", "dev/faststats/**", "so/alaz/taffy/**"))
+                exclusions.set(
+                    listOf(
+                        "so/alaz/demo/Demo.class",
+                        "so/alaz/demo/DemoLoader.class",
+                        "dev/faststats/**",
+                        "so/alaz/taffy/**",
+                    ),
+                )
             }
             paperPlugin {
                 runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
@@ -134,6 +144,7 @@ class ConventionPluginsTest {
             "src/main/resources/paper-plugin.yml",
             "name: Demo\nversion: \"\${version}\"\nloader: so.alaz.demo.DemoLoader\n",
         )
+        write("src/main/java/so/alaz/demo/DemoLoader.java", demoLoader)
         write(
             "src/main/java/so/alaz/demo/Demo.java",
             """
@@ -625,7 +636,11 @@ class ConventionPluginsTest {
                 testRuntimeOnly(alaz.junit.platform.launcher)
             }
             coverage {
-                exclusions.addAll("so/alaz/demo/OutcomesKt.class", "so/alaz/demo/GlobalDispatcher.class")
+                exclusions.addAll(
+                    "so/alaz/demo/OutcomesKt.class",
+                    "so/alaz/demo/GlobalDispatcher.class",
+                    "so/alaz/demo/DemoLoader.class",
+                )
             }
             paperPlugin {
                 runtimeLibrary(alaz.hikari)
@@ -644,6 +659,7 @@ class ConventionPluginsTest {
             "src/main/resources/paper-plugin.yml",
             "name: Demo\nversion: \"\${version}\"\nloader: so.alaz.demo.DemoLoader\n",
         )
+        write("src/main/java/so/alaz/demo/DemoLoader.java", demoLoader)
         write(
             "src/main/kotlin/so/alaz/demo/Outcomes.kt",
             """
@@ -1453,6 +1469,9 @@ class ConventionPluginsTest {
                 testImplementation(alaz.junit.jupiter)
                 testRuntimeOnly(alaz.junit.platform.launcher)
             }
+            coverage {
+                exclusions.add("so/alaz/demo/DemoLoader.class")
+            }
             paperPlugin {
                 runtimeLibrary(alaz.hikari)
             }
@@ -1462,6 +1481,7 @@ class ConventionPluginsTest {
             "src/main/resources/paper-plugin.yml",
             "name: Demo\nversion: \"\${version}\"\nloader: so.alaz.demo.DemoLoader\n",
         )
+        write("src/main/java/so/alaz/demo/DemoLoader.java", demoLoader)
         write("src/main/java/so/alaz/demo/Covered.java", covered)
         write("src/test/java/so/alaz/demo/CoveredTest.java", coveredTest)
 
@@ -1961,6 +1981,33 @@ class ConventionPluginsTest {
         )
         assertThat(projectDirectory.resolve("build/generated/sources/runtimeLibraries/java/main").walk().toList())
             .noneMatch { it.isFile }
+    }
+
+    @Test
+    fun runtimeLibrariesWithoutAnyPaperPluginYmlFailTheBuild() {
+        project()
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
+                runtimeLibraries.add("org.xerial:sqlite-jdbc:3.50.3.0")
+            }
+            """,
+        )
+
+        val result = runner("processResources").buildAndFail()
+
+        assertThat(result.task(":verifyPluginLoader")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(result.output).contains(
+            "paperPlugin.runtimeLibraries lists 2 libraries and the main resources hold no paper-plugin.yml, so no " +
+                "loader downloads them and the plugin fails at its first use of one. Add a paper-plugin.yml with a " +
+                "loader key, or remove the list: https://alaz.so/taffy/docs/gradle-plugins#runtime-libraries",
+        )
     }
 
     @Test

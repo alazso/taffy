@@ -25,7 +25,8 @@ import org.gradle.work.DisableCachingByDefault
  * neither is a block scalar indicator, `|` or `>`, whose next line that is not blank is not indented.
  * A top-level mapping that is indented as a whole or written in flow style, such as `{loader: a.B}`, does not count
  * either. A byte order mark before the first line is skipped.
- * A file of [descriptors] that does not exist is not checked.
+ * A file of [descriptors] that does not exist is not checked, and while [coordinates] lists a runtime library the task
+ * fails when no file of [descriptors] exists, since only a `paper-plugin.yml` names the loader that downloads them.
  *
  * While [coordinates] is empty, a file is checked only when [generatedLoader] is set: the task then fails when the
  * key's value, on the line of the key or on the next line that is neither blank nor a comment, is that name, plain
@@ -57,7 +58,16 @@ abstract class VerifyPluginLoader : DefaultTask() {
             generatedLoader.orNull?.let(::requireNoGeneratedLoader)
             return
         }
-        for (descriptor in descriptors.files.filter { it.isFile }) {
+        val existing = descriptors.files.filter { it.isFile }
+        if (existing.isEmpty()) {
+            val listed = if (libraries == 1) "1 library" else "$libraries libraries"
+            throw GradleException(
+                "paperPlugin.runtimeLibraries lists $listed and the main resources hold no paper-plugin.yml, so no " +
+                    "loader downloads them and the plugin fails at its first use of one. Add a paper-plugin.yml with " +
+                    "a loader key, or remove the list: https://alaz.so/taffy/docs/gradle-plugins#runtime-libraries"
+            )
+        }
+        for (descriptor in existing) {
             if (!namesLoader(descriptor.readText().removePrefix("\uFEFF").lines())) {
                 val path = descriptor.relativeTo(projectDirectory.get().asFile).invariantSeparatorsPath
                 val listed = if (libraries == 1) "1 library" else "$libraries libraries"

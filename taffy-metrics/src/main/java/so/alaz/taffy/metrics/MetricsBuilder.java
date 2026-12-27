@@ -8,9 +8,15 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ErrorReports;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
@@ -59,6 +65,18 @@ public final class MetricsBuilder {
 
     /** The resource FastStats reads its SDK name and version from when it creates a context. */
     static final String SDK_PROPERTIES = "META-INF/faststats.properties";
+
+    /** The id of the chart {@link #downloadSource()} adds. */
+    static final String DOWNLOAD_SOURCE = "download_source";
+
+    /** The resource of the plugin's jar that names where the jar was downloaded from. */
+    static final String CHANNEL = "META-INF/taffy/channel";
+
+    /** What the download source chart reports for a jar that names no place. */
+    static final String OTHER = "other";
+
+    /** The most characters of a download source the chart reports. */
+    static final int MAX_CHANNEL = 32;
 
     private final Plugin owner;
     private final ErrorReports errors;
@@ -141,6 +159,47 @@ public final class MetricsBuilder {
         }
         charts.add(chart);
         return this;
+    }
+
+    /**
+     * Adds the {@code download_source} chart, a string chart reported to every provider that starts, with the place
+     * the plugin's jar was downloaded from, so the charts show how many running servers each marketplace brought.
+     * The place is read here, once, from the first line of the resource {@code META-INF/taffy/channel} of the
+     * plugin's jar, which the {@code so.alaz.taffy.paper-plugin} convention writes when {@code paperPlugin.channel}
+     * is set: without the spaces around it, in lowercase, cut at 32 characters. A jar without the resource, or whose
+     * first line is blank or cannot be read, reports {@code other}.
+     *
+     * @return this builder
+     * @throws IllegalArgumentException if a chart with the id {@code download_source} was already added
+     * @throws IllegalStateException if {@link #start()} was already called
+     * @since 0.5.0
+     */
+    public MetricsBuilder downloadSource() {
+        checkNotStarted();
+        String source = channel(owner);
+        return addChart(MetricChart.string(DOWNLOAD_SOURCE, () -> source));
+    }
+
+    /** The charts added so far, in the order they were added. */
+    List<MetricChart> charts() {
+        return List.copyOf(charts);
+    }
+
+    /** The place {@code META-INF/taffy/channel} of the owner's jar names, or {@value #OTHER}. */
+    static String channel(Plugin owner) {
+        try (InputStream in = owner.getResource(CHANNEL)) {
+            if (in == null) {
+                return OTHER;
+            }
+            String line = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)).readLine();
+            String name = line == null ? "" : line.strip().toLowerCase(Locale.ROOT);
+            if (name.isEmpty()) {
+                return OTHER;
+            }
+            return name.length() > MAX_CHANNEL ? name.substring(0, MAX_CHANNEL) : name;
+        } catch (IOException failure) {
+            return OTHER;
+        }
     }
 
     /**

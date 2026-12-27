@@ -1,6 +1,7 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import so.alaz.taffy.gradle.CoverageExtension
 import so.alaz.taffy.gradle.CollectDependencyLicenses
+import so.alaz.taffy.gradle.GeneratePluginChannel
 import so.alaz.taffy.gradle.GenerateRuntimeLibraries
 import so.alaz.taffy.gradle.MinimumGradle
 import so.alaz.taffy.gradle.PaperPluginExtension
@@ -87,7 +88,7 @@ tasks.register<JavaCompile>("compileAgainstPaperFloor") {
 
 val verifyPluginLoader = tasks.register<VerifyPluginLoader>("verifyPluginLoader") {
     group = "verification"
-    description = "Fails when runtime libraries are listed and paper-plugin.yml has no top-level loader key."
+    description = "Fails when runtime libraries are listed and there is no paper-plugin.yml or it has no loader key."
     coordinates.set(paperPlugin.runtimeLibraries)
     generatedLoader.set(
         provider {
@@ -104,8 +105,14 @@ val verifyPluginLoader = tasks.register<VerifyPluginLoader>("verifyPluginLoader"
     projectDirectory.set(layout.projectDirectory)
 }
 
+val generatePluginChannel = tasks.register<GeneratePluginChannel>("generatePluginChannel") {
+    channel.set(paperPlugin.channel)
+    outputDirectory.set(layout.buildDirectory.dir("generated/resources/pluginChannel"))
+}
+
 tasks.named<ProcessResources>("processResources") {
     dependsOn(verifyPluginLoader)
+    from(generatePluginChannel)
     val props = mapOf("version" to project.version.toString())
     inputs.properties(props)
     filesMatching("paper-plugin.yml") {
@@ -117,7 +124,7 @@ tasks.named<ProcessResources>("processResources") {
 
 val verifyPluginDescriptor = tasks.register<VerifyPluginDescriptor>("verifyPluginDescriptor") {
     group = "verification"
-    description = "Warns when paper-plugin.yml names a class the jar lacks or omits an integration the build uses."
+    description = "Fails on a loader class the jar lacks, and warns on other missing classes, integrations and LICENSE."
     descriptors.from(
         sourceSets.named("main").map { main -> main.resources.matching { include("paper-plugin.yml") } },
     )
@@ -132,6 +139,7 @@ val verifyPluginDescriptor = tasks.register<VerifyPluginDescriptor>("verifyPlugi
         },
     )
     projectDirectory.set(layout.projectDirectory)
+    license.set(rootProject.layout.projectDirectory.file("LICENSE"))
 }
 
 val verifyTaffyVersions = tasks.register<VerifyTaffyVersions>("verifyTaffyVersions") {

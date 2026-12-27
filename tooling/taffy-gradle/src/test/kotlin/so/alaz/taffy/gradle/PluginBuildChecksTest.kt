@@ -188,6 +188,73 @@ class PluginBuildChecksTest {
     }
 
     @Test
+    fun aLoaderClassTheJarLacksFailsTheBuildAfterTheWarnings() {
+        demo()
+        write(
+            "src/main/resources/paper-plugin.yml",
+            "name: Demo\nmain: so.alaz.demo.Missing\nloader: so.alaz.demo.RuntimeLibraryLoader\n",
+        )
+
+        val result = runner("verifyPluginDescriptor").buildAndFail()
+
+        assertThat(result.task(":verifyPluginDescriptor")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(result.output)
+            .contains("src/main/resources/paper-plugin.yml names the main class so.alaz.demo.Missing")
+            .contains(
+                "src/main/resources/paper-plugin.yml names the loader class so.alaz.demo.RuntimeLibraryLoader, " +
+                    "which is not among the classes the plugin jar is built from, so Paper cannot load the plugin. " +
+                    "Name the PluginLoader class the plugin compiles, or the one paperPlugin.generateLoader " +
+                    "generates: https://alaz.so/taffy/docs/gradle-plugins#runtime-libraries",
+            )
+    }
+
+    @Test
+    fun aProjectWithoutALicenseWarnsThatTheJarCarriesNone() {
+        demo()
+        projectDirectory.resolve("LICENSE").delete()
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nmain: so.alaz.demo.DemoPlugin\n")
+
+        val result = run("verifyPluginDescriptor")
+
+        assertThat(result.task(":verifyPluginDescriptor")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        assertThat(result.output).contains(
+            "The root project has no LICENSE file, so the conventions add no META-INF/LICENSE to the plugin jar; the " +
+                "licenses of the jars it shades stay under META-INF/licenses. Add the plugin's license as ",
+        ).contains("https://alaz.so/taffy/docs/gradle-plugins#descriptor-checks")
+
+        write("LICENSE", "MIT License\n")
+
+        assertThat(run("verifyPluginDescriptor").output).doesNotContain("no LICENSE file")
+    }
+
+    @Test
+    fun aChannelIsWrittenToTheMarkerTheMetricsRead() {
+        demo()
+        val build = projectDirectory.resolve("build.gradle.kts")
+        val plain = build.readText()
+        val marker = projectDirectory.resolve("build/resources/main/META-INF/taffy/channel")
+
+        run("processResources")
+        assertThat(marker).doesNotExist()
+
+        build.writeText(plain + "paperPlugin {\n    channel.set(\"modrinth\")\n}\n")
+        run("processResources", "--configuration-cache")
+        assertThat(marker).hasContent("modrinth")
+
+        build.writeText(plain)
+        run("processResources")
+        assertThat(marker).doesNotExist()
+
+        build.writeText(plain + "paperPlugin {\n    channel.set(\"mod rinth\")\n}\n")
+        val refused = runner("processResources").buildAndFail()
+        assertThat(refused.task(":generatePluginChannel")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(refused.output).contains(
+            "paperPlugin.channel is \"mod rinth\"; use 1 to 32 letters, digits, hyphens and underscores, such as " +
+                "modrinth or hangar: https://alaz.so/taffy/docs/gradle-plugins#download-channel",
+        )
+    }
+
+    @Test
     fun aMainClassFromADependencyTheJarIsBuiltFromCounts() {
         demo("implementation(files(\"libs/core.jar\"))")
         jar("libs/core.jar", "so/alaz/core/CorePlugin.class")
@@ -398,12 +465,13 @@ class PluginBuildChecksTest {
         }
     }
 
-    private fun run(vararg arguments: String): BuildResult =
+    private fun run(vararg arguments: String): BuildResult = runner(*arguments).build()
+
+    private fun runner(vararg arguments: String): GradleRunner =
         GradleRunner.create()
             .withProjectDir(projectDirectory)
             .withPluginClasspath()
             .withArguments(*arguments, "--stacktrace")
-            .build()
 
     private fun write(path: String, text: String) {
         val file = projectDirectory.resolve(path)

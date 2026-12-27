@@ -5,8 +5,10 @@ import java.io.IOException
 import java.util.Locale
 import java.util.zip.ZipFile
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
@@ -22,17 +24,20 @@ import org.snakeyaml.engine.v2.exceptions.YamlEngineException
 
 /**
  * Warns about each file of [descriptors], a `paper-plugin.yml`, that Paper would refuse or that hides an
- * integration from the plugin, and never fails the build:
+ * integration from the plugin:
  *
  * - a file that is not valid YAML, or whose top level is not a mapping;
  * - a file without a `main` key;
- * - a `main`, `loader` or `bootstrapper` value that names no class in [classes], the compiled classes and the jars
- *   the plugin jar is built from;
+ * - a `main` or `bootstrapper` value that names no class in [classes], the compiled classes and the jars the plugin
+ *   jar is built from;
  * - an integration API of [integrations], given as `group:name`, whose Paper plugin name in
  *   [Integrations.PLUGINS] is not listed under `dependencies.server` in the same case without
  *   `join-classpath: false`, and that is not seen through a listed plugin as [Integrations.SEEN_THROUGH] says.
  *   Without the entry Paper does not let the plugin see the integration's classes. A file that sets
  *   `has-open-classloader` to true sees every plugin's classes and is not checked for this.
+ *
+ * A `loader` value that names no class in [classes] fails the build, after the warnings are logged. It also warns
+ * when [license] is not a file, since the conventions then add no `META-INF/LICENSE` to the plugin jar.
  *
  * A file of [descriptors] that does not exist is not checked.
  */
@@ -57,16 +62,32 @@ abstract class VerifyPluginDescriptor : DefaultTask() {
     @get:Internal
     abstract val projectDirectory: DirectoryProperty
 
+    /** The license file of the root project, which the jar carries as `META-INF/LICENSE` when it exists. */
+    @get:Internal
+    abstract val license: RegularFileProperty
+
     @TaskAction
     fun verify() {
+        val license = license.get().asFile
+        if (!license.isFile) {
+            logger.warn(
+                "The root project has no LICENSE file, so the conventions add no META-INF/LICENSE to the plugin jar; " +
+                    "the licenses of the jars it shades stay under META-INF/licenses. Add the plugin's license as " +
+                    "${license.absolutePath}. https://alaz.so/taffy/docs/gradle-plugins#descriptor-checks",
+            )
+        }
+        val failures = mutableListOf<String>()
         for (descriptor in descriptors.files.filter { it.isFile }) {
             val path = descriptor.relativeToOrNull(projectDirectory.get().asFile)?.invariantSeparatorsPath
                 ?: descriptor.absolutePath
-            warnings(path, descriptor.readText().removePrefix("\uFEFF")).forEach { logger.warn(it) }
+            warnings(path, descriptor.readText().removePrefix("\uFEFF"), failures).forEach { logger.warn(it) }
+        }
+        if (failures.isNotEmpty()) {
+            throw GradleException(failures.joinToString(" "))
         }
     }
 
-    private fun warnings(path: String, text: String): List<String> {
+    private fun warnings(path: String, text: String, failures: MutableList<String>): List<String> {
         val root = try {
             Load(LoadSettings.builder().setLabel(path).setAllowDuplicateKeys(true).build()).loadFromString(text)
         } catch (failure: YamlEngineException) {
@@ -84,8 +105,15 @@ abstract class VerifyPluginDescriptor : DefaultTask() {
         for (key in listOf("main", "loader", "bootstrapper")) {
             val value = (root[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
             if (value.replace('.', '/') + ".class" !in names) {
-                warnings += "$path names the $key class $value, which is not among the classes the plugin jar " +
+                val problem = "$path names the $key class $value, which is not among the classes the plugin jar " +
                     "is built from, so Paper cannot load the plugin."
+                if (key == "loader") {
+                    failures += "$problem Name the PluginLoader class the plugin compiles, or the one " +
+                        "paperPlugin.generateLoader generates: " +
+                        "https://alaz.so/taffy/docs/gradle-plugins#runtime-libraries"
+                } else {
+                    warnings += problem
+                }
             }
         }
         if (isTrue(root["has-open-classloader"])) {

@@ -26,6 +26,15 @@ abstract class PaperPluginExtension {
      */
     abstract val generateLoader: Property<Boolean>
 
+    /**
+     * The place this build of the plugin is published to, such as `modrinth`, `hangar`, `spigotmc`, `polymart`,
+     * `builtbybit` or `github`: 1 to 32 letters, digits, hyphens and underscores. When set, `processResources`
+     * writes it to `META-INF/taffy/channel` in the plugin jar, where `MetricsBuilder.downloadSource()` reads it.
+     * It has no default, and a jar without the marker reports `other`. `generatePluginChannel` fails on a value of
+     * any other form.
+     */
+    abstract val channel: Property<String>
+
     init {
         generateLoader.convention(false)
     }
