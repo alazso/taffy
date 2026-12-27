@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.6] - Unreleased
+## [0.5.6] - 2026-12-27
 
 ### Added
 - `YamlFileProvider.Builder.settings(factory)` names the plugin's own settings factory, such as `Settings::read`.
