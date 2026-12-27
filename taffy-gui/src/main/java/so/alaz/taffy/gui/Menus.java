@@ -75,8 +75,8 @@ import java.util.logging.Logger;
  * <p>A load that fails, a menu that fails to draw in a task {@code openLater} or {@link #rerenderLater(MenuSession)}
  * scheduled, or a {@link Menu#closed(MenuSession, boolean)} that throws is logged with its stack through the plugin's
  * logger and reported to its {@link ErrorReports} under {@code gui.load}, {@code gui.render} or {@code gui.close}. A
- * step or a draw of {@link #animate(MenuSession, Duration, Predicate)} that fails is logged and reported under
- * {@code gui.render} too. An item source that throws while a layout item is drawn is logged once and reported under
+ * step or a draw of {@link #animate(MenuSession, Duration, Predicate)} that fails, and the draw that follows a click
+ * on an item whose permission the viewer lacks, is logged and reported under {@code gui.render} too. An item source that throws while a layout item is drawn is logged once and reported under
  * {@code gui.item}, as {@link ItemLayout#reference(String)} states. A failed load also tells the viewer the lang key
  * {@link #ERROR} and plays {@link Cue#FAIL} while its session is open. {@link #keys(Collection)} lists the lang keys
  * the menus read.
@@ -88,10 +88,6 @@ public final class Menus {
 
     private static final long TICKS_PER_SECOND = 20;
     private static final long NANOS_PER_TICK = 50_000_000;
-
-    /** A listener with no event handler. */
-    static final Listener INERT = new Listener() {
-    };
 
     /**
      * What the menus are built from. Build the parts with
@@ -971,18 +967,6 @@ public final class Menus {
      */
     public void play(Player player, Cue cue) {
         feedback.play(player, cue);
-    }
-
-    /**
-     * Gives a listener with no event handler, so that registering it does nothing.
-     *
-     * @return the same listener on every call
-     * @deprecated the menus register their own listener when they are built, see {@link #Menus(Parts)}; remove the
-     *     {@code registerEvents} call that took this listener. This method is removed no earlier than 0.5.0.
-     */
-    @Deprecated(forRemoval = true)
-    public Listener listener() {
-        return INERT;
     }
 
     /** Registers a listener of the prompts built over these menus as a listener of the menus' plugin. */

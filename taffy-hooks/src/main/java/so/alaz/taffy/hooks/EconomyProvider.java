@@ -495,30 +495,6 @@ public interface EconomyProvider {
     }
 
     /**
-     * Looks the economy up as {@link #vault(Plugin, ErrorReports, boolean, boolean, Integer)} does, with the server
-     * kind given as a {@link Scheduler.Mode}.
-     *
-     * @param owner the plugin that pays through the economy
-     * @param errors receives a lookup that failed
-     * @param switchedOn whether the owner switched the economy on
-     * @param mode the server kind
-     * @param scale decimal places to use instead of the economy's own, or {@code null}
-     * @return the lookup result, with a provider when the state is {@link HookState#ON}
-     * @throws IllegalArgumentException if {@code scale} is outside 0 to {@value #MAX_SCALE}
-     * @throws NullPointerException if {@code owner}, {@code errors} or {@code mode} is {@code null}
-     * @deprecated use {@link #vault(Plugin, ErrorReports, boolean, boolean, Integer)} with
-     *     {@code mode == Scheduler.Mode.FOLIA}. This method is removed no earlier than 0.5.0.
-     */
-    @Deprecated(forRemoval = true)
-    static Detected<EconomyProvider> vault(Plugin owner, ErrorReports errors, boolean switchedOn, Scheduler.Mode mode,
-                                           @Nullable Integer scale) {
-        Objects.requireNonNull(owner, "owner");
-        Objects.requireNonNull(errors, "errors");
-        Objects.requireNonNull(mode, "mode");
-        return vault(owner, errors, switchedOn, mode == Scheduler.Mode.FOLIA, scale);
-    }
-
-    /**
      * Decimal places, from 0 to {@value #MAX_SCALE}.
      *
      * @return the scale

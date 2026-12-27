@@ -224,22 +224,9 @@ final class EconomyLookupTest {
     }
 
     @Test
-    void theDeprecatedEntryPointIsMarkedForRemoval() throws Exception {
-        assertThat(EconomyProvider.class.getMethod("vault", Plugin.class, ErrorReports.class, boolean.class,
-            Scheduler.Mode.class, Integer.class).getAnnotation(Deprecated.class).forRemoval()).isTrue();
-    }
-
-    @Test
-    @SuppressWarnings("removal")
-    void theDeprecatedEntryPointReadsTheFoliaFlagFromTheSchedulerMode() {
-        installVault("1.7.3");
-
-        assertThat(EconomyProvider.vault(owner, errors, true, Scheduler.Mode.FOLIA, null).status())
-            .isEqualTo(EconomyProvider.vault(owner, errors, true, true, null).status());
-        assertThat(EconomyProvider.vault(owner, errors, true, Scheduler.Mode.PAPER, null).status())
-            .isEqualTo(EconomyProvider.vault(owner, errors, true, false, null).status());
-        assertThatThrownBy(() -> EconomyProvider.vault(owner, errors, true, (Scheduler.Mode) null, null))
-            .isInstanceOf(NullPointerException.class).hasMessage("mode");
+    void theVaultLookupTakesNoSchedulerMode() {
+        assertThatThrownBy(() -> EconomyProvider.class.getMethod("vault", Plugin.class, ErrorReports.class,
+            boolean.class, Scheduler.Mode.class, Integer.class)).isInstanceOf(NoSuchMethodException.class);
     }
 
     @Test

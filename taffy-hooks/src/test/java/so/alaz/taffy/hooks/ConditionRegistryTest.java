@@ -373,6 +373,34 @@ final class ConditionRegistryTest {
     }
 
     @Test
+    void aRegionConditionDeniesAFailedLookupAsUnavailable() {
+        Condition condition = build("""
+            conditions:
+              - type: region
+                regions: [spawn]
+            """);
+        when(player.getLocation()).thenReturn(mock(Location.class));
+        regions = new RegionProvider() {
+            @Override
+            public boolean available() {
+                return true;
+            }
+
+            @Override
+            public List<String> regionsAt(Location location) {
+                return List.of("spawn");
+            }
+
+            @Override
+            public RegionLookup lookup(Location location) {
+                return RegionLookup.failed();
+            }
+        };
+
+        assertThat(reason(condition.test(player))).isEqualTo("key:condition.region-unavailable:0");
+    }
+
+    @Test
     void anUnknownTypeIsAnErrorWithItsPathAndItsEntryDeniesAtItsPlace() {
         Condition condition = build("""
             conditions:

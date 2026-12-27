@@ -2,6 +2,7 @@ package so.alaz.taffy.gui;
 
 import io.papermc.paper.chat.ChatRenderer;
 import io.papermc.paper.event.player.AsyncChatEvent;
+import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.chat.SignedMessage;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -1327,7 +1328,7 @@ final class PromptsTest {
     }
 
     @Test
-    void aLaterAnswerTakesNoLineWhileItsFutureRunsAndOpensTheAcceptedRouteOnceItCompletes() {
+    void aLaterAnswerSwallowsTheLinesTypedWhileItsFutureRunsAndOpensTheAcceptedRouteOnceItCompletes() {
         start(PromptMode.CHAT);
         CompletableFuture<Answer> balance = new CompletableFuture<>();
         ask(text -> new Answer.Later(balance));
@@ -1336,10 +1337,42 @@ final class PromptsTest {
 
         assertThat(alex.session()).isNull();
         assertThat(prompts.pending(alex.id)).isNull();
-        assertThat(type("8").isCancelled()).isFalse();
+        Set<Audience> viewers = new HashSet<>(Set.of(mock(Audience.class)));
+        Component eight = Component.text("8");
+        AsyncChatEvent typed = new AsyncChatEvent(true, alex.player, viewers, ChatRenderer.defaultRenderer(), eight,
+            eight, mock(SignedMessage.class));
+        chat.onChat(typed);
+        assertThat(typed.isCancelled()).isTrue();
+        assertThat(viewers).isEmpty();
+        Set<Player> recipients = new HashSet<>(Set.of(mock(Player.class)));
+        AsyncPlayerChatEvent legacy = new AsyncPlayerChatEvent(true, alex.player, "9", recipients);
+        chat.onLegacyChat(legacy);
+        assertThat(legacy.isCancelled()).isTrue();
+        assertThat(legacy.getRecipients()).isEmpty();
         balance.complete(accept(7));
         assertThat(state()).isEqualTo(7);
         assertThat(alex.said()).hasSize(2);
+    }
+
+    @Test
+    void theModernEventOfALineSwallowedWhileALaterAnswerRanAnswersNothingOnceTheAskWaitsAgain() {
+        start(PromptMode.CHAT);
+        CompletableFuture<Answer> first = new CompletableFuture<>();
+        List<String> answered = new ArrayList<>();
+        ask(text -> {
+            answered.add(text);
+            return answered.size() == 1 ? new Answer.Later(first) : accept(Integer.parseInt(text.strip()));
+        });
+        type("7");
+        AsyncPlayerChatEvent legacy = new AsyncPlayerChatEvent(true, alex.player, "8", new HashSet<>());
+        chat.onLegacyChat(legacy);
+
+        first.complete(new Answer.Retry(Component.text("again")));
+        AsyncChatEvent modern = type("8");
+
+        assertThat(modern.isCancelled()).isTrue();
+        assertThat(answered).containsExactly("7");
+        assertThat(prompts.pending(alex.id)).isNotNull();
     }
 
     @Test
@@ -1724,22 +1757,9 @@ final class PromptsTest {
     }
 
     @Test
-    void theDeprecatedListenerIsMarkedForRemoval() throws Exception {
-        assertThat(Prompts.class.getMethod("listener").getAnnotation(Deprecated.class).forRemoval()).isTrue();
-    }
-
-    @Test
-    void theDeprecatedListenerHasNoHandlerSoRegisteringItCannotRegisterThePromptsTwice() {
-        start(PromptMode.ANVIL);
-
-        @SuppressWarnings("removal")
-        Listener given = prompts.listener();
-
-        assertThat(given).isNotInstanceOf(PaperPromptListener.class).isNotSameAs(chat);
-        assertThat(Arrays.stream(given.getClass().getMethods())
-            .filter(method -> method.isAnnotationPresent(EventHandler.class))).isEmpty();
-        assertThat(Arrays.stream(given.getClass().getDeclaredMethods())
-            .filter(method -> method.isAnnotationPresent(EventHandler.class))).isEmpty();
+    void thePromptsHaveNoListenerMethod() {
+        assertThat(Arrays.stream(Prompts.class.getMethods()).map(java.lang.reflect.Method::getName))
+            .doesNotContain("listener");
     }
 
     @Test

@@ -129,7 +129,11 @@ final class BuiltinConditions {
             if (provider == null || !provider.available()) {
                 return unavailable.result(player);
             }
-            for (String id : provider.regionsAt(player.getLocation())) {
+            RegionLookup lookup = provider.lookup(player.getLocation());
+            if (lookup.status() != RegionLookup.Status.AVAILABLE) {
+                return unavailable.result(player);
+            }
+            for (String id : lookup.ids()) {
                 for (String region : wanted) {
                     if (region.equalsIgnoreCase(id)) {
                         return ConditionResult.pass();

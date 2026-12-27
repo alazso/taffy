@@ -33,6 +33,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -616,23 +617,9 @@ final class MenuLifecycleTest {
     }
 
     @Test
-    void theDeprecatedListenerIsMarkedForRemoval() throws Exception {
-        assertThat(Menus.class.getMethod("listener").getAnnotation(Deprecated.class).forRemoval()).isTrue();
-    }
-
-    @Test
-    void theDeprecatedListenerHasNoHandlerSoRegisteringItCannotRegisterTheMenusTwice() {
-        MenuHarness harness = new MenuHarness(folder);
-
-        @SuppressWarnings("removal")
-        Listener given = harness.menus.listener();
-
-        assertThat(given).isNotInstanceOf(MenuListener.class).isNotSameAs(harness.listener);
-        assertThat(Arrays.stream(given.getClass().getMethods())
-            .filter(method -> method.isAnnotationPresent(EventHandler.class))).isEmpty();
-        assertThat(Arrays.stream(given.getClass().getDeclaredMethods())
-            .filter(method -> method.isAnnotationPresent(EventHandler.class))).isEmpty();
-        assertThat(harness.registered).containsExactly(harness.listener);
+    void theMenusHaveNoListenerMethod() {
+        assertThat(Arrays.stream(Menus.class.getMethods()).map(java.lang.reflect.Method::getName))
+            .doesNotContain("listener");
     }
 
     @Test
@@ -1053,6 +1040,36 @@ final class MenuLifecycleTest {
         assertThat(sample.harness.inventories.canvases.get(elsewhere.current().getTopInventory()).slots)
             .containsOnlyNulls();
         assertThat(sample.menu.closes).containsExactly(false);
+    }
+
+    @Test
+    void aClickByAViewerWhoLostTheItemPermissionRunsNoHandlerAndDrawsTheMenuAgain() {
+        ItemLayout act = ItemLayout.of("act", List.of(10), Material.EMERALD).action("act").name("Act")
+            .permission("taffy.test.act");
+        MenuHarness harness = new MenuHarness(folder, MenuSettings.DEFAULTS, Map.of(Sample.KIND.id(),
+            MenuLayout.of(Sample.KIND.id(), 6).filler(Material.BLACK_STAINED_GLASS_PANE).items(List.of(act))
+                .title("Sample")));
+        AtomicInteger acts = new AtomicInteger();
+        TestMenu menu = new TestMenu(Sample.KIND);
+        menu.render = frame -> frame.action("act", Frame.Spec.click(click -> acts.incrementAndGet()));
+        harness.menus.register(menu);
+        MenuHarness.Viewer viewer = harness.viewer("Alex");
+        harness.open(viewer, Sample.KIND.id());
+        harness.advance(Sample.SETTLED);
+        assertThat(viewer.name(10)).isEqualTo("Act");
+
+        viewer.denied.add("taffy.test.act");
+
+        assertThat(viewer.click(10, ClickType.LEFT).isCancelled()).isTrue();
+        assertThat(acts).hasValue(0);
+        assertThat(viewer.icon(10)).isEqualTo(new Icon.Filler(Material.BLACK_STAINED_GLASS_PANE));
+
+        viewer.denied.clear();
+        harness.menus.rerender(java.util.Objects.requireNonNull(viewer.session()));
+        harness.advance(Sample.SETTLED);
+        viewer.click(10, ClickType.LEFT);
+
+        assertThat(acts).hasValue(1);
     }
 
     @Test

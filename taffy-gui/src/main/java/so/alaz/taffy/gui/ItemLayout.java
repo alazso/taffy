@@ -135,9 +135,9 @@ public final class ItemLayout {
     }
 
     /**
-     * Gives the permission a viewer needs to see the item. It decides only whether the item is drawn, each time the
-     * menu draws; a click is not checked against it, so a viewer who lost the permission since the last draw can
-     * still click the button, and a handler whose action needs a permission checks it itself.
+     * Gives the permission a viewer needs to see and use the item. The menu checks it each time it draws, and again
+     * when a click would run the item's action: such a click by a viewer who lost the permission since the last draw
+     * is cancelled, runs no handler and draws the menu again, which leaves the item out.
      *
      * @return the permission, or {@code null} for none
      */

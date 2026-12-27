@@ -223,7 +223,8 @@ public final class MenuTesting {
      *
      * @param player the player who typed
      * @param line what the player typed
-     * @return whether a prompt took the line as the answer to its ask, which cancels the event
+     * @return whether the event was cancelled: a prompt took the line as the answer to its ask, or the player's chat
+     *     ask waits for its {@link Answer.Later} and the line reaches no one
      * @throws NullPointerException if {@code player} or {@code line} is {@code null}
      */
     @SuppressWarnings("deprecation")

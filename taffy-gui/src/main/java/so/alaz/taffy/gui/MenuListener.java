@@ -34,7 +34,9 @@ import java.util.logging.Logger;
  *
  * <p>Only a click whose type is one of {@link ClickGuard#ANY_PLAIN}, by the viewer of an open session, on a raw slot
  * of the menu inventory that holds a button accepting that click type, reaches the button. The checks then run in this
- * order: the open arming (no click within the click debounce window of the menu opening), the redraw arming (no click
+ * order: the permission check (a click by a viewer without the item's {@link ItemLayout#permission()} draws the menu
+ * again and reaches no button; a draw that throws is logged with its stack and reported under {@code gui.render}),
+ * the open arming (no click within the click debounce window of the menu opening), the redraw arming (no click
  * within that window of a redraw that put another button in the slot: one with another key, or for a list entry with
  * no {@link Frame.Entry#key()} one with another icon), the busy check (an exclusive button is dropped while
  * {@link MenuSession#busy()}), and the per-button click debounce, which follows the key of a list entry that has one
@@ -114,6 +116,16 @@ final class MenuListener implements Listener {
         Button button = session.buttons().get(raw);
         ClickHandler handler = button == null ? null : button.handler();
         if (handler == null || !button.clicks().contains(click)) {
+            return;
+        }
+        if (button.permission() != null && !player.hasPermission(button.permission())) {
+            try {
+                menus.rerender(session);
+            } catch (RuntimeException failure) {
+                logger.log(Level.WARNING, "gui: " + session.id() + " failed to draw for " + player.getName() + ": "
+                    + failure, failure);
+                errors.report("gui.render", failure);
+            }
             return;
         }
         if (!menus.debounce().settled(session.openedAt())) {

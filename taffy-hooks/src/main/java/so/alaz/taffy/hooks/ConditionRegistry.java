@@ -64,10 +64,12 @@ import java.util.logging.Logger;
  *     written and is compared that way: every operator then denies except {@code !=}, which passes, and
  *     {@code contains} with a value the written placeholder holds.</li>
  *   <li>{@value #REGION}, with the list {@code regions}: passes when one of the regions at the player's location,
- *     as {@link RegionProvider#regionsAt} gives them, is one of the list, compared with
+ *     as {@link RegionProvider#lookup} gives them, is one of the list, compared with
  *     {@link String#equalsIgnoreCase(String)}. Its default denial is {@value #REGION_KEY}. While the registry has
- *     no region provider, or the provider is not {@link RegionProvider#available() available}, as with WorldGuard
- *     switched off or not installed, the condition denies with {@value #REGION_UNAVAILABLE_KEY}.</li>
+ *     no region provider, as with WorldGuard switched off or not installed, while the provider is not
+ *     {@link RegionProvider#available() available}, and when its lookup is
+ *     {@link RegionLookup.Status#UNAVAILABLE UNAVAILABLE} or {@link RegionLookup.Status#FAILED FAILED}, the
+ *     condition denies with {@value #REGION_UNAVAILABLE_KEY}.</li>
  * </ul>
  * A plugin adds its own types with {@link #register}, and a type registered under one of the four names takes its
  * place.
@@ -137,7 +139,7 @@ public final class ConditionRegistry {
     public static final String REGION_KEY = "condition.region";
 
     /**
-     * The message key of the region type's denial while no region provider is available.
+     * The message key of the region type's denial while no region provider is available or its lookup failed.
      *
      * @since 0.4.14
      */

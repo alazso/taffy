@@ -276,7 +276,7 @@ final class TextPromptsTest {
     }
 
     @Test
-    void aCheckThatDecidesLaterTakesNoLineMeanwhileAndAcceptsWhenItsFutureCompletesWithNull() {
+    void aCheckThatDecidesLaterSwallowsTheLinesTypedMeanwhileAndAcceptsWhenItsFutureCompletesWithNull() {
         alone();
         CompletableFuture<@Nullable Component> decision = new CompletableFuture<>();
         prompts.ask(alex.player, later(text -> decision));
@@ -284,7 +284,7 @@ final class TextPromptsTest {
 
         assertThat(accepted).isEmpty();
         assertThat(prompts.pending(alex.id)).isNull();
-        assertThat(type("chatter").isCancelled()).isFalse();
+        assertThat(type("chatter").isCancelled()).isTrue();
         decision.complete(null);
 
         assertThat(accepted).containsExactly("gold");

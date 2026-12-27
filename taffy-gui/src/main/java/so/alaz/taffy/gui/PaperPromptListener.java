@@ -31,8 +31,9 @@ import java.util.UUID;
  * audience is emptied ({@link AsyncChatEvent#viewers()} and {@link AsyncPlayerChatEvent#getRecipients()}, where the
  * set can be changed), and its message is never modified. The event still reaches every later handler that does not
  * ignore cancelled events, at any priority, and such a handler can read the answer from it; with the audience empty, a
- * handler that delivers a cancelled line has nobody to deliver it to. A line from a player with no chat prompt is left
- * alone. Paper posts
+ * handler that delivers a cancelled line has nobody to deliver it to. A line from a player whose chat prompt waits for
+ * its {@link Answer.Later} is cancelled and emptied the same way and answers nothing, so it reaches no one. A line from
+ * a player with no chat prompt is left alone. Paper posts
  * {@link AsyncPlayerChatEvent} before {@link AsyncChatEvent} whenever a plugin listens to it, and this listener does,
  * so once it is registered Paper posts the legacy event for every chat line on the server. The legacy handler
  * therefore normally takes the answer, and {@link AsyncChatEvent} then arrives cancelled; the line is taken from
@@ -79,6 +80,10 @@ final class PaperPromptListener implements Listener {
         }
         Pending taken = prompts.takeChat(player, event, false);
         if (taken == null) {
+            if (prompts.swallowChat(player, event, false)) {
+                event.setCancelled(true);
+                empty(event.viewers());
+            }
             return;
         }
         event.setCancelled(true);
@@ -102,6 +107,10 @@ final class PaperPromptListener implements Listener {
         }
         Pending taken = prompts.takeChat(player, event, true);
         if (taken == null) {
+            if (prompts.swallowChat(player, event, true)) {
+                event.setCancelled(true);
+                empty(event.getRecipients());
+            }
             return;
         }
         event.setCancelled(true);

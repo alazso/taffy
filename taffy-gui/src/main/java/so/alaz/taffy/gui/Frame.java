@@ -146,7 +146,8 @@ public final class Frame<S> {
             }
             for (int slot : item.slots()) {
                 place(slot, icon, spec.handler() == null ? null
-                    : new Button(icon, spec.clicks(), item.id(), true, spec.exclusive(), spec.handler()));
+                    : new Button(icon, spec.clicks(), item.id(), true, spec.exclusive(), spec.handler(),
+                        item.permission()));
             }
         }
     }
@@ -189,7 +190,7 @@ public final class Frame<S> {
             Entry entry = Objects.requireNonNull(entryAt.apply(index), "entry " + index);
             String key = entry.key();
             place(slot, entry.icon(), entry.handler() == null ? null : new Button(entry.icon(), entry.clicks(),
-                key == null ? "row:" + slot : "entry:" + key, key != null, entry.exclusive(), entry.handler()));
+                key == null ? "row:" + slot : "entry:" + key, key != null, entry.exclusive(), entry.handler(), null));
         }
         return page;
     }

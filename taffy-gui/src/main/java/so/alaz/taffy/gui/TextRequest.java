@@ -71,8 +71,9 @@ public final class TextRequest {
      * such as a balance read from storage or an economy. The function runs on the player's entity thread and its
      * future completes on any thread, with {@code null} to take the answer or with the reason that refuses it. The
      * result is then applied on the player's entity thread. While the future runs the ask takes no chat line, no
-     * anvil submit and no dialog submit, as with an {@link Answer.Later}; what ends the ask meanwhile drops the
-     * result. A function that returns {@code null} is handled as one that throws.
+     * anvil submit and no dialog submit, and for an ask in chat a line the player types is cancelled and reaches no
+     * one, as with an {@link Answer.Later}; what ends the ask meanwhile drops the result. A function that returns
+     * {@code null} is handled as one that throws.
      *
      * @param question the text shown
      * @param initial the text an anvil's name field or a dialog's text field starts with

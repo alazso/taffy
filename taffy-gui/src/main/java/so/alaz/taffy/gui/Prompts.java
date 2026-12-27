@@ -301,18 +301,6 @@ public final class Prompts {
         return type == InventoryType.CRAFTING || type == InventoryType.CREATIVE;
     }
 
-    /**
-     * Gives a listener with no event handler, so that registering it does nothing.
-     *
-     * @return the same listener on every call
-     * @deprecated the prompts register their own listener when they are built; remove the {@code registerEvents}
-     *     call that took this listener. This method is removed no earlier than 0.5.0.
-     */
-    @Deprecated(forRemoval = true)
-    public Listener listener() {
-        return Menus.INERT;
-    }
-
     PaperPromptListener promptListener() {
         return listener;
     }
@@ -643,6 +631,19 @@ public final class Prompts {
      */
     boolean lineTaken(UUID player, Object event, boolean legacy) {
         return asks.taken(player, event, legacy);
+    }
+
+    /**
+     * Tells whether the player's chat ask, of any prompts of the plugin, waits for its {@link Answer.Later}, and then
+     * remembers the line {@code event} carries as taken, so the other event of the same line answers no ask either.
+     */
+    boolean swallowChat(UUID player, Object event, boolean legacy) {
+        Pending waiting = judging.get(player);
+        if (waiting == null || waiting.mode() != PromptMode.CHAT) {
+            return false;
+        }
+        asks.took(player, event, legacy);
+        return true;
     }
 
     /**
