@@ -3,6 +3,23 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.1] - Unreleased
+
+Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.
+
+### Added
+- `Storage.async(key, work)` and `Storage.asyncRetrying(key, work)` run a write under a key: two writes under equal
+  keys commit in the order they were submitted on every database, and writes under other keys are not held back,
+  so a plugin that saves a whole row from memory, such as a player's data at each save, ends with the value it
+  submitted last on MySQL, MariaDB and PostgreSQL too. A keyed write waits on no thread and with no connection
+  while the write before it under its key runs, and it counts in `Storage.queuedWrites()` meanwhile. A write that
+  fails does not stop the writes behind it under its key. On SQLite, where writes already run one at a time in
+  submission order, a keyed write is queued as any write is.
+- `StorageSettings.maxQueuedWrites(limit)` sets the most writes that may wait to start. While
+  `Storage.queuedWrites()` is at the limit, `async` and `asyncRetrying` return a future already failed with the new
+  `StorageBusyException`, and the work never runs, so it is not retried either. A backup copy and a write handed
+  on while `close` drains are never refused. The default, 0, sets no limit, as before.
+
 ## [0.5.0] - 2026-12-26
 
 Built against paper-api 26.3.build.256-stable and tested with FastStats 0.33.1 and bStats 3.2.1.

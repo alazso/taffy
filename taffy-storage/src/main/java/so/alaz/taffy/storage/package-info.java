@@ -35,7 +35,10 @@
  * out, the work still queued does not run, a warning is logged, and {@code close} returns {@code false}: some
  * writes may then be missing. {@link so.alaz.taffy.storage.Storage#queuedWrites} gives the number of writes still
  * waiting for a database thread, and {@link so.alaz.taffy.storage.Storage#diagnostics()} shows it on the line
- * {@code Queued writes}.
+ * {@code Queued writes}. With a {@link so.alaz.taffy.storage.StorageSettings#maxQueuedWrites()} limit, such a
+ * write is refused with a {@link so.alaz.taffy.storage.StorageBusyException} when the queued writes are at the
+ * limit, and the drain does not cover it, so a plugin that sets a limit handles that failure or leaves room for
+ * its settlements.
  *
  * <p>A plugin that disables while the future of {@link so.alaz.taffy.storage.Storage#start} is still pending may
  * cancel that future: the storage that start then builds closes its pools and threads itself.

@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -144,6 +145,111 @@ abstract class StorageContract {
                 blocker.get(10, TimeUnit.SECONDS);
             }
         }
+        assertThat(storage().queuedWrites()).isZero();
+    }
+
+    @Test
+    void twoWritesUnderOneKeyCommitInTheOrderTheyWereSubmittedWhileOtherKeysRunBesideThem() throws Exception {
+        UUID id = UUID.randomUUID();
+        storage().async(tx -> tx.update("INSERT INTO " + probe() + " (id, state) VALUES (?, ?)",
+            params -> params.uuid(id).text("-"))).get(10, TimeUnit.SECONDS);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            CompletableFuture<Integer> first = storage().async(id, tx -> {
+                entered.countDown();
+                SqliteStartTest.awaitThroughInterrupts(release);
+                return tx.update("UPDATE " + probe() + " SET state = ? WHERE id = ?",
+                    params -> params.text("A").uuid(id));
+            });
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            CompletableFuture<Integer> second = storage().async(id, tx -> tx.update(
+                "UPDATE " + probe() + " SET state = ? WHERE id = ?", params -> params.text("B").uuid(id)));
+
+            assertThat(storage().queuedWrites()).isEqualTo(1);
+            if (dialect() != Dialect.SQLITE) {
+                // A server runs writes on 2 database threads, so a write under another key runs beside the held one.
+                UUID other = UUID.randomUUID();
+                assertThat(storage().async(other, tx -> tx.update("INSERT INTO " + probe()
+                    + " (id, state) VALUES (?, ?)", params -> params.uuid(other).text("C")))
+                    .get(10, TimeUnit.SECONDS)).isEqualTo(1);
+                assertThat(second).isNotDone();
+            }
+            release.countDown();
+            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        } finally {
+            release.countDown();
+        }
+        assertThat(state(id)).isEqualTo("B");
+        assertThat(storage().queuedWrites()).isZero();
+        assertThat(storage().lanes()).isZero();
+    }
+
+    @Test
+    void aFailedWriteUnderAKeyLetsTheNextWriteOfThatKeyRun() throws Exception {
+        UUID id = UUID.randomUUID();
+        CompletableFuture<Integer> failed = storage().asyncRetrying(id, tx -> {
+            throw new SQLException("injected failure of the first write");
+        });
+        CompletableFuture<Integer> next = storage().asyncRetrying(id, tx -> tx.update(
+            "INSERT INTO " + probe() + " (id, state) VALUES (?, ?)", params -> params.uuid(id).text("N")));
+
+        assertThatThrownBy(() -> failed.get(10, TimeUnit.SECONDS)).hasRootCauseMessage(
+            "injected failure of the first write");
+        assertThat(next.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(state(id)).isEqualTo("N");
+        assertThat(storage().lanes()).isZero();
+    }
+
+    @Test
+    void everyAttemptOfARetriedKeyedWriteEndsBeforeTheNextWriteOfItsKeyStarts() throws Exception {
+        UUID id = UUID.randomUUID();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        List<String> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicInteger attempts = new AtomicInteger();
+        try {
+            CompletableFuture<Integer> retried = storage().asyncRetrying(id, tx -> {
+                int attempt = attempts.incrementAndGet();
+                order.add("attempt " + attempt);
+                if (attempt == 1) {
+                    entered.countDown();
+                    SqliteStartTest.awaitThroughInterrupts(release);
+                }
+                if (attempt < 3) {
+                    throw new SQLException("injected conflict " + attempt, "40001");
+                }
+                return tx.update("INSERT INTO " + probe() + " (id, state) VALUES (?, ?)",
+                    params -> params.uuid(id).text("R"));
+            });
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            CompletableFuture<Integer> next = storage().async(id, tx -> {
+                order.add("next");
+                return tx.update("UPDATE " + probe() + " SET state = ? WHERE id = ?",
+                    params -> params.text("N").uuid(id));
+            });
+            assertThat(next).isNotDone();
+
+            release.countDown();
+            assertThat(retried.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(next.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        } finally {
+            release.countDown();
+        }
+        assertThat(order).containsExactly("attempt 1", "attempt 2", "attempt 3", "next");
+        assertThat(state(id)).isEqualTo("N");
+        assertThat(storage().lanes()).isZero();
+    }
+
+    @Test
+    void aStageChainedOntoAKeyedWriteMayWaitForTheNextWriteOfItsKey() throws Exception {
+        UUID id = UUID.randomUUID();
+        CompletableFuture<Integer> chained = storage().async(id, tx -> 1)
+            .thenApply(first -> first + storage().async(id, tx -> 2).join());
+
+        assertThat(chained.get(10, TimeUnit.SECONDS)).isEqualTo(3);
+        assertThat(storage().lanes()).isZero();
         assertThat(storage().queuedWrites()).isZero();
     }
 

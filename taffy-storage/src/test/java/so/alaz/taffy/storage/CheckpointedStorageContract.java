@@ -434,6 +434,20 @@ abstract class CheckpointedStorageContract extends StorageContract {
     }
 
     @Test
+    void keyedWritesKeepTheirOrderThroughCloseAndAreRefusedTogetherOnceTheDrainRunsOut() throws Exception {
+        StorageSettings settings = StorageSettings.server(dialect(), server("keyed_")).asyncThreads(2);
+        try (Connection connection = connect()) {
+            try {
+                KeyedCloseScenario.heldBehindARunningWrite(start(settings));
+                KeyedCloseScenario.heldBehindAQueuedWrite(start(settings));
+                KeyedCloseScenario.handedOnWithinTheDrain(start(settings));
+            } finally {
+                ProbeSchema.drop(connection, dialect(), "keyed_");
+            }
+        }
+    }
+
+    @Test
     void twoTransactionsThatLockTwoRowsInOppositeOrderBothCommitOnceAfterTheLoserIsRetried() throws Exception {
         String prefix = "deadlock_";
         Storage threaded = start(StorageSettings.server(dialect(), server(prefix)).asyncThreads(2));

@@ -20,8 +20,10 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
@@ -119,12 +121,16 @@ public final class Storage {
     private final @Nullable Path backups;
     private final ThreadLocal<@Nullable ArrayDeque<Job>> handedOn = new ThreadLocal<>();
     private final AtomicInteger queuedWrites = new AtomicInteger();
+    // A key maps to the keyed writes held until the write of that key now queued or running ends. Guarded by itself.
+    private final Map<Object, ArrayDeque<Job>> lanes = new HashMap<>();
+    private final boolean writesInOrder;
+    private final int maxQueuedWrites;
     private volatile boolean stopping;
     private volatile boolean poolsClosing;
 
     private Storage(String name, Dialect dialect, String prefix, Logger logger, ErrorReports errors,
                     Workers workers, DataSource writer, DataSource reader, List<HikariDataSource> pools,
-                    Clock clock, @Nullable Path backups) {
+                    Clock clock, @Nullable Path backups, boolean writesInOrder, int maxQueuedWrites) {
         this.name = name;
         this.backups = backups;
         this.dialect = dialect;
@@ -138,6 +144,8 @@ public final class Storage {
         this.reader = reader;
         this.pools = pools;
         this.clock = clock;
+        this.writesInOrder = writesInOrder;
+        this.maxQueuedWrites = maxQueuedWrites;
     }
 
     /**
@@ -356,7 +364,7 @@ public final class Storage {
         String name = requireName(plugin.getName());
         Logger logger = Objects.requireNonNull(plugin.getLogger(), "logger");
         return new Storage(name, dialect, prefix, logger, errors, workers(name, 1, false), source, source,
-            List.of(), clock, null);
+            List.of(), clock, null, true, 0);
     }
 
     /**
@@ -380,7 +388,10 @@ public final class Storage {
      * it. A write that has begun no longer counts while it waits for a connection or a lock or pauses before a
      * retry, and the attempts of {@link #asyncRetrying} count as one write. Completing or cancelling the future of
      * a write does not take it out of the count, because the write still runs. A write refused with
-     * {@link RejectedExecutionException} leaves the count as it is refused.
+     * {@link RejectedExecutionException} leaves the count as it is refused, and a write refused with a
+     * {@link StorageBusyException} never enters it. A write of {@link #async(Object, TxWork)} counts while it is
+     * held behind an earlier write under its key, and a copy of {@link #backup} counts while it waits for the writer
+     * thread. While this count is at its {@link StorageSettings#maxQueuedWrites()} limit, a new write is refused.
      *
      * <p>While {@link #close} drains, a write handed on from a database thread counts until it begins on that
      * thread, after the work that submitted it. When the drain runs out, the writes still queued on the database
@@ -529,7 +540,8 @@ public final class Storage {
      *
      * <p>On MySQL, MariaDB and PostgreSQL, writes run at the same time on up to
      * {@link StorageSettings#asyncThreads()} threads, each in a transaction on a connection of its own, in no order
-     * relative to each other. Work that reads a row and then writes a value computed from what it read is correct
+     * relative to each other; writes submitted under one key through {@link #async(Object, TxWork)} keep their
+     * order. Work that reads a row and then writes a value computed from what it read is correct
      * on SQLite, where writes run one at a time, and loses an update on a server, where another write may change
      * the row between the two statements. Such work either writes with a single conditional or relative
      * {@code UPDATE}, such as {@code SET balance = balance + ?} or {@code WHERE id = ? AND state = ?}, or selects
@@ -565,15 +577,61 @@ public final class Storage {
      * <p>Completing or cancelling the returned future, {@code orTimeout} and {@code completeOnTimeout} included,
      * does not stop the work: work that has not started still runs, and its transaction still commits.
      *
+     * <p>With a {@link StorageSettings#maxQueuedWrites()} limit, a write submitted while {@link #queuedWrites()} is
+     * at the limit is refused before it is queued: the returned future is already completed exceptionally with a
+     * {@link StorageBusyException}, and the work never runs. A write handed on from a database thread while
+     * {@link #close} drains is never refused so, as {@link StorageSettings#maxQueuedWrites(int)} states.
+     *
      * @param <T> the type of the result
      * @param work the work
      * @return a future that completes with the result once the transaction has committed and its
      *     {@link Tx#afterCommit} actions have run, or completes exceptionally with what the work or the database
-     *     threw, or with {@link RejectedExecutionException} when storage is closed
+     *     threw, with {@link RejectedExecutionException} when storage is closed, or with
+     *     {@link StorageBusyException} when the queued writes are at their limit
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> async(TxWork<T> work) {
-        return submit(writer, writes, work, 1, true);
+        return submit(writer, writes, work, 1, true, null);
+    }
+
+    /**
+     * Runs work that may write as {@link #async(TxWork)} does, under a key: two writes submitted under equal keys
+     * run one after the other, in the order they were submitted, on every dialect, and writes under other keys, or
+     * with no key, are not held back by them. A key is any object compared with {@link Object#equals} and
+     * {@link Object#hashCode}, which must agree and must not change while a write under the key is queued, running
+     * or held, such as the {@link java.util.UUID} of a player or a string that names a row. Work that writes a whole
+     * row from memory, such as an upsert of a player's data at each save, so ends with the value submitted last.
+     *
+     * <p>On MySQL, MariaDB and PostgreSQL with more than one {@link StorageSettings#asyncThreads()}, a keyed write
+     * is held, on no thread and with no connection, while an earlier write under an equal key is queued or running,
+     * and it is queued for a database thread once that write's transaction has ended, its {@link Tx#afterCommit}
+     * actions included, and before the future of that write completes, so a stage chained onto that future finds it
+     * queued. It then waits behind the work queued meanwhile. It counts in {@link #queuedWrites()} while
+     * it is held. On SQLite storage from {@link #start}, on a server with one database thread and on storage from
+     * {@link #over}, writes already run one at a time in the order they were submitted, so a keyed write is queued
+     * as {@link #async(TxWork)} queues it; the exception is a write handed on from a read thread while
+     * {@link #close} drains, which {@code close} describes.
+     *
+     * <p>A write that fails, whatever the failure, does not stop the writes held behind it under its key: each runs
+     * in a transaction of its own, and each future completes with the outcome of its own work. The futures of two
+     * writes under one key may complete in another order than their transactions committed. The work must not wait
+     * for a write submitted after it under an equal key, which is held until the work has ended and so never runs; a
+     * stage chained onto its future may.
+     *
+     * <p>While {@link #close} drains, a keyed write that a database thread hands on runs within the drain after the
+     * write before it, as other handed-on work does. When the drain runs out, the keyed writes held behind a write
+     * that is refused are refused too, with {@link RejectedExecutionException}, and those held behind a write that is
+     * still running are refused when it ends, without running.
+     *
+     * @param <T> the type of the result
+     * @param key the key the order is kept for; equal keys run in submission order
+     * @param work the work
+     * @return a future that completes as the one of {@link #async(TxWork)} does
+     * @throws NullPointerException if the key or the work is {@code null}
+     * @since 0.5.1
+     */
+    public <T> CompletableFuture<T> async(Object key, TxWork<T> work) {
+        return submit(writer, writes, work, 1, true, Objects.requireNonNull(key, "key"));
     }
 
     /**
@@ -594,7 +652,7 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> read(TxWork<T> work) {
-        return submit(reader, executor, work, 1, false);
+        return submit(reader, executor, work, 1, false, null);
     }
 
     /**
@@ -621,7 +679,8 @@ public final class Storage {
      * exceptionally with an {@link SQLException} and the thread's interrupt flag is set again.
      *
      * <p>Completing or cancelling the returned future does not stop the work or its later attempts, as for
-     * {@link #async}.
+     * {@link #async}. A write refused with a {@link StorageBusyException} is not attempted at all, so it is not
+     * retried either.
      *
      * @param <T> the type of the result
      * @param work the work, which may run more than once
@@ -630,7 +689,24 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> asyncRetrying(TxWork<T> work) {
-        return submit(writer, writes, work, ROLLBACK_ATTEMPTS, true);
+        return submit(writer, writes, work, ROLLBACK_ATTEMPTS, true, null);
+    }
+
+    /**
+     * Runs work that may write as {@link #asyncRetrying(TxWork)} does, under a key as {@link #async(Object, TxWork)}
+     * states. Every attempt of the work, and every pause between two attempts, comes before the next write under an
+     * equal key starts; on server storage with more than one database thread, that write is held and queued only
+     * once the last attempt has ended.
+     *
+     * @param <T> the type of the result
+     * @param key the key the order is kept for; equal keys run in submission order
+     * @param work the work, which may run more than once
+     * @return a future that completes as the one of {@link #asyncRetrying(TxWork)} does
+     * @throws NullPointerException if the key or the work is {@code null}
+     * @since 0.5.1
+     */
+    public <T> CompletableFuture<T> asyncRetrying(Object key, TxWork<T> work) {
+        return submit(writer, writes, work, ROLLBACK_ATTEMPTS, true, Objects.requireNonNull(key, "key"));
     }
 
     /**
@@ -644,7 +720,7 @@ public final class Storage {
      * @throws NullPointerException if the work is {@code null}
      */
     public <T> CompletableFuture<T> readRetrying(TxWork<T> work) {
-        return submit(reader, executor, work, ROLLBACK_ATTEMPTS, false);
+        return submit(reader, executor, work, ROLLBACK_ATTEMPTS, false, null);
     }
 
     /**
@@ -661,8 +737,8 @@ public final class Storage {
      *
      * <p>After the copy, the newest {@code keep} files named {@code manual-<label>-<time>.db} with this label are
      * kept by modification time, the new copy among them, and the older ones are deleted, as are {@code .tmp} files
-     * an interrupted copy under this label left. Copies under another label, the copies a start takes before a migration, named
-     * {@code data-<version>-<time>.db}, and files of any other name are left alone, and
+     * an interrupted copy under this label left. Copies under another label, the copies a start takes before a
+     * migration, named {@code data-<version>-<time>.db}, and files of any other name are left alone, and
      * {@link StorageSettings#backupKeep()} does not count these copies.
      *
      * <p>The returned future completes on one of the read threads, as the future of {@link #async} does. Work on
@@ -699,6 +775,7 @@ public final class Storage {
                     + "; back the database up with the tools of the database server"));
             return result;
         }
+        queuedWrites.incrementAndGet();
         Job job = new Job(result, () -> {
             Path copy = null;
             Throwable failure = null;
@@ -717,12 +794,11 @@ public final class Storage {
                     result.completeExceptionally(failed);
                 }
             });
-        }, true);
+        }, true, null);
         try {
             writes.execute(job);
         } catch (RejectedExecutionException closed) {
-            job.leave();
-            result.completeExceptionally(closed);
+            job.refuse(closed);
         }
         return result;
     }
@@ -733,7 +809,9 @@ public final class Storage {
      *
      * <p>New work is refused from the moment this method begins, except work that queued or running work submits
      * from a database thread, such as a stage chained onto the future of work. That work still runs within the
-     * drain, on the submitting thread, after the work that submitted it has ended, in the order it was submitted.
+     * drain, on the submitting thread, after the work that submitted it has ended, in the order it was submitted; a
+     * write of {@link #async(Object, TxWork)} held behind an earlier write under an equal key runs once that write
+     * ends, on the thread that ran it.
      * On SQLite storage from {@link #start}, a write handed on from a read thread so runs on that read thread,
      * beside the writes still draining on the writer thread: it can commit before writes submitted earlier, and it
      * waits for the writer connection, failing with an {@link SQLException} when that wait passes
@@ -794,10 +872,7 @@ public final class Storage {
             int refused = 0;
             for (Runnable queued : unrun) {
                 if (queued instanceof Job job) {
-                    job.leave();
-                    job.result.completeExceptionally(
-                        new RejectedExecutionException("storage closed before this work ran"));
-                    refused++;
+                    refused += refuseFrom(job);
                     continue;
                 }
                 // Any other task is a hand-off onto these threads, such as a future's completion, and uses no
@@ -885,27 +960,32 @@ public final class Storage {
 
     // Runs its body, then the work handed on from this thread while storage closes, one after another on this
     // stack frame, so a chain of such work neither nests inside the transaction that submitted it nor deepens the
-    // stack. A write job counts in queuedWrites from its construction until leave() first runs: when the job
-    // starts, or when it is refused.
+    // stack. A write job is built holding one count in queuedWrites, taken before it was built, and gives it back
+    // when leave() first runs: when the job starts, or when it is refused. A keyed job holds its lane in lanes
+    // until its body ends or it is refused.
     private final class Job implements Runnable {
 
         private final CompletableFuture<?> result;
         private final Runnable body;
         private final AtomicBoolean queued;
+        private final @Nullable Object key;
 
-        Job(CompletableFuture<?> result, Runnable body, boolean write) {
+        Job(CompletableFuture<?> result, Runnable body, boolean counted, @Nullable Object key) {
             this.result = result;
             this.body = body;
-            this.queued = new AtomicBoolean(write);
-            if (write) {
-                queuedWrites.incrementAndGet();
-            }
+            this.queued = new AtomicBoolean(counted);
+            this.key = key;
         }
 
         void leave() {
             if (queued.getAndSet(false)) {
                 queuedWrites.decrementAndGet();
             }
+        }
+
+        void refuse(Throwable refusal) {
+            leave();
+            result.completeExceptionally(refusal);
         }
 
         @Override
@@ -922,29 +1002,46 @@ public final class Storage {
                 // Jobs still queued here never run, because a body threw.
                 for (Job stranded : queue) {
                     stranded.leave();
+                    if (stranded.key != null) {
+                        release(stranded.key);
+                    }
                 }
             }
         }
     }
 
     private <T> CompletableFuture<T> submit(DataSource source, ExecutorService service, TxWork<T> work,
-                                            int attempts, boolean write) {
+                                            int attempts, boolean write, @Nullable Object key) {
         Objects.requireNonNull(work, "work");
         CompletableFuture<T> result = new CompletableFuture<>();
+        @Nullable Object lane = writesInOrder ? null : key;
+        if (lane != null) {
+            // A key whose hashCode throws fails here, before a count is taken.
+            lane.hashCode();
+        }
+        boolean closing = service.isShutdown();
+        boolean handingOn = closing && threads.contains(Thread.currentThread()) && !poolsClosing;
+        if (write && !take(closing)) {
+            result.completeExceptionally(new StorageBusyException(maxQueuedWrites));
+            return result;
+        }
+        // A keyed job gives up its lane before its future completes, so a stage chained onto that future sees the
+        // next write under the key already queued.
         Runnable body = () -> {
-            Attempt<T> outcome = attempt(source, work);
-            for (int attempt = 1; attempt < attempts && outcome.failure() instanceof SQLException failure
-                && rolledBack(failure); attempt++) {
-                try {
-                    pauseBeforeRetry(attempt);
-                } catch (SQLException interrupted) {
-                    interrupted.addSuppressed(failure);
-                    outcome = new Attempt<>(null, interrupted, List.of());
-                    break;
-                }
-                outcome = attempt(source, work);
-            }
+            Attempt<T> outcome = null;
             try {
+                outcome = attempt(source, work);
+                for (int attempt = 1; attempt < attempts && outcome.failure() instanceof SQLException failure
+                    && rolledBack(failure); attempt++) {
+                    try {
+                        pauseBeforeRetry(attempt);
+                    } catch (SQLException interrupted) {
+                        interrupted.addSuppressed(failure);
+                        outcome = new Attempt<>(null, interrupted, List.of());
+                        break;
+                    }
+                    outcome = attempt(source, work);
+                }
                 for (Runnable action : outcome.actions()) {
                     try {
                         action.run();
@@ -953,35 +1050,157 @@ public final class Storage {
                     }
                 }
             } finally {
-                Attempt<T> settled = outcome;
-                settle(executor, service, () -> {
-                    if (settled.failure() == null) {
-                        result.complete(settled.value());
-                    } else {
-                        result.completeExceptionally(settled.failure());
+                try {
+                    if (lane != null) {
+                        release(lane);
                     }
-                });
+                } finally {
+                    if (outcome != null) {
+                        Attempt<T> settled = outcome;
+                        settle(executor, service, () -> {
+                            if (settled.failure() == null) {
+                                result.complete(settled.value());
+                            } else {
+                                result.completeExceptionally(settled.failure());
+                            }
+                        });
+                    }
+                }
             }
         };
-        Job job = new Job(result, body, write);
-        try {
-            service.execute(job);
-        } catch (RejectedExecutionException closed) {
-            // Work submitted from a database thread during the shutdown drain runs on that thread, so the drain
-            // covers it; anything else submitted after close began is refused.
-            if (threads.contains(Thread.currentThread()) && !poolsClosing) {
-                ArrayDeque<Job> queue = handedOn.get();
-                if (queue == null) {
-                    job.run();
-                } else {
-                    queue.add(job);
+        Job job = new Job(result, body, write, lane);
+        if (lane == null) {
+            dispatch(job, service);
+            return result;
+        }
+        if (closing && !handingOn) {
+            job.refuse(new RejectedExecutionException("storage is closed"));
+            return result;
+        }
+        // The first job of a lane is queued while the lanes are locked, so a job that finds the lane is always
+        // held behind one that was queued or handed on, never behind one that is refused afterwards.
+        boolean refused = false;
+        synchronized (lanes) {
+            ArrayDeque<Job> held = lanes.get(lane);
+            if (held != null) {
+                held.add(job);
+                return result;
+            }
+            lanes.put(lane, new ArrayDeque<>());
+            try {
+                service.execute(job);
+                return result;
+            } catch (RejectedExecutionException closed) {
+                if (!mayHandOn()) {
+                    lanes.remove(lane);
+                    refused = true;
                 }
-            } else {
-                job.leave();
-                result.completeExceptionally(closed);
             }
         }
+        if (refused) {
+            job.refuse(new RejectedExecutionException("storage is closed"));
+        } else {
+            handOn(job);
+        }
         return result;
+    }
+
+    // Whether work refused by the closed executors runs on this thread instead: a database thread while the drain
+    // of close lasts.
+    private boolean mayHandOn() {
+        return threads.contains(Thread.currentThread()) && !poolsClosing;
+    }
+
+    // Runs a job on this database thread after the job running here, or at once when none runs here.
+    private void handOn(Job job) {
+        ArrayDeque<Job> queue = handedOn.get();
+        if (queue == null) {
+            job.run();
+        } else {
+            queue.add(job);
+        }
+    }
+
+    // Takes a count in queuedWrites for a write about to be queued. With a limit, the count is taken only below it,
+    // except for a write handed on while close drains or one that close refuses anyway, which always take one.
+    private boolean take(boolean closing) {
+        if (maxQueuedWrites == 0 || closing) {
+            queuedWrites.incrementAndGet();
+            return true;
+        }
+        for (;;) {
+            int now = queuedWrites.get();
+            if (now >= maxQueuedWrites) {
+                return false;
+            }
+            if (queuedWrites.compareAndSet(now, now + 1)) {
+                return true;
+            }
+        }
+    }
+
+    // Queues a job, and for a keyed job that close refuses, the jobs held behind it under its key. Work submitted
+    // from a database thread during the shutdown drain runs on that thread, so the drain covers it; anything else
+    // submitted after close began is refused.
+    private void dispatch(Job first, ExecutorService service) {
+        Job job = first;
+        while (job != null) {
+            try {
+                service.execute(job);
+                return;
+            } catch (RejectedExecutionException closed) {
+                if (mayHandOn()) {
+                    handOn(job);
+                    return;
+                }
+                Job after = job.key == null ? null : next(job.key);
+                job.refuse(closed);
+                job = after;
+            }
+        }
+    }
+
+    // Ends the turn of the keyed job that held the lane of this key and queues the next job held under it. Once the
+    // drain of close has run out, the jobs held under the key are refused instead.
+    private void release(Object key) {
+        Job next = next(key);
+        if (next != null && stopping) {
+            refuseFrom(next);
+        } else if (next != null) {
+            dispatch(next, writes);
+        }
+    }
+
+    // Refuses a job and, for a keyed job, every job held behind it under its key, each after its lane moves on.
+    private int refuseFrom(Job first) {
+        int refused = 0;
+        Job job = first;
+        while (job != null) {
+            Job after = job.key == null ? null : next(job.key);
+            job.refuse(new RejectedExecutionException("storage closed before this work ran"));
+            refused++;
+            job = after;
+        }
+        return refused;
+    }
+
+    // The next job held under the key, which then holds the lane; with none held, the lane is removed.
+    private @Nullable Job next(Object key) {
+        synchronized (lanes) {
+            ArrayDeque<Job> held = lanes.get(key);
+            Job next = held == null ? null : held.poll();
+            if (next == null) {
+                lanes.remove(key);
+            }
+            return next;
+        }
+    }
+
+    /** The keys that have a write queued, running or held. */
+    int lanes() {
+        synchronized (lanes) {
+            return lanes.size();
+        }
     }
 
     // Completes a future whose work ran on an executor other than the read threads from a read thread instead, so a
@@ -1151,7 +1370,7 @@ public final class Storage {
             pool.maxSize(), pool.minIdle(), pool.connectionTimeout(), null, null, "PRAGMA query_only = ON");
         pools.add(reader);
         return new Storage(name, Dialect.SQLITE, "", logger, errors, workers, writer, reader, List.copyOf(pools),
-            clock, dataFolder.resolve(BACKUPS));
+            clock, dataFolder.resolve(BACKUPS), true, settings.maxQueuedWrites());
     }
 
     private static Storage server(StorageSettings settings, String name, Logger logger, ErrorReports errors,
@@ -1165,7 +1384,7 @@ public final class Storage {
             pool.maxSize(), pool.minIdle(), pool.connectionTimeout(), server.user(), server.password(), null);
         pools.add(shared);
         return new Storage(name, dialect, server.tablePrefix(), logger, errors, workers, shared, shared,
-            List.copyOf(pools), clock, null);
+            List.copyOf(pools), clock, null, settings.asyncThreads() == 1, settings.maxQueuedWrites());
     }
 
     private static HikariDataSource pool(String name, String driver, String url, Properties properties, int maxSize,

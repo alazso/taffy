@@ -507,6 +507,20 @@ final class PostgresStorageTest extends StorageContract {
     }
 
     @Test
+    void keyedWritesKeepTheirOrderThroughCloseAndAreRefusedTogetherOnceTheDrainRunsOut() throws Exception {
+        StorageSettings settings = StorageSettings.server(Dialect.POSTGRES, server("keyed_")).asyncThreads(2);
+        try (Connection connection = connect()) {
+            try {
+                KeyedCloseScenario.heldBehindARunningWrite(start(settings));
+                KeyedCloseScenario.heldBehindAQueuedWrite(start(settings));
+                KeyedCloseScenario.handedOnWithinTheDrain(start(settings));
+            } finally {
+                ProbeSchema.drop(connection, Dialect.POSTGRES, "keyed_");
+            }
+        }
+    }
+
+    @Test
     void twoTransactionsThatLockTwoRowsInOppositeOrderBothCommitOnceAfterTheLoserIsRetried() throws Exception {
         String prefix = "deadlock_";
         Storage threaded = start(StorageSettings.server(Dialect.POSTGRES, server(prefix)).asyncThreads(2));

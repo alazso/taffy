@@ -249,4 +249,33 @@ final class StorageWriteQueueTest {
         assertThat(seenInside).hasValue(0);
         assertThat(storage.queuedWrites()).isZero();
     }
+
+    @Test
+    void storageOverASourceQueuesAKeyedWriteInSubmissionOrderWithoutALane() throws Exception {
+        Storage storage = over();
+        CountDownLatch release = new CountDownLatch(1);
+        List<Integer> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try {
+            CompletableFuture<Integer> blocked = blockedWrite(storage, release);
+            CompletableFuture<Integer> keyed = storage.async("row", tx -> {
+                order.add(1);
+                return 1;
+            });
+            CompletableFuture<Integer> plain = storage.async(tx -> {
+                order.add(2);
+                return 2;
+            });
+            assertThat(storage.lanes()).isZero();
+            assertThat(storage.queuedWrites()).isEqualTo(2);
+
+            release.countDown();
+            assertThat(blocked.get(10, TimeUnit.SECONDS)).isZero();
+            assertThat(keyed.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(plain.get(10, TimeUnit.SECONDS)).isEqualTo(2);
+        } finally {
+            release.countDown();
+            assertThat(storage.close(Duration.ofSeconds(5))).isTrue();
+        }
+        assertThat(order).containsExactly(1, 2);
+    }
 }

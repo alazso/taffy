@@ -200,7 +200,7 @@ final class StorageSettingsTest {
             .doesNotContain("0451").contains("password=(set)");
         assertThat(StorageSettings.sqlite("data.db")).hasToString("StorageSettings[dialect=SQLITE,"
             + " sqliteFile=data.db, server=null, pool=Pool[maxSize=4, minIdle=1, connectionTimeout=PT10S],"
-            + " asyncThreads=2, backupKeep=5, versionTable=null]");
+            + " asyncThreads=2, backupKeep=5, versionTable=null, maxQueuedWrites=0]");
     }
 
     @Test
@@ -246,6 +246,23 @@ final class StorageSettingsTest {
         assertThatThrownBy(() -> settings.backupKeep(-1))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("backupKeep is -1; expected 0 or more");
+        assertThatThrownBy(() -> settings.maxQueuedWrites(-1))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("maxQueuedWrites is -1; expected 0 for no limit, or more");
+    }
+
+    @Test
+    void theQueuedWritesHaveNoLimitUntilOneIsSetAndTheLimitTakesPartInEquality() {
+        StorageSettings settings = StorageSettings.sqlite("data.db");
+
+        assertThat(settings.maxQueuedWrites()).isZero();
+        assertThat(StorageSettings.server(Dialect.POSTGRES, server("p_")).maxQueuedWrites()).isZero();
+        StorageSettings bounded = settings.maxQueuedWrites(100);
+        assertThat(bounded.maxQueuedWrites()).isEqualTo(100);
+        assertThat(bounded.asyncThreads(3).backupKeep(1).maxQueuedWrites()).isEqualTo(100);
+        assertThat(bounded).isNotEqualTo(settings).isEqualTo(settings.maxQueuedWrites(100))
+            .hasSameHashCodeAs(settings.maxQueuedWrites(100));
+        assertThat(bounded.maxQueuedWrites(0)).isEqualTo(settings);
     }
 
     @Test

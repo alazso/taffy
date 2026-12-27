@@ -14,12 +14,13 @@ import java.util.regex.Pattern;
 
 /**
  * Where storage keeps its data and how it connects: the database, the SQLite file or the server, the connection
- * pool, the number of database threads, how many SQLite backups to keep and the name of the version table.
+ * pool, the number of database threads, how many SQLite backups to keep, the name of the version table and the limit
+ * on queued writes.
  *
  * <p>The plugin starts from {@link #sqlite(String)} or {@link #server(Dialect, Server)} and replaces what its own
  * config sets, such as {@code StorageSettings.sqlite("data.db").asyncThreads(4).backupKeep(3)}; each method that
  * takes a value gives a copy and leaves this one unchanged. A factory gives a pool of {@code Pool.of(4)}, 2
- * database threads, 5 backups and the default version table.
+ * database threads, 5 backups, the default version table and no limit on queued writes.
  *
  * <p>The table prefix, the version table, the database name and the host are concatenated into SQL and JDBC URLs,
  * so the factories and methods refuse values that could change the meaning of either.
@@ -62,15 +63,20 @@ public final class StorageSettings {
     private final int asyncThreads;
     private final int backupKeep;
     private final @Nullable String versionTable;
+    private final int maxQueuedWrites;
 
     private StorageSettings(Dialect dialect, String sqliteFile, @Nullable Server server, Pool pool, int asyncThreads,
-                            int backupKeep, @Nullable String versionTable) {
+                            int backupKeep, @Nullable String versionTable, int maxQueuedWrites) {
         Objects.requireNonNull(pool, "pool");
         if (asyncThreads < 1) {
             throw new IllegalArgumentException("asyncThreads is " + asyncThreads + "; expected 1 or more");
         }
         if (backupKeep < 0) {
             throw new IllegalArgumentException("backupKeep is " + backupKeep + "; expected 0 or more");
+        }
+        if (maxQueuedWrites < 0) {
+            throw new IllegalArgumentException("maxQueuedWrites is " + maxQueuedWrites
+                + "; expected 0 for no limit, or more");
         }
         this.dialect = dialect;
         this.sqliteFile = sqliteFile;
@@ -79,6 +85,7 @@ public final class StorageSettings {
         this.asyncThreads = asyncThreads;
         this.backupKeep = backupKeep;
         this.versionTable = versionTable;
+        this.maxQueuedWrites = maxQueuedWrites;
     }
 
     /**
@@ -96,7 +103,7 @@ public final class StorageSettings {
             throw new IllegalArgumentException("sqliteFile is blank; name the SQLite database file");
         }
         return new StorageSettings(Dialect.SQLITE, sqliteFile, null, Pool.of(4), DEFAULT_ASYNC_THREADS,
-            DEFAULT_BACKUP_KEEP, null);
+            DEFAULT_BACKUP_KEEP, null, 0);
     }
 
     /**
@@ -118,7 +125,7 @@ public final class StorageSettings {
                 + " StorageSettings.sqlite");
         }
         return new StorageSettings(dialect, "", server, Pool.of(4), DEFAULT_ASYNC_THREADS, DEFAULT_BACKUP_KEEP,
-            null);
+            null, 0);
     }
 
     /**
@@ -189,6 +196,19 @@ public final class StorageSettings {
     }
 
     /**
+     * Gives the number of queued writes, as {@link Storage#queuedWrites()} counts them, at or above which
+     * {@link Storage#async} and {@link Storage#asyncRetrying} refuse a new write with a {@link StorageBusyException}.
+     * A copy of {@link Storage#backup} and a write handed on while {@link Storage#close} drains can take the count
+     * above it.
+     *
+     * @return the limit, or 0 for no limit
+     * @since 0.5.1
+     */
+    public int maxQueuedWrites() {
+        return maxQueuedWrites;
+    }
+
+    /**
      * Returns the text put before every table name: the server's table prefix, or an empty string for SQLite.
      *
      * @return the table prefix, possibly empty
@@ -205,7 +225,8 @@ public final class StorageSettings {
      * @throws NullPointerException if {@code pool} is {@code null}
      */
     public StorageSettings pool(Pool pool) {
-        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable);
+        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable,
+            maxQueuedWrites);
     }
 
     /**
@@ -217,7 +238,8 @@ public final class StorageSettings {
      * @throws IllegalArgumentException if {@code asyncThreads} is below 1
      */
     public StorageSettings asyncThreads(int asyncThreads) {
-        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable);
+        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable,
+            maxQueuedWrites);
     }
 
     /**
@@ -228,7 +250,26 @@ public final class StorageSettings {
      * @throws IllegalArgumentException if {@code backupKeep} is below 0
      */
     public StorageSettings backupKeep(int backupKeep) {
-        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable);
+        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable,
+            maxQueuedWrites);
+    }
+
+    /**
+     * Gives these settings with a limit on the writes that wait to start. While {@link Storage#queuedWrites()} is
+     * at the limit, {@link Storage#async} and {@link Storage#asyncRetrying} return a future already completed
+     * exceptionally with a {@link StorageBusyException}, and the work never runs; a write submitted once the count
+     * has dropped below the limit is taken again. A copy of {@link Storage#backup}, and a write handed on from a
+     * database thread while {@link Storage#close} drains, are never refused, and they count toward the limit. The
+     * default, 0, sets no limit, so every write queues as it does without this setting.
+     *
+     * @param maxQueuedWrites the most writes that may wait to start, or 0 for no limit
+     * @return a copy of these settings with {@code maxQueuedWrites} replaced
+     * @throws IllegalArgumentException if {@code maxQueuedWrites} is below 0
+     * @since 0.5.1
+     */
+    public StorageSettings maxQueuedWrites(int maxQueuedWrites) {
+        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable,
+            maxQueuedWrites);
     }
 
     /**
@@ -270,7 +311,8 @@ public final class StorageSettings {
                 + MAX_VERSION_TABLE_LENGTH + " lowercase letters, digits and underscores, starting with a letter or"
                 + " underscore");
         }
-        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable);
+        return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable,
+            maxQueuedWrites);
     }
 
     /**
@@ -323,19 +365,21 @@ public final class StorageSettings {
     public boolean equals(Object other) {
         return other instanceof StorageSettings that && dialect == that.dialect && sqliteFile.equals(that.sqliteFile)
             && Objects.equals(server, that.server) && pool.equals(that.pool) && asyncThreads == that.asyncThreads
-            && backupKeep == that.backupKeep && Objects.equals(versionTable, that.versionTable);
+            && backupKeep == that.backupKeep && Objects.equals(versionTable, that.versionTable)
+            && maxQueuedWrites == that.maxQueuedWrites;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable);
+        return Objects.hash(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable,
+            maxQueuedWrites);
     }
 
     @Override
     public String toString() {
         return "StorageSettings[dialect=" + dialect + ", sqliteFile=" + sqliteFile + ", server=" + server
             + ", pool=" + pool + ", asyncThreads=" + asyncThreads + ", backupKeep=" + backupKeep
-            + ", versionTable=" + versionTable + "]";
+            + ", versionTable=" + versionTable + ", maxQueuedWrites=" + maxQueuedWrites + "]";
     }
 
     /**
