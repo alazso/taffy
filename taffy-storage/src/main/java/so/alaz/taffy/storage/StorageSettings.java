@@ -1,5 +1,6 @@
 package so.alaz.taffy.storage;
 
+import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Duration;
@@ -270,6 +271,25 @@ public final class StorageSettings {
                 + " underscore");
         }
         return new StorageSettings(dialect, sqliteFile, server, pool, asyncThreads, backupKeep, versionTable);
+    }
+
+    /**
+     * Gives the name of the table that records the applied migrations of the storage {@code Storage.start} starts for
+     * the plugin with these settings: the name {@link #versionTable(String)} set, or else the default it describes
+     * for the plugin's {@link Plugin#getName()}.
+     *
+     * @param plugin the plugin the storage is started for
+     * @return the full name of the version table
+     * @throws NullPointerException if {@code plugin} or its name is {@code null}
+     * @throws IllegalArgumentException if the plugin's name is blank
+     * @since 0.5.0
+     */
+    public String versionTableFor(Plugin plugin) {
+        String name = Objects.requireNonNull(Objects.requireNonNull(plugin, "plugin").getName(), "name");
+        if (name.isBlank()) {
+            throw new IllegalArgumentException("name is blank; the default version table is named after it");
+        }
+        return versionTableFor(name);
     }
 
     /** The name of the version table for the plugin named {@code plugin}: the one set, or the default. */

@@ -1,5 +1,6 @@
 package so.alaz.taffy.storage;
 
+import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -329,6 +330,20 @@ final class StorageSettingsTest {
         assertThat(mariaDb("").versionTableFor("2Shop")).isEqualTo("_2shop_schema_version");
         assertThat(mariaDb("p_").versionTableFor("2Shop")).isEqualTo("p_2shop_schema_version");
         assertThat(mariaDb("p_").versionTableFor("Äpfel")).isEqualTo("p__pfel_schema_version");
+    }
+
+    @Test
+    void theVersionTableOfAPluginIsTheNameSetOrTheDefaultForItsName() {
+        Plugin shop = TestPlugins.plugin("Shop-Plugin", java.util.logging.Logger.getAnonymousLogger());
+
+        assertThat(mariaDb("p_").versionTableFor(shop)).isEqualTo("p_shop_plugin_schema_version");
+        assertThat(StorageSettings.sqlite("data.db").versionTableFor(shop)).isEqualTo("schema_version");
+        assertThat(mariaDb("p_").versionTable("shop_versions").versionTableFor(shop)).isEqualTo("shop_versions");
+        assertThatThrownBy(() -> mariaDb("p_").versionTableFor((Plugin) null))
+            .isInstanceOf(NullPointerException.class).hasMessage("plugin");
+        assertThatThrownBy(() -> mariaDb("p_").versionTableFor(TestPlugins.plugin(" ",
+            java.util.logging.Logger.getAnonymousLogger()))).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("name is blank; the default version table is named after it");
     }
 
     @Test
