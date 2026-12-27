@@ -3,6 +3,24 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.5] - Unreleased
+
+### Added
+- `ConditionTreeReader.read(reader, path, leaves)` reads a `ConditionTree` from a list in a configuration. Each entry
+  holds `type`, read by the plugin's own `leaves`, or one of `all` and `any` (a list of entries), `not` (one entry)
+  and `at_least` (a number) with `of` (a list of entries), and the list itself reads as `all`, so a plain list of
+  conditions keeps its meaning. Each node keeps the path it was read from, such as `conditions[1].any[0]` or
+  `conditions[0].not`, which the result of an evaluation names. Every mistake is an error at its path, and reading
+  goes on to report the others: an entry that is not a group of keys, an entry with neither or two of `type` and the
+  composite keys (a `not:` left without a value above the `type` it was meant to hold included), an extra key beside a
+  composite, an empty `all` or `any`, an `at_least` outside 1 to the number of its entries, and a tree past the depth
+  or node limit. An error the plugin's `leaves` report also gives no tree. An absent key or an empty list gives no
+  tree and no error.
+
+### Fixed
+- `ConfigReader.sections` leaves out a key of an entry that ends with a dot, as it leaves out a key written `""`,
+  where it threw an `IllegalArgumentException`. Bukkit cannot store either key.
+
 ## [0.5.4] - 2026-12-26
 
 ### Added

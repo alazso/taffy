@@ -584,8 +584,8 @@ public final class ConfigReader {
      * in the file counted from 0, as in {@code rewards[1].type}. The reader of an entry gives the readers of a
      * list inside that entry the same way, as in {@code rewards[1].costs[0].amount}. Its {@link #root()} holds
      * the keys of the entry, and its {@link #unreadKeys()} lists the unread keys of the entry in that form. A
-     * key written {@code ""} inside an entry cannot be read: it is left out of the entry without a warning and is
-     * not among its unread keys.
+     * key inside an entry written {@code ""} or ending with a dot cannot be read, because Bukkit cannot store it: it
+     * is left out of the entry without a warning and is not among its unread keys.
      *
      * <p>An absent key and an empty list give an empty list. An entry that is not a group of keys is skipped
      * with the warning {@code <path>[<index>] is <entry>, which is not a group of keys, so it is skipped.},
@@ -621,17 +621,37 @@ public final class ConfigReader {
         return List.copyOf(readers);
     }
 
+    /**
+     * The reader of {@code value}, found at {@code path}, when it is a group of keys, as an entry of a list or the
+     * value of a key: it takes its paths relative to the group, writes them as {@code <path>.<key>} and shares this
+     * reader's warning consumer, errors, problems and read paths, as a reader of {@link #sections} does. {@code null}
+     * when {@code value} is not a group of keys. Nothing is recorded as read.
+     */
+    @Nullable ConfigReader group(String path, @Nullable Object value) {
+        ConfigurationSection section = value instanceof Map<?, ?> map ? section(map)
+            : value instanceof ConfigurationSection given ? given : null;
+        return section == null ? null : new ConfigReader(section, source, at(path) + ".", warnings, read, errors,
+            problems);
+    }
+
     private static ConfigurationSection section(Map<?, ?> map) {
         MemoryConfiguration section = new MemoryConfiguration();
         fill(section, map);
         return section;
     }
 
+    /**
+     * Whether Bukkit can store {@code key} of a group of keys: it refuses a path whose last part is empty, so a key
+     * written {@code ""} and one that ends with a dot can be neither stored nor read.
+     */
+    static boolean storable(String key) {
+        return !key.isEmpty() && !key.endsWith(".");
+    }
+
     private static void fill(ConfigurationSection section, Map<?, ?> map) {
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             String key = String.valueOf(entry.getKey());
-            // Bukkit refuses an empty path, so a key written "" can be neither stored nor read.
-            if (key.isEmpty()) {
+            if (!storable(key)) {
                 continue;
             }
             if (entry.getValue() instanceof Map<?, ?> nested) {

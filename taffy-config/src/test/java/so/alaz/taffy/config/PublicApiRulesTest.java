@@ -17,7 +17,7 @@ class PublicApiRulesTest {
                 YamlFolder.Parsed.class, YamlFolder.Report.class, ConfigProblem.class, ConfigProblem.Severity.class,
                 ConfigUpgrade.class, ConfigUpgrade.Keys.class, AtomicWriter.class, AtomicWriter.Result.class,
                 AtomicWriter.Written.class, AtomicWriter.Conflict.class, ItemKeys.class, ItemSpec.class,
-                ItemSpec.Trim.class)
+                ItemSpec.Trim.class, ConditionTreeReader.class, ConditionTreeReader.Leaves.class)
             .allSatisfy(type -> assertThat(type.getPackageName()).startsWith(getClass().getPackageName()));
     }
 

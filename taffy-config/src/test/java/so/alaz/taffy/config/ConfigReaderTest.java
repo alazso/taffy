@@ -1409,6 +1409,7 @@ final class ConfigReaderTest {
                   - amount: 1
                   - amount: none
                 "": dropped
+                "trailing.": dropped
             """);
 
         ConfigReader window = reader.sections("windows").getFirst();
