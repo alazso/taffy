@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.5] - Unreleased
+## [0.5.5] - 2026-12-27
 
 ### Added
 - `ConditionTreeReader.read(reader, path, leaves)` reads a `ConditionTree` from a list in a configuration. Each entry
