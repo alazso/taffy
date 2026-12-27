@@ -6,9 +6,6 @@ import so.alaz.taffy.config.StrictYaml;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,23 +47,12 @@ final class YamlBytes {
      * {@link ConfigLoadException} and are never replaced.
      *
      * @param source the name of the document in the failure message, such as {@code config.yml}
-     * @throws ConfigLoadException when the bytes are not UTF-8 (the message is {@code source}, then
-     *     {@code " is not saved as UTF-8"}) or when {@link StrictYaml#parse(String, String)} rejects the text
+     * @throws ConfigLoadException when the bytes are not UTF-8 (the message is that of
+     *     {@link StrictYaml#decode(byte[], String)}, which names the line of the first byte that is not UTF-8) or
+     *     when {@link StrictYaml#parse(String, String)} rejects the text
      */
     static YamlConfiguration parse(byte[] content, String source) throws ConfigLoadException {
-        return StrictYaml.parse(decode(content, source), source);
-    }
-
-    private static String decode(byte[] content, String source) throws ConfigLoadException {
-        try {
-            return StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(content))
-                .toString();
-        } catch (CharacterCodingException e) {
-            throw new ConfigLoadException(source + " is not saved as UTF-8", e);
-        }
+        return StrictYaml.parse(StrictYaml.decode(content, source), source);
     }
 
     /**

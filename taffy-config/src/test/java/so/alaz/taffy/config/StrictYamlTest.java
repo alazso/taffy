@@ -40,6 +40,22 @@ final class StrictYamlTest {
     private Path folder;
 
     @Test
+    void decodeGivesTheTextOfUtf8BytesWithTheirByteOrderMarkAndNamesTheLineOfABadByte() throws Exception {
+        byte[] marked = "\uFEFFgreeting: Grüße\n".getBytes(StandardCharsets.UTF_8);
+        byte[] legacy = "a: 1\nb: 2\nc: Grüße\n".getBytes(StandardCharsets.ISO_8859_1);
+
+        assertThat(StrictYaml.decode(marked, "config.yml")).isEqualTo("\uFEFFgreeting: Grüße\n");
+        assertThatThrownBy(() -> StrictYaml.decode(legacy, "kits/starter.yml"))
+            .isInstanceOf(ConfigLoadException.class)
+            .hasMessage("kits/starter.yml is not saved as UTF-8: the first byte that is not UTF-8 is on line 3")
+            .hasCauseInstanceOf(CharacterCodingException.class);
+        assertThatThrownBy(() -> StrictYaml.decode(null, "config.yml"))
+            .isInstanceOf(NullPointerException.class).hasMessage("content");
+        assertThatThrownBy(() -> StrictYaml.decode(marked, null))
+            .isInstanceOf(NullPointerException.class).hasMessage("source");
+    }
+
+    @Test
     void aFileIsReadWithItsValues() throws Exception {
         Files.writeString(configFile(), "menu:\n  rows: 6\n  title: 'Café'\n");
 

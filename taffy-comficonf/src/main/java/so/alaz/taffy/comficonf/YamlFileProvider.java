@@ -20,10 +20,13 @@ import com.comficonf.api.schema.FieldType;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.config.ConfigLoadException;
+import so.alaz.taffy.config.ConfigProblem;
+import so.alaz.taffy.config.ConfigReader;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +47,8 @@ import java.util.logging.Logger;
  * thread, and each call parses its own document. {@link #read()} takes the values and the revision from one read of
  * the file, made while holding the lock of {@link SafeFileWriter#lockFor(Path)}. {@link #apply} takes that lock,
  * reads the file, checks the base revision against the current bytes, merges the proposal into the document parsed
- * from them, refuses a value the file cannot store unchanged and writes through {@link SafeFileWriter}, which keeps
+ * from them, refuses a value the file cannot store unchanged, refuses what the {@link Builder#settings} factory
+ * rejects or newly warns about when one is set, and writes through {@link SafeFileWriter}, which keeps
  * the 10 newest backups in the {@code backups} folder beside the file unless {@link Builder#backups} names another
  * policy, and releases the lock. Each backup is a full copy of the file as it was before the write, the secrets in
  * it included. With no lock held, it then runs the activation on the main thread through
@@ -69,7 +73,9 @@ import java.util.logging.Logger;
  * otherwise the reader replaces an accepted value with its fallback, and the result is {@code applied} while the
  * fallback is in effect. {@link Builder#rules} refuses every proposal the loader rejects, its errors and cross-field
  * checks included; otherwise the file is saved with values the loader refuses, the result is
- * {@code savedRestartRequired}, and the next start of the plugin fails on the file.
+ * {@code savedRestartRequired}, and the next start of the plugin fails on the file. From 0.5.6,
+ * {@link Builder#settings} has {@link #apply} run the plugin's own settings factory over the document before the
+ * write and refuse what its reader rejects or newly warns about, as {@link Builder#settings} states.
  *
  * <p>The loader the activation runs must not write the file: a write there changes the revision after
  * {@link #apply} returned it, so the next apply is a conflict. {@link so.alaz.taffy.config.ConfigLoader#load()}
@@ -106,8 +112,8 @@ import java.util.logging.Logger;
  * {@link ComfiConfConnection#lockFor(Path)} gives for the same path, and {@link #read()} and
  * {@link Builder#build(Logger)} read the file while holding it. A write of the file by the plugin outside ComfiConf
  * holds that lock from reading the file anew to saving it, so an apply racing the write reports a conflict, and
- * neither a read nor an apply sees a file the plugin has written in part. The lock is held for file access only
- * and never while the activation runs.
+ * neither a read nor an apply sees a file the plugin has written in part. The lock is held for file access and
+ * while the {@link Builder#settings} factory runs, and never while the activation runs.
  * A write without the lock that lands between the revision check and the move of an apply is replaced by the apply
  * with no conflict, and a write of values read before an apply reverts that apply. The provider never calls
  * {@code notifyChanged()}: the plugin calls {@link ComfiConfConnection#notifyChanged()} after each such write and
@@ -127,6 +133,8 @@ public final class YamlFileProvider implements ConfigProvider {
 
     private static final String NOT_LOADED = "The values were saved, but the plugin could not load them, so they are"
         + " not in effect.";
+    private static final String SETTINGS_UNREAD =
+        "The plugin could not read the settings with this change, so nothing was saved.";
 
     private final Path file;
     private final String fileName;
@@ -136,6 +144,7 @@ public final class YamlFileProvider implements ConfigProvider {
     private final SectionMapper mapper;
     private final Function<ConfigValues, ValidationResult> rules;
     private final String notLoadedMessage;
+    private final @Nullable Function<? super ConfigReader, ?> settings;
     private final @Nullable ConfigValues startup;
 
     private YamlFileProvider(Builder builder, Logger logger) {
@@ -148,6 +157,7 @@ public final class YamlFileProvider implements ConfigProvider {
         this.mapper = builder.mapper;
         this.rules = builder.rules;
         this.notLoadedMessage = builder.notLoadedMessage;
+        this.settings = builder.settings;
         this.startup = readStartupValues();
     }
 
@@ -220,13 +230,18 @@ public final class YamlFileProvider implements ConfigProvider {
             YamlConfiguration yaml = YamlBytes.parse(current, fileName);
             mapper.write(context.proposed(), yaml);
             byte[] updated = YamlBytes.encodeLike(yaml.saveToString(), current);
-            List<String> altered = alteredPaths(context.proposed(), YamlBytes.parse(updated, fileName));
+            YamlConfiguration saved = YamlBytes.parse(updated, fileName);
+            List<String> altered = alteredPaths(context.proposed(), saved);
             if (!altered.isEmpty()) {
                 ValidationResult.Builder rejection = ValidationResult.builder();
                 for (String path : altered) {
                     rejection.error(path, fileName + " cannot store this value unchanged, so nothing was saved.");
                 }
                 return ApplyResult.rejected(rejection.build());
+            }
+            ValidationResult unread = settingsIssues(current, saved);
+            if (!unread.isValid()) {
+                return ApplyResult.rejected(unread);
             }
             try {
                 newRevision = SafeFileWriter.write(file, updated, context.baseRevision(), backups).newRevision();
@@ -419,6 +434,97 @@ public final class YamlFileProvider implements ConfigProvider {
         }
     }
 
+    /**
+     * The issues of the settings factory over {@code saved}: each error of its reader, and each warning its reader
+     * gives more often than for {@code current}, as an error at {@link #issuePath} of the line. When the factory
+     * throws over {@code saved}, every line its reader gave, then an error at the empty path; when it throws only
+     * over {@code current}, every error and every warning. None without a factory.
+     */
+    private ValidationResult settingsIssues(byte[] current, YamlConfiguration saved) throws ConfigLoadException {
+        if (settings == null) {
+            return ValidationResult.ok();
+        }
+        ConfigSchema schema = mapper.schema();
+        ConfigReader written = new ConfigReader(saved, fileName, line -> { });
+        try {
+            settings.apply(written);
+        } catch (Throwable e) {
+            logSettingsFailed("The settings of " + fileName + " could not be read for a ComfiConf apply", e);
+            ValidationResult.Builder unread = ValidationResult.builder();
+            for (ConfigProblem problem : written.problems()) {
+                String path = issuePath(schema, problem.path());
+                unread.error(path, issueMessage(schema, path, problem.message()));
+            }
+            return unread.error("", SETTINGS_UNREAD).build();
+        }
+        List<ConfigProblem> after = written.problems();
+        Map<ConfigProblem, Integer> before = new HashMap<>();
+        if (after.stream().anyMatch(problem -> problem.severity() == ConfigProblem.Severity.WARNING)) {
+            YamlConfiguration standing = YamlBytes.parse(current, fileName);
+            try {
+                for (ConfigProblem problem : problems(settings, standing)) {
+                    before.merge(problem, 1, Integer::sum);
+                }
+            } catch (Throwable e) {
+                logSettingsFailed("The settings of " + fileName + " as it stands could not be read for a ComfiConf"
+                    + " apply", e);
+            }
+        }
+        ValidationResult.Builder rejection = ValidationResult.builder();
+        for (ConfigProblem problem : after) {
+            if (problem.severity() == ConfigProblem.Severity.ERROR || before.merge(problem, -1, Integer::sum) < 0) {
+                String path = issuePath(schema, problem.path());
+                rejection.error(path, issueMessage(schema, path, problem.message()));
+            }
+        }
+        return rejection.build();
+    }
+
+    private void logSettingsFailed(String line, Throwable failure) {
+        if (failure instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            logger.log(Level.WARNING, line, failure);
+        } catch (RuntimeException ignored) {
+            // A log handler that throws drops the line; the result of the apply stays as it is.
+        }
+    }
+
+    private List<ConfigProblem> problems(Function<? super ConfigReader, ?> factory, YamlConfiguration document) {
+        ConfigReader reader = new ConfigReader(document, fileName, line -> { });
+        factory.apply(reader);
+        return reader.problems();
+    }
+
+    /**
+     * {@code path} when it is a {@link ConfigPath} that names a field of {@code schema}, otherwise the empty path of
+     * the whole file.
+     */
+    static String issuePath(ConfigSchema schema, @Nullable String path) {
+        if (path == null) {
+            return "";
+        }
+        try {
+            return schema.fieldAt(path).isPresent() ? path : "";
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    /**
+     * {@code message}, or a fixed line when {@code path} names a field the schema marks sensitive or write-only,
+     * whose value the editor never receives, or when the reader's line is blank, which an issue cannot carry.
+     *
+     * @param path an issue path: empty, or a path {@link #issuePath} kept
+     */
+    static String issueMessage(ConfigSchema schema, String path, String message) {
+        if (schema.fieldAt(path).filter(field -> field.sensitive() || field.writeOnly()).isPresent()) {
+            return "The plugin's settings refuse this value.";
+        }
+        return message.isBlank() ? "The plugin reported a problem with this change without a message." : message;
+    }
+
     /** Paths whose value in the saved document differs from the proposal; missing and null count as equal. */
     private List<String> alteredPaths(ConfigValues proposed, YamlConfiguration saved) {
         List<String> altered = new ArrayList<>();
@@ -462,6 +568,7 @@ public final class YamlFileProvider implements ConfigProvider {
         private Function<ConfigValues, ValidationResult> rules = proposed -> ValidationResult.ok();
         private String notLoadedMessage = NOT_LOADED;
         private @Nullable BackupPolicy backups;
+        private @Nullable Function<? super ConfigReader, ?> settings;
 
         private Builder(Path file, SectionMapper mapper, Callable<Boolean> activation) {
             this.file = Objects.requireNonNull(file, "file");
@@ -482,6 +589,46 @@ public final class YamlFileProvider implements ConfigProvider {
          */
         public Builder rules(Function<ConfigValues, ValidationResult> rules) {
             this.rules = Objects.requireNonNull(rules, "rules");
+            return this;
+        }
+
+        /**
+         * Sets the plugin's own settings factory, such as {@code Settings::read}, which {@link YamlFileProvider#apply}
+         * runs over the document it is about to write, after the checks of the mapper and before the write. Each
+         * error of the reader refuses the apply, and so does each warning: a warning means the reader replaced a
+         * value with its fallback or skipped it, or the plugin's own check warned, so the values sent would not be
+         * the values in effect. A warning the reader also gives for the
+         * file as it stands, with the same path and line, is not refused, so a warning the file held before the
+         * apply does not block every apply; a warning given more often than for the file as it stands is refused
+         * for each time beyond that. A warning inside a list names the index of its item, so it counts as new when
+         * the apply adds or removes an item before it. Each refused line is an error issue at the path of the line,
+         * with the line as its message, which ComfiConf shortens to 500 characters; a line whose path names no field
+         * of the schema, such as a key inside a keyed section or a key the schema does not declare, is reported at
+         * the empty path, and a blank line is given a fixed message. What the factory returns is not used. Without
+         * this call no factory runs.
+         *
+         * <p>An error the file as it stands already gives still refuses every apply, at the empty path when its
+         * path names no field of the schema, until the file is corrected. A line goes to the editor as the reader
+         * wrote it, which can quote a value; a line at a field the schema marks {@code sensitive()} or
+         * {@code writeOnly()} is replaced with {@code The plugin's settings refuse this value.}
+         *
+         * <p>A factory that throws over the document to write refuses the apply with each line its reader gave before
+         * the throw, then one issue at the empty path, and what it threw is logged as a warning with its stack. A
+         * factory that throws only over the file as it stands is logged the same way, and then each warning of the
+         * document to write refuses the apply, one the file already held included. A thrown
+         * {@link InterruptedException} leaves the worker thread interrupted.
+         *
+         * <p>The factory runs on the bridge worker thread while the lock of
+         * {@link SafeFileWriter#lockFor(Path)} is held, over the document to write and then, when that run returns
+         * and its reader gave a warning, over the file as it stands. It reads only from the {@link ConfigReader} it
+         * is given and must not touch the main thread or the file. {@link YamlFileProvider#validate} does not run it.
+         *
+         * @param factory reads the plugin's settings from a reader, as the plugin's loader does
+         * @return this builder
+         * @since 0.5.6
+         */
+        public Builder settings(Function<? super ConfigReader, ?> factory) {
+            this.settings = Objects.requireNonNull(factory, "factory");
             return this;
         }
 
@@ -521,8 +668,9 @@ public final class YamlFileProvider implements ConfigProvider {
          * plugin loaded the file in {@code onEnable}. A file that cannot be read then gives no startup values, so
          * every later restart-only change is reported as waiting by the apply that makes it and by no later apply.
          *
-         * @param logger the plugin's logger, which receives the apply lines and the activation failures with their
-         *     stacks; an activation failure is logged only, because its message can carry a configuration value
+         * @param logger the plugin's logger, which receives the apply lines, the activation failures and the
+         *     failures of the {@link #settings} factory with their stacks; such a failure is logged only, because
+         *     its message can carry a configuration value
          * @return the provider
          */
         public YamlFileProvider build(Logger logger) {

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import so.alaz.taffy.config.ConfigLoadException;
+import so.alaz.taffy.config.ConfigReader;
 import so.alaz.taffy.test.CapturedLog;
 
 import java.io.IOException;
@@ -40,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 
@@ -1028,7 +1030,7 @@ class YamlFileProviderTest {
         Files.write(file, legacy);
 
         assertThatThrownBy(() -> provider.read()).isInstanceOf(ConfigLoadException.class)
-            .hasMessage("config.yml is not saved as UTF-8");
+            .hasMessage("config.yml is not saved as UTF-8: the first byte that is not UTF-8 is on line 2");
         TestApplyContext context = new TestApplyContext(Revisions.of(legacy), ConfigValues.empty(),
             ConfigValues.empty(), List.of());
         assertThatThrownBy(() -> provider.apply(context)).isInstanceOf(ConfigLoadException.class);
@@ -1176,6 +1178,462 @@ class YamlFileProviderTest {
             .extracting(ValidationIssue::path).containsExactly("greeting");
     }
 
+    /** Reads radius from 1 to 32 and refuses the greeting Bye, as a plugin's settings factory does. */
+    private static Object readSettings(ConfigReader reader) {
+        reader.integer("radius", 16, 1, 32);
+        if (reader.text("greeting", "").equals("Bye")) {
+            reader.error("greeting", "is \"Bye\"; a greeting is not a goodbye", null);
+        }
+        return reader;
+    }
+
+    private YamlFileProvider providerWithSettings() {
+        return YamlFileProvider.builder(file, mapper(), () -> {
+            activations.incrementAndGet();
+            return true;
+        }).settings(YamlFileProviderTest::readSettings).build(log.logger);
+    }
+
+    @Test
+    void theSettingsFactoryRefusesAValueTheSchemaAcceptsAndItsReaderWarnsAbout() throws Exception {
+        YamlFileProvider checked = providerWithSettings();
+        byte[] before = Files.readAllBytes(file);
+
+        ApplyResult result = checked.apply(changing(checked, "radius", 40, ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(
+            ValidationIssue.error("radius", "radius is 40; expected 1 to 32, so 16 is used."));
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+        assertThat(SafeFileWriter.listBackups(file, BackupPolicy.in(backups))).isEmpty();
+        assertThat(activations).hasValue(0);
+    }
+
+    @Test
+    void theSettingsFactoryRefusesAValueItsReaderRejects() throws Exception {
+        YamlFileProvider checked = providerWithSettings();
+        byte[] before = Files.readAllBytes(file);
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Bye", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(
+            ValidationIssue.error("greeting", "greeting is \"Bye\"; a greeting is not a goodbye."));
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+        assertThat(activations).hasValue(0);
+    }
+
+    @Test
+    void aValueTheSchemaAndTheSettingsFactoryBothAcceptIsWritten() throws Exception {
+        YamlFileProvider checked = providerWithSettings();
+
+        ApplyResult result = checked.apply(changing(checked, "radius", 20, ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(Files.readString(file)).contains("radius: 20");
+        assertThat(activations).hasValue(1);
+    }
+
+    @Test
+    void aWarningTheFileAlreadyGaveDoesNotRefuseAnApplyButAnotherWarningAtItsPathDoes() throws Exception {
+        Files.writeString(file, SETTINGS.replace("radius: 16", "radius: 40"));
+        YamlFileProvider checked = providerWithSettings();
+
+        ApplyResult kept = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+        assertThat(kept.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(Files.readString(file)).contains("greeting: Hi").contains("radius: 40");
+
+        ApplyResult refused = checked.apply(changing(checked, "radius", 50, ApplyMode.LIVE));
+        assertThat(refused.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(refused.issues()).containsExactly(
+            ValidationIssue.error("radius", "radius is 50; expected 1 to 32, so 16 is used."));
+    }
+
+    @Test
+    void anErrorTheFileAlreadyGaveStillRefusesAnApply() throws Exception {
+        Files.writeString(file,
+            SETTINGS.replace("greeting: Hello", "greeting: Bye").replace("radius: 16", "radius: 40"));
+        YamlFileProvider checked = providerWithSettings();
+
+        ApplyResult result = checked.apply(changing(checked, "motd", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("greeting");
+        assertThat(Files.readString(file)).contains("Welcome");
+    }
+
+    @Test
+    void aSettingsFactoryThatThrowsKeepsTheLinesItsReaderGaveBeforeTheThrow() throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            readSettings(reader);
+            throw new IllegalStateException("radius is out of range");
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "radius", 40, ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(
+            ValidationIssue.error("radius", "radius is 40; expected 1 to 32, so 16 is used."),
+            ValidationIssue.error("",
+                "The plugin could not read the settings with this change, so nothing was saved."));
+    }
+
+    @Test
+    void theLinesOfAFactoryThatThrowsAreMappedAsTheLinesOfOneThatReturns() throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            reader.warn("the file names no version");
+            reader.warn("join message", "is not a key of this plugin", null);
+            reader.error("database.password", "is s3cret; too short", null);
+            throw new IllegalStateException("broken factory");
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(
+            ValidationIssue.error("", "the file names no version"),
+            ValidationIssue.error("", "join message is not a key of this plugin."),
+            ValidationIssue.error("database.password", "The plugin's settings refuse this value."),
+            ValidationIssue.error("",
+                "The plugin could not read the settings with this change, so nothing was saved."));
+    }
+
+    @Test
+    void theSettingsFactoryRunsOnlyAfterTheFileIsShownToStoreTheProposalUnchanged() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            runs.incrementAndGet();
+            return readSettings(reader);
+        });
+
+        ApplyResult altered = checked.apply(changing(checked, "greeting", 5L, ApplyMode.LIVE));
+
+        assertThat(altered.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(altered.issues()).extracting(ValidationIssue::message)
+            .containsExactly("config.yml cannot store this value unchanged, so nothing was saved.");
+        assertThat(runs).hasValue(0);
+    }
+
+    @Test
+    void aSettingsFactoryThatFailsAnAssertionOnlyForTheFileAsItStandsLeavesEveryWarningRefusing() throws Exception {
+        Files.writeString(file, SETTINGS.replace("radius: 16", "radius: 40"));
+        AssertionError failure = new AssertionError("broken on the second run");
+        YamlFileProvider checked = providerThrowingOnTheSecondRun(failure);
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("radius");
+        assertThat(log.records.getFirst().getThrown()).isSameAs(failure);
+    }
+
+    private YamlFileProvider providerWithFactory(Function<ConfigReader, Object> factory) {
+        return YamlFileProvider.builder(file, mapper(), () -> true).settings(factory).build(log.logger);
+    }
+
+    private void assertRefusedByAThrowingFactory(Throwable failure) throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            throw sneaky(failure);
+        });
+        byte[] before = Files.readAllBytes(file);
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(ValidationIssue.error("",
+            "The plugin could not read the settings with this change, so nothing was saved."));
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+        assertThat(log.lines()).containsExactly(
+            "WARNING The settings of config.yml could not be read for a ComfiConf apply");
+        assertThat(log.records.getFirst().getThrown()).isSameAs(failure);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> RuntimeException sneaky(Throwable failure) throws E {
+        throw (E) failure;
+    }
+
+    @Test
+    void aSettingsFactoryThatThrowsRefusesTheApplyAndIsLogged() throws Exception {
+        assertRefusedByAThrowingFactory(new IllegalStateException("broken factory"));
+    }
+
+    @Test
+    void aSettingsFactoryThatFailsAnAssertionRefusesTheApply() throws Exception {
+        assertRefusedByAThrowingFactory(new AssertionError("broken invariant"));
+    }
+
+    @Test
+    void aSettingsFactoryWhoseClassCannotLoadRefusesTheApply() throws Exception {
+        assertRefusedByAThrowingFactory(new NoClassDefFoundError("org/example/Settings"));
+    }
+
+    @Test
+    void aSettingsFactoryThatThrowsACheckedExceptionRefusesTheApply() throws Exception {
+        assertRefusedByAThrowingFactory(new IOException("read elsewhere"));
+    }
+
+    @Test
+    void aSettingsFactoryInterruptedOverTheDocumentToWriteRefusesTheApplyAndKeepsTheInterrupt() throws Exception {
+        InterruptedException failure = new InterruptedException("stopping");
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            throw sneaky(failure);
+        });
+        byte[] before = Files.readAllBytes(file);
+
+        ApplyResult result;
+        try {
+            result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+        } finally {
+            assertThat(Thread.interrupted()).isTrue();
+        }
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("");
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+        assertThat(log.records.getFirst().getThrown()).isSameAs(failure);
+    }
+
+    @Test
+    void aSettingsFactoryInterruptedOverTheFileAsItStandsRefusesTheApplyAndKeepsTheInterrupt() throws Exception {
+        Files.writeString(file, SETTINGS.replace("radius: 16", "radius: 40"));
+        InterruptedException failure = new InterruptedException("stopping");
+        YamlFileProvider checked = providerThrowingOnTheSecondRun(failure);
+        byte[] before = Files.readAllBytes(file);
+
+        ApplyResult result;
+        try {
+            result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+        } finally {
+            assertThat(Thread.interrupted()).isTrue();
+        }
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("radius");
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+        assertThat(log.lines()).containsExactly(
+            "WARNING The settings of config.yml as it stands could not be read for a ComfiConf apply");
+        assertThat(log.records.getFirst().getThrown()).isSameAs(failure);
+    }
+
+    @Test
+    void aLineAtAWriteOnlyFieldReachesTheEditorWithoutItsValue() throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            if (reader.text("greeting", "").equals("Hi")) {
+                reader.error("database.password", "is " + reader.text("database.password", "") + "; too short", null);
+                reader.error("database", "holds s3cret", null);
+            }
+            return reader;
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(
+            ValidationIssue.error("database.password", "The plugin's settings refuse this value."),
+            ValidationIssue.error("database", "database holds s3cret."));
+    }
+
+    /** Warns once at greeting for each exclamation mark it holds. */
+    private static Object countExclamations(ConfigReader reader) {
+        for (char c : reader.text("greeting", "").toCharArray()) {
+            if (c == '!') {
+                reader.warn("greeting", "holds an exclamation mark", null);
+            }
+        }
+        return reader;
+    }
+
+    @Test
+    void aWarningGivenMoreOftenThanForTheFileAsItStandsIsRefusedForEachTimeBeyondThat() throws Exception {
+        Files.writeString(file, SETTINGS.replace("greeting: Hello", "greeting: Hello!"));
+        YamlFileProvider checked = providerWithFactory(YamlFileProviderTest::countExclamations);
+
+        ApplyResult more = checked.apply(changing(checked, "greeting", "Hi!!!", ApplyMode.LIVE));
+        assertThat(more.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(more.issues()).containsExactly(
+            ValidationIssue.error("greeting", "greeting holds an exclamation mark."),
+            ValidationIssue.error("greeting", "greeting holds an exclamation mark."));
+
+        ApplyResult same = checked.apply(changing(checked, "greeting", "Hi!", ApplyMode.LIVE));
+        assertThat(same.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(Files.readString(file)).contains("greeting: Hi!");
+    }
+
+    @Test
+    void theSettingsFactoryReadsTheMergedDocumentWithTheKeysTheSchemaDoesNotDeclare() throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            if (reader.root().getDouble("extras.tiers.gold") != 0.5) {
+                reader.warn("extras", "is missing", null);
+            }
+            return reader;
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(Files.readString(file)).contains("greeting: Hi").contains("gold: 0.5");
+    }
+
+    @Test
+    void validateDoesNotRunTheSettingsFactory() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            runs.incrementAndGet();
+            return readSettings(reader);
+        });
+
+        ValidationResult result = checked.validate(changing(checked, "radius", 40, ApplyMode.LIVE).proposed());
+
+        assertThat(result.isValid()).isTrue();
+        assertThat(runs).hasValue(0);
+    }
+
+    @Test
+    void aLogHandlerThatThrowsLeavesTheApplyOfAThrowingFactoryRefused() throws Exception {
+        log.logger.addHandler(throwingHandler());
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            throw new IllegalStateException("broken factory");
+        });
+        byte[] before = Files.readAllBytes(file);
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("");
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+    }
+
+    @Test
+    void theSettingsFactoryRunsWhileTheLockOfTheFileIsHeldOverBothDocuments() throws Exception {
+        Files.writeString(file, SETTINGS.replace("radius: 16", "radius: 40"));
+        List<Boolean> locked = new ArrayList<>();
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            locked.add(SafeFileWriter.lockFor(file).isLocked());
+            return readSettings(reader);
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(locked).containsExactly(true, true);
+    }
+
+    @Test
+    void aLineAtAKeyTheSchemaDoesNotDeclareIsReportedAtTheWholeFile() throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            if (reader.text("greeting", "").equals("Hi")) {
+                reader.warn("join message", "is not a key of this plugin", null);
+                reader.warn("the file names no version");
+            }
+            return reader;
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("", "");
+    }
+
+    @Test
+    void aBlankLineOfTheReaderIsRefusedWithAFixedMessage() throws Exception {
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            if (reader.text("greeting", "").equals("Hi")) {
+                reader.warn(" ");
+            }
+            return reader;
+        });
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).containsExactly(ValidationIssue.error("",
+            "The plugin reported a problem with this change without a message."));
+    }
+
+    private YamlFileProvider providerThrowingOnTheSecondRun(Throwable failure) {
+        AtomicInteger runs = new AtomicInteger();
+        return providerWithFactory(reader -> {
+            if (runs.incrementAndGet() == 2) {
+                throw sneaky(failure);
+            }
+            return readSettings(reader);
+        });
+    }
+
+    @Test
+    void aSettingsFactoryThatThrowsOnlyForTheFileAsItStandsLeavesEveryWarningRefusing() throws Exception {
+        Files.writeString(file, SETTINGS.replace("radius: 16", "radius: 40"));
+        IllegalStateException failure = new IllegalStateException("broken on the second run");
+        YamlFileProvider checked = providerThrowingOnTheSecondRun(failure);
+
+        ApplyResult result = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(result.issues()).extracting(ValidationIssue::path).containsExactly("radius");
+        assertThat(log.lines()).containsExactly(
+            "WARNING The settings of config.yml as it stands could not be read for a ComfiConf apply");
+        assertThat(log.records.getFirst().getThrown()).isSameAs(failure);
+    }
+
+    @Test
+    void theSettingsFactoryRunsOverTheFileAsItStandsOnlyWhenTheDocumentToWriteGivesAWarning() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        YamlFileProvider checked = providerWithFactory(reader -> {
+            runs.incrementAndGet();
+            return readSettings(reader);
+        });
+
+        ApplyResult clean = checked.apply(changing(checked, "greeting", "Hi", ApplyMode.LIVE));
+        assertThat(clean.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(runs).hasValue(1);
+
+        ApplyResult warned = checked.apply(changing(checked, "radius", 40, ApplyMode.LIVE));
+        assertThat(warned.status()).isEqualTo(ApplyStatus.REJECTED);
+        assertThat(runs).hasValue(3);
+    }
+
+    @Test
+    void withoutASettingsFactoryAValueOnlyTheSchemaChecksIsWritten() throws Exception {
+        ApplyResult result = provider.apply(changing(provider, "radius", 40, ApplyMode.LIVE));
+
+        assertThat(result.status()).isEqualTo(ApplyStatus.APPLIED);
+        assertThat(Files.readString(file)).contains("radius: 40");
+    }
+
+    @Test
+    void aLineWhosePathNamesNoFieldOfTheSchemaIsReportedAtTheWholeFile() {
+        ConfigSchema settings = mapper().schema();
+        ConfigSchema servers = serversMapper().schema();
+
+        assertThat(YamlFileProvider.issuePath(servers, "servers[0].port")).isEqualTo("servers[0].port");
+        assertThat(YamlFileProvider.issuePath(servers, "servers[3]")).isEqualTo("servers[3]");
+        assertThat(YamlFileProvider.issuePath(settings, "greeting")).isEqualTo("greeting");
+        assertThat(YamlFileProvider.issuePath(settings, "database.host")).isEqualTo("database.host");
+        assertThat(YamlFileProvider.issuePath(servers, "servers.lobby.port")).isEmpty();
+        assertThat(YamlFileProvider.issuePath(settings, "colour")).isEmpty();
+        assertThat(YamlFileProvider.issuePath(settings, "join message.text")).isEmpty();
+        assertThat(YamlFileProvider.issuePath(settings, null)).isEmpty();
+    }
+
+    @Test
+    void aBlankLineOrALineAtAWriteOnlyFieldIsGivenAFixedMessage() {
+        ConfigSchema settings = mapper().schema();
+        ConfigSchema secrets = ConfigSchema.of(
+            ConfigField.object("vault").fields(ConfigField.string("token").sensitive(), ConfigField.string("name")));
+
+        assertThat(YamlFileProvider.issueMessage(settings, "radius", "radius is 40.")).isEqualTo("radius is 40.");
+        assertThat(YamlFileProvider.issueMessage(settings, "", "is wrong.")).isEqualTo("is wrong.");
+        assertThat(YamlFileProvider.issueMessage(settings, "radius", " "))
+            .isEqualTo("The plugin reported a problem with this change without a message.");
+        assertThat(YamlFileProvider.issueMessage(settings, "database.password", "database.password is 1."))
+            .isEqualTo("The plugin's settings refuse this value.");
+        assertThat(YamlFileProvider.issueMessage(secrets, "vault.token", "vault.token is abc."))
+            .isEqualTo("The plugin's settings refuse this value.");
+        assertThat(YamlFileProvider.issueMessage(secrets, "vault.name", "vault.name is b."))
+            .isEqualTo("vault.name is b.");
+    }
+
     @Test
     void refusesNullInputs() {
         SectionMapper mapper = mapper();
@@ -1194,6 +1652,8 @@ class YamlFileProviderTest {
             .isInstanceOf(NullPointerException.class).hasMessage("message");
         assertThatThrownBy(() -> builder.backups(null))
             .isInstanceOf(NullPointerException.class).hasMessage("policy");
+        assertThatThrownBy(() -> builder.settings(null))
+            .isInstanceOf(NullPointerException.class).hasMessage("factory");
         assertThatThrownBy(() -> builder.build(null))
             .isInstanceOf(NullPointerException.class).hasMessage("logger");
     }

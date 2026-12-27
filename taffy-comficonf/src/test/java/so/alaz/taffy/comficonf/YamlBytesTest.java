@@ -190,7 +190,7 @@ final class YamlBytesTest {
 
         assertThatThrownBy(() -> YamlBytes.parse(content, "menus/main.yml"))
             .isInstanceOf(ConfigLoadException.class)
-            .hasMessage("menus/main.yml is not saved as UTF-8")
+            .hasMessage("menus/main.yml is not saved as UTF-8: the first byte that is not UTF-8 is on line 1")
             .hasCauseInstanceOf(CharacterCodingException.class);
     }
 
@@ -200,7 +200,17 @@ final class YamlBytesTest {
 
         assertThatThrownBy(() -> YamlBytes.parse(content, "config.yml"))
             .isInstanceOf(ConfigLoadException.class)
-            .hasMessage("config.yml is not saved as UTF-8");
+            .hasMessage("config.yml is not saved as UTF-8: the first byte that is not UTF-8 is on line 1");
+    }
+
+    @Test
+    void theLineOfTheFirstByteThatIsNotUtf8IsNamed() {
+        byte[] content = "# menu\nrows: 6\ntitle: Caf\u00e9\nsize: 9\n".getBytes(StandardCharsets.ISO_8859_1);
+
+        assertThatThrownBy(() -> YamlBytes.parse(content, "menus/main.yml"))
+            .isInstanceOf(ConfigLoadException.class)
+            .hasMessage("menus/main.yml is not saved as UTF-8: the first byte that is not UTF-8 is on line 3")
+            .hasCauseInstanceOf(CharacterCodingException.class);
     }
 
     @Test

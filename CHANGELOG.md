@@ -3,6 +3,23 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.6] - Unreleased
+
+### Added
+- `YamlFileProvider.Builder.settings(factory)` names the plugin's own settings factory, such as `Settings::read`.
+  Each apply the mapper's checks accept then runs it over the document it is about to write, before the write, and
+  refuses a value its reader rejects or newly warns about, with the reader's line at the value's field in the
+  editor, or at the whole file when the line names no field. A warning the reader gives as often for the file as it
+  stands does not refuse the apply. A line at a field the schema marks sensitive or write-only reaches the editor
+  without its value.
+- `StrictYaml.decode(content, source)` decodes bytes a plugin read itself strictly as UTF-8, and names the line of
+  the first byte that is not.
+
+### Changed
+- The `ConfigLoadException` message of `YamlFileProvider.read()` and `apply` for a file that is not UTF-8 names the
+  line of the first byte that is not UTF-8, as `StrictYaml` does:
+  `config.yml is not saved as UTF-8: the first byte that is not UTF-8 is on line 2`.
+
 ## [0.5.5] - 2026-12-27
 
 ### Added

@@ -30,6 +30,7 @@ import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -46,7 +47,8 @@ import java.util.function.Consumer;
  * keys of the earlier section are dropped. A key that holds a dot is read as a path of nested keys, so
  * {@code "a.b": 1} sets {@code b} inside a section {@code a}: a section {@code a} written after it in the same
  * mapping replaces it, and one written before it gains the key. YAML reads an unquoted key {@code yes},
- * {@code no}, {@code on}, {@code off}, {@code true} or {@code false} as a boolean, so it becomes the key {@code true} or {@code false}, and an unquoted number key
+ * {@code no}, {@code on}, {@code off}, {@code true} or {@code false} as a boolean, so it becomes the key
+ * {@code true} or {@code false}, and an unquoted number key
  * becomes the text of that number.
  *
  * <p>The returned {@link YamlConfiguration} keeps the comments of the document, so saving it writes them back.
@@ -178,8 +180,24 @@ public final class StrictYaml {
         return content;
     }
 
-    /** The text of {@code content}, failing as {@link #read(Path, String)} states for bytes that are not UTF-8. */
-    static String decode(byte[] content, String source) throws ConfigLoadException {
+    /**
+     * The text of {@code content}, decoded strictly as UTF-8: a byte sequence that is not UTF-8, an unpaired
+     * surrogate included, fails and is never replaced. A leading byte order mark is kept in the text. For bytes a
+     * plugin read itself, such as a file it holds in memory, before it parses them with
+     * {@link #parse(String, String)}.
+     *
+     * @param content the bytes of the document
+     * @param source the name of the document in the failure message, such as {@code config.yml}
+     * @return the decoded text
+     * @throws ConfigLoadException when {@code content} holds a byte sequence that is not UTF-8 (the message is
+     *     {@code source}, then {@code " is not saved as UTF-8: the first byte that is not UTF-8 is on line "}, then
+     *     the number of that line, counted from 1); its cause is the {@link CharacterCodingException}
+     * @throws NullPointerException when an argument is {@code null}
+     * @since 0.5.6
+     */
+    public static String decode(byte[] content, String source) throws ConfigLoadException {
+        Objects.requireNonNull(content, "content");
+        Objects.requireNonNull(source, "source");
         try {
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString();
         } catch (CharacterCodingException notUtf8) {
