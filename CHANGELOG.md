@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.3] - Unreleased
+## [0.5.3] - 2026-12-26
 
 ### Added
 - `Scheduler.repeatingAsyncWithHandle`, `repeatingGlobalWithHandle`, `repeatingEntityWithHandle` and
