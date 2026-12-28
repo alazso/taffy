@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.7] - Unreleased
+## [0.5.7] - 2026-12-28
 
 ### Fixed
 - `ConfigReader.describe` writes a list or map only up to the 100 characters it shows, so one that reaches itself
