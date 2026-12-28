@@ -274,7 +274,7 @@ release, named `<version> <theme>`, plus Post-0.5 Candidates, and every open car
 cycle's description holds the release's goal and exit checks; a card holds its fix or contract and, where a
 design choice is open, the default the work takes.
 
-It runs in four phases:
+It runs in five phases:
 
 1. **Fixes, 0.1.1 to 0.4.1.** Every bug and security finding of the 0.1.0 review, in order of harm: release
    guards, security, item loss and duplication, money, stored data, then plugin builds. The hologram hooks ship
@@ -292,6 +292,10 @@ It runs in four phases:
    break is wanted and writes the 1.0.0 exit criteria, then the 0.5.x patches. An option card answered in its
    non-breaking form ships its code in a 0.5.x patch. Post-0.5 Candidates holds every card with no consumer yet
    or that waits on something outside Taffy, and each card names what brings it back.
+5. **The backlog mapped, 0.5.8 to 0.6.3, then 1.1.0 to 1.6.0.** 0.5.8 to 0.6.3 hold every card that changes or
+   widens a public surface, with 0.6.0 the minor that batches the last documented behaviour changes, so the 1.0.0
+   candidate follows 0.6.3. After 1.0.0 every release is an additive minor: integrations, new standalone types and
+   the ComfiConf folder and field work. A release may carry several capability cards.
 
 | Release | Delivers | Cards |
 |---|---|---|
@@ -347,7 +351,20 @@ It runs in four phases:
 | 0.5.5 | Condition trees from config: the `taffy-config` reader of a condition tree | TFY-350 |
 | 0.5.6 | ComfiConf apply checks: checks before a ComfiConf edit is applied | TFY-331, TFY-241 |
 | 0.5.7 | Self-referencing values in config messages: `ConfigReader.describe` writes a list or map only as far as it shows it | TFY-359 |
-| Post-0.5 Candidates | Cards with no consumer yet, cards that wait on something outside Taffy, and the later parts of split cards | TFY-151 to TFY-154, TFY-157, TFY-160, TFY-161, TFY-165, TFY-181, TFY-183, TFY-185, TFY-186, TFY-218, TFY-227, TFY-228, TFY-234, TFY-239, TFY-248, TFY-258, TFY-288, TFY-294, TFY-326 (owner step), TFY-340, TFY-342, TFY-345, TFY-351 to TFY-355 |
+| 0.5.8 | Config entry bounds and decision closes: a bounded copy of a list entry, the answers already in code, and the FastStats equality report | TFY-361, TFY-258 (decision), TFY-239 (decision), TFY-234 (decision), TFY-227 (owner step) |
+| 0.5.9 | Plugin template and base package: `paperPlugin.basePackage` and a starter repository | TFY-248, TFY-326 (owner step) |
+| 0.6.0, minor | Formula functions and menu close rules: new built-in formula names, menu guards always on, a close veto, and air fillers | TFY-340 (decision), TFY-186, TFY-154, TFY-228 (decision) |
+| 0.6.1 | Viewer placeholders and confirmation prompts: menu text resolved for the viewer, opt-in placeholders in click and hover values, and a confirmation ask | TFY-185, TFY-218 (decision), TFY-160 |
+| 0.6.2 | Scheduler helpers and bounded cache: chunk-load-then-run and teleport wrappers, a bounded expiring cache, a pitch ramp, and a formula benchmark | TFY-157, TFY-165, TFY-181, TFY-355 |
+| 0.6.3 | YamlFolder entry defaults and backups: missing keys filled in entry files, and an opt-in backups folder | TFY-352, TFY-351 |
+| 1.0.0 | Release candidate and exit criteria | TFY-358 |
+| 1.1.0 | Custom item blocks and ExecutableItems | TFY-183, TFY-151 |
+| 1.2.0 | Protection checks and relation diagnostics | TFY-357, TFY-153 |
+| 1.3.0 | Town relations and player stations | TFY-353, TFY-354 |
+| 1.4.0 | Player data lifecycle and storage fault injection | TFY-161, TFY-294 |
+| 1.5.0 | ComfiConf entry folders | TFY-345 |
+| 1.6.0 | ComfiConf field declarations | TFY-342 |
+| Post-0.5 Candidates | Cards that wait on something outside Taffy and the later parts of split cards | TFY-288, TFY-362 to TFY-365 |
 
 ### How each release runs
 
