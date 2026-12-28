@@ -409,6 +409,72 @@ final class ConditionTreeReaderTest {
     }
 
     @Test
+    void aConditionThatHoldsItselfThroughAnAliasIsAnError() throws Exception {
+        assertThat(read("conditions: [ &l [ {a: *l} ] ]\n")).isNull();
+        assertThat(errors()).containsExactly("conditions[0] is a list of 1 entry, which is not a group of keys.");
+    }
+
+    @Test
+    void aNotWhoseValueReachesItselfAgainIsAnError() {
+        List<Object> outer = new ArrayList<>();
+        outer.add(new ArrayList<>(List.of(outer)));
+
+        assertThat(read(List.of(entry("not", outer)))).isNull();
+        assertThat(errors())
+            .containsExactly("conditions[0].not is a list of 1 entry; expected one condition as a group of keys.");
+    }
+
+    @Test
+    void anAnyThatHoldsItselfStopsAtTheNestingLimit() {
+        List<Object> any = new ArrayList<>();
+        Map<String, Object> condition = new LinkedHashMap<>();
+        condition.put("any", any);
+        any.add(condition);
+
+        assertThat(read(List.of(condition))).isNull();
+        assertThat(errors()).containsExactly("conditions[0]" + ".any[0]".repeat(15)
+            + " is nested 17 levels deep; at most 16 are allowed.");
+    }
+
+    @Test
+    void aConditionWhoseMapHoldsItselfLeavesThatKeyOut() {
+        Map<String, Object> condition = new LinkedHashMap<>();
+        condition.put("type", "pass");
+        condition.put("again", condition);
+        List<String> keys = new ArrayList<>();
+        YamlConfiguration file = new YamlConfiguration();
+        file.set("conditions", List.of(condition));
+        reader = new ConfigReader(file, warnings::add);
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            keys.addAll(entry.root().getKeys(true));
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNotNull();
+        assertThat(keys).containsExactly("type");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void aKeyWithADotIsReportedOnceInAConditionReachedAgainFromItsOwnValues() throws Exception {
+        assertThat(read("conditions: &c [ {type: pass, \"a.b\": 1, again: *c} ]\n")).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[0] holds the key \"a.b\"; a key of a condition cannot be empty or hold a dot.");
+    }
+
+    @Test
+    void aConditionThatHoldsADeepChainOfListAliasesIsRead() throws Exception {
+        StringBuilder text = new StringBuilder("l0: &l0 [x]\n");
+        for (int i = 1; i <= 20_000; i++) {
+            text.append('l').append(i).append(": &l").append(i).append(" [*l").append(i - 1).append("]\n");
+        }
+
+        assertThat(read(text.append("conditions: [ {type: pass, chain: *l20000} ]\n").toString())).isNotNull();
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
     void anErrorTheLeavesReportGivesNoTreeEvenWhenTheyReturnALeaf() throws Exception {
         YamlConfiguration file = new YamlConfiguration();
         file.loadFromString("conditions:\n  - type: pass\n  - any:\n      - type: pass\n        amount: lots\n");

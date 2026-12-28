@@ -12,9 +12,14 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Deque;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -585,7 +590,8 @@ public final class ConfigReader {
      * list inside that entry the same way, as in {@code rewards[1].costs[0].amount}. Its {@link #root()} holds
      * the keys of the entry, and its {@link #unreadKeys()} lists the unread keys of the entry in that form. A
      * key inside an entry written {@code ""} or ending with a dot cannot be read, because Bukkit cannot store it: it
-     * is left out of the entry without a warning and is not among its unread keys.
+     * is left out of the entry without a warning and is not among its unread keys, and so is a key whose value is a
+     * map the key sits inside, which only code can build.
      *
      * <p>An absent key and an empty list give an empty list. An entry that is not a group of keys is skipped
      * with the warning {@code <path>[<index>] is <entry>, which is not a group of keys, so it is skipped.},
@@ -636,7 +642,7 @@ public final class ConfigReader {
 
     private static ConfigurationSection section(Map<?, ?> map) {
         MemoryConfiguration section = new MemoryConfiguration();
-        fill(section, map);
+        fill(section, map, Collections.newSetFromMap(new IdentityHashMap<>()));
         return section;
     }
 
@@ -648,18 +654,26 @@ public final class ConfigReader {
         return !key.isEmpty() && !key.endsWith(".");
     }
 
-    private static void fill(ConfigurationSection section, Map<?, ?> map) {
+    /**
+     * Copies {@code map} into {@code section}, a map inside it as a group of keys. A map that {@code open} holds,
+     * one that is being copied, is met again inside itself and is left out at that key, as an unstorable key is.
+     */
+    private static void fill(ConfigurationSection section, Map<?, ?> map, Set<Object> open) {
+        open.add(map);
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             String key = String.valueOf(entry.getKey());
             if (!storable(key)) {
                 continue;
             }
             if (entry.getValue() instanceof Map<?, ?> nested) {
-                fill(section.createSection(key), nested);
+                if (!open.contains(nested)) {
+                    fill(section.createSection(key), nested, open);
+                }
             } else {
                 section.set(key, entry.getValue());
             }
         }
+        open.remove(map);
     }
 
     /**
@@ -861,10 +875,17 @@ public final class ConfigReader {
      * How a warning or an error writes a value: {@code a group of keys} for a {@link ConfigurationSection}; a
      * text inside double quotes, cut to its first 100 characters followed by {@code ...} when longer; a
      * {@link Date} in UTC as {@code 2026-12-31} when it falls on midnight and as {@code 2026-12-31T23:59:59Z}
-     * otherwise; and anything else as {@link String#valueOf(Object)} writes it. When that is longer than 100
+     * otherwise; a {@link Collection} and a {@link Map} as {@code [a, b]} and {@code {k=v}}, in the form of
+     * {@link java.util.AbstractCollection#toString()} and {@link java.util.AbstractMap#toString()}, with each
+     * element, key and value that is a collection or map written in that form again and every other one as
+     * {@link String#valueOf(Object)} writes it, so a text inside is not quoted and a date inside is not written in
+     * UTC; and anything else as {@link String#valueOf(Object)} writes it. When that is longer than 100
      * characters, a list is written as {@code a list of <n> entries} (or {@code a list of 1 entry}), a
      * {@link Map}, such as a group of keys inside a list, as {@code a group of <n> keys} (or
-     * {@code a group of 1 key}), and any other value as its first 100 characters followed by {@code ...}.
+     * {@code a group of 1 key}), and any other value as its first 100 characters followed by {@code ...}. A
+     * collection or map is written only up to its 101st character, so a long or deeply nested one, and one that
+     * reaches itself again through the collections and maps it holds, as a YAML alias can build, takes that short
+     * form without being written out in full.
      */
     public static String describe(@Nullable Object value) {
         if (value instanceof ConfigurationSection) {
@@ -876,7 +897,8 @@ public final class ConfigReader {
         if (value instanceof String text) {
             return text.length() > DESCRIBE_LIMIT ? "\"" + cut(text) + "\"..." : "\"" + text + "\"";
         }
-        String written = String.valueOf(value);
+        String written = value instanceof Collection<?> || value instanceof Map<?, ?> ? written(value)
+            : String.valueOf(value);
         if (written.length() <= DESCRIBE_LIMIT) {
             return written;
         }
@@ -887,6 +909,74 @@ public final class ConfigReader {
             return map.size() == 1 ? "a group of 1 key" : "a group of " + map.size() + " keys";
         }
         return cut(written) + "...";
+    }
+
+    /**
+     * {@code value}, a collection or map, in the form of {@link java.util.AbstractCollection#toString()} and
+     * {@link java.util.AbstractMap#toString()}, written up to the first {@code DESCRIBE_LIMIT + 1} characters at
+     * most. It is written without recursion, so neither the depth nor a collection or map that holds itself
+     * through another one can overflow the stack.
+     */
+    private static String written(Object value) {
+        StringBuilder out = new StringBuilder();
+        Deque<Object> work = new ArrayDeque<>();
+        work.push(new Part(value, null, ""));
+        while (!work.isEmpty() && out.length() <= DESCRIBE_LIMIT) {
+            Object item = work.pop();
+            if (item instanceof String text) {
+                out.append(text);
+            } else if (item instanceof Parts parts) {
+                if (!parts.rest.hasNext()) {
+                    out.append(parts.close);
+                    continue;
+                }
+                work.push(parts);
+                if (parts.started) {
+                    out.append(", ");
+                }
+                parts.started = true;
+                Object next = parts.rest.next();
+                if (next instanceof Map.Entry<?, ?> entry && parts.owner instanceof Map<?, ?>) {
+                    work.push(new Part(entry.getValue(), parts.owner, "(this Map)"));
+                    work.push("=");
+                    work.push(new Part(entry.getKey(), parts.owner, "(this Map)"));
+                } else {
+                    work.push(new Part(next, parts.owner, "(this Collection)"));
+                }
+            } else {
+                Part part = (Part) item;
+                if (part.owner != null && part.value == part.owner) {
+                    out.append(part.itself);
+                } else if (part.value instanceof Collection<?> collection) {
+                    out.append('[');
+                    work.push(new Parts(collection, collection.iterator(), "]"));
+                } else if (part.value instanceof Map<?, ?> map) {
+                    out.append('{');
+                    work.push(new Parts(map, map.entrySet().iterator(), "}"));
+                } else {
+                    out.append(String.valueOf(part.value));
+                }
+            }
+        }
+        return out.length() > DESCRIBE_LIMIT + 1 ? out.substring(0, DESCRIBE_LIMIT + 1) : out.toString();
+    }
+
+    /** A value still to be written, inside {@code owner}, which it names as {@code itself} when it is the owner. */
+    private record Part(@Nullable Object value, @Nullable Object owner, String itself) {
+    }
+
+    /** The elements or entries of {@code owner} still to be written, then {@code close}. */
+    private static final class Parts {
+        private final Object owner;
+        private final Iterator<?> rest;
+        private final String close;
+        private boolean started;
+
+        private Parts(Object owner, Iterator<?> rest, String close) {
+            this.owner = owner;
+            this.rest = rest;
+            this.close = close;
+        }
     }
 
     /**

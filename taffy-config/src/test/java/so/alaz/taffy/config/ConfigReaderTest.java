@@ -1,6 +1,7 @@
 package so.alaz.taffy.config;
 
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.MemoryConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 import so.alaz.taffy.platform.Durations;
@@ -13,9 +14,14 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -751,6 +757,132 @@ final class ConfigReaderTest {
         assertThat(ConfigReader.describe(List.of("x".repeat(48), "y".repeat(49)))).isEqualTo("a list of 2 entries");
         assertThat(ConfigReader.describe(many)).isEqualTo("a list of 500 entries");
         assertThat(ConfigReader.describe(List.of("z".repeat(120)))).isEqualTo("a list of 1 entry");
+    }
+
+    @Test
+    void describeWritesAListOrGroupThatReachesItselfAgainAsItsSize() {
+        List<Object> list = new ArrayList<>();
+        Map<String, Object> group = new LinkedHashMap<>();
+        group.put("a", list);
+        list.add(group);
+
+        assertThat(ConfigReader.describe(list)).isEqualTo("a list of 1 entry");
+        assertThat(ConfigReader.describe(group)).isEqualTo("a group of 1 key");
+        assertThat(ConfigReader.describe(List.of(list))).isEqualTo("a list of 1 entry");
+        assertThat(ConfigReader.describe(Map.of("k", list))).isEqualTo("a group of 1 key");
+    }
+
+    @Test
+    void describeWritesAListOrGroupThatHoldsItselfDirectlyAsStringValueOfDoes() {
+        List<Object> direct = new ArrayList<>(List.of("x"));
+        direct.add(direct);
+        Map<Object, Object> group = new LinkedHashMap<>();
+        group.put("k", group);
+
+        assertThat(ConfigReader.describe(direct)).isEqualTo(String.valueOf(direct)).isEqualTo("[x, (this Collection)]");
+        assertThat(ConfigReader.describe(group)).isEqualTo(String.valueOf(group)).isEqualTo("{k=(this Map)}");
+    }
+
+    @Test
+    void describeWritesListsAndMapsUnderTheLimitAsStringValueOfDoes() {
+        List<String> shared = List.of("x");
+        Map<Object, Object> keys = new LinkedHashMap<>();
+        keys.put(null, null);
+        keys.put(List.of(1, 2), Map.of("k", true));
+        keys.put("t", Set.of());
+        List<Object> values = List.of(
+            List.of(shared, Map.of("k", shared), shared), keys, List.of(), Map.of(),
+            new ArrayList<>(List.of(1.5, "a b")), Arrays.asList(null, "x"), List.of(List.of(List.of(List.of()))));
+
+        for (Object value : values) {
+            assertThat(ConfigReader.describe(value)).isEqualTo(String.valueOf(value));
+        }
+    }
+
+    @Test
+    void describeCutsAnotherCollectionLongerThanAHundredCharacters() {
+        Set<String> set = new LinkedHashSet<>(List.of("a".repeat(60), "b".repeat(60)));
+
+        assertThat(ConfigReader.describe(set)).isEqualTo(String.valueOf(set).substring(0, 100) + "...");
+    }
+
+    @Test
+    void describeWritesADeepChainOfAliasesAsItsSize() throws Exception {
+        StringBuilder text = new StringBuilder("l0: &l0 [x]\n");
+        for (int i = 1; i <= 20_000; i++) {
+            text.append('l').append(i).append(": &l").append(i).append(" [*l").append(i - 1).append("]\n");
+        }
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString(text.append("r: [ *l20000 ]\n").toString());
+
+        assertThat(ConfigReader.describe(yaml.getList("r"))).isEqualTo("a list of 1 entry");
+    }
+
+    @Test
+    void describeWritesAWideFanOutOfAliasesAsItsSize() throws Exception {
+        StringBuilder text = new StringBuilder("l0: &l0 [" + String.join(", ", Collections.nCopies(10, "lol")) + "]\n");
+        for (int i = 1; i <= 12; i++) {
+            text.append('l').append(i).append(": &l").append(i).append(" [")
+                .append(String.join(", ", Collections.nCopies(10, "*l" + (i - 1)))).append("]\n");
+        }
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString(text.toString());
+
+        assertThat(ConfigReader.describe(yaml.getList("l12"))).isEqualTo("a list of 10 entries");
+    }
+
+    @Test
+    void sectionsWarnsAboutAnEntryThatHoldsItselfThroughAnAlias() throws Exception {
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString("conditions: [ &l [ {a: *l} ] ]\n");
+        ConfigReader reader = new ConfigReader(yaml, warnings::add);
+
+        assertThat(reader.sections("conditions")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "conditions[0] is a list of 1 entry, which is not a group of keys, so it is skipped.");
+    }
+
+    @Test
+    void sectionsCopiesAMapThatTwoKeysOfAnEntryHold() throws Exception {
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString("rewards: [ {type: money, a: &x {k: 1}, b: *x} ]\n");
+
+        assertThat(new ConfigReader(yaml, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.root().getKeys(true))
+                .containsExactly("type", "a", "a.k", "b", "b.k"));
+    }
+
+    @Test
+    void sectionsLeavesOutAKeyWhoseMapHoldsTheEntryThroughAnotherMap() {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        Map<String, Object> inner = new LinkedHashMap<>();
+        entry.put("type", "money");
+        entry.put("inner", inner);
+        inner.put("amount", 5);
+        inner.put("back", entry);
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(entry));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.root().getKeys(true))
+                .containsExactly("type", "inner", "inner.amount"));
+    }
+
+    @Test
+    void sectionsLeavesOutAKeyWhoseMapHoldsItself() {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("type", "money");
+        entry.put("again", entry);
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(entry));
+
+        List<ConfigReader> readers = new ConfigReader(config, warnings::add).sections("rewards");
+
+        assertThat(readers).singleElement().satisfies(reader -> {
+            assertThat(reader.root().getKeys(true)).containsExactly("type");
+            assertThat(reader.unreadKeys()).containsExactly("rewards[0].type");
+        });
+        assertThat(warnings).isEmpty();
     }
 
     @Test

@@ -4,9 +4,12 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.ConditionTree;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -91,7 +94,9 @@ import java.util.Set;
  * as {@code conditions[1].any[0].type}. The plugin reads and checks the keys of the entry there, or reports its own
  * error and gives {@code null}. The keys inside the entries are not keys of the reader passed to {@link #read}, so
  * its {@link ConfigReader#unreadKeys()} never lists them; a plugin that reports a key it does not know, such as a
- * misspelled one, checks {@link ConfigReader#unreadKeys()} of the entry once it has read it.
+ * misspelled one, checks {@link ConfigReader#unreadKeys()} of the entry once it has read it. A key of an entry
+ * whose value is a map the key sits inside, which only code can build, is left out of the reader of the entry
+ * without an error and is not among its unread keys.
  *
  * <p>Reading runs on the calling thread and uses the reader given, which is not thread-safe. The tree it gives may
  * be evaluated from any thread, as {@link ConditionTree} states.
@@ -235,7 +240,9 @@ public final class ConditionTreeReader {
                 }
             }
             if (keys.contains(TYPE) && written instanceof Map<?, ?> map) {
-                collectUnreadable(map.values(), unreadable, Collections.newSetFromMap(new IdentityHashMap<>()));
+                Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+                seen.add(map);
+                collectUnreadable(map.values(), unreadable, seen);
             }
             if (!unreadable.isEmpty()) {
                 for (String key : unreadable) {
@@ -364,12 +371,19 @@ public final class ConditionTreeReader {
 
         /**
          * Adds to {@code found} each key that is not {@linkplain #readable readable} in the groups of keys inside
-         * {@code values}, at any
-         * depth and inside lists, in file order. Each group or list is visited once, so an alias that repeats one is
-         * looked at once.
+         * {@code values}, at any depth and inside lists, in file order. Each group or list is visited once, so an
+         * alias that repeats one is looked at once. It runs without recursion, so no depth overflows the stack.
          */
         private static void collectUnreadable(Iterable<?> values, List<String> found, Set<Object> seen) {
-            for (Object value : values) {
+            Deque<Iterator<?>> work = new ArrayDeque<>();
+            work.push(values.iterator());
+            while (!work.isEmpty()) {
+                Iterator<?> rest = work.peek();
+                if (!rest.hasNext()) {
+                    work.pop();
+                    continue;
+                }
+                Object value = rest.next();
                 if (value instanceof Map<?, ?> map && seen.add(map)) {
                     for (Map.Entry<?, ?> entry : map.entrySet()) {
                         String key = String.valueOf(entry.getKey());
@@ -377,9 +391,9 @@ public final class ConditionTreeReader {
                             found.add(key);
                         }
                     }
-                    collectUnreadable(map.values(), found, seen);
+                    work.push(map.values().iterator());
                 } else if (value instanceof List<?> list && seen.add(list)) {
-                    collectUnreadable(list, found, seen);
+                    work.push(list.iterator());
                 }
             }
         }

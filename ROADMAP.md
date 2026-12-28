@@ -287,7 +287,7 @@ It runs in four phases:
    plugin that runs them. A card the answer does not allow moves to Post-0.4 Candidates, which also holds the gap
    items no plugin runs yet, each with the trigger that brings it in. From 2026-12-09 a candidate comes in when it
    meets the three conditions of the first rule, with or without that trigger.
-4. **Mapped releases, 0.4.24 to 0.5.6.** Patches of one to three capability cards, each a capability a plugin can
+4. **Mapped releases, 0.4.24 to 0.5.7.** Patches of one to three capability cards, each a capability a plugin can
    adopt at once, beside the decision and owner-step cards that ship with them, then 0.5.0, the batched minor that removes the deprecated elements, takes each break option whose
    break is wanted and writes the 1.0.0 exit criteria, then the 0.5.x patches. An option card answered in its
    non-breaking form ships its code in a 0.5.x patch. Post-0.5 Candidates holds every card with no consumer yet
@@ -346,6 +346,7 @@ It runs in four phases:
 | 0.5.4 | Condition trees: all, any, not and at_least over pass, fail and unavailable | TFY-341 |
 | 0.5.5 | Condition trees from config: the `taffy-config` reader of a condition tree | TFY-350 |
 | 0.5.6 | ComfiConf apply checks: checks before a ComfiConf edit is applied | TFY-331, TFY-241 |
+| 0.5.7 | Self-referencing values in config messages: `ConfigReader.describe` writes a list or map only as far as it shows it | TFY-359 |
 | Post-0.5 Candidates | Cards with no consumer yet, cards that wait on something outside Taffy, and the later parts of split cards | TFY-151 to TFY-154, TFY-157, TFY-160, TFY-161, TFY-165, TFY-181, TFY-183, TFY-185, TFY-186, TFY-218, TFY-227, TFY-228, TFY-234, TFY-239, TFY-248, TFY-258, TFY-288, TFY-294, TFY-326 (owner step), TFY-340, TFY-342, TFY-345, TFY-351 to TFY-355 |
 
 ### How each release runs

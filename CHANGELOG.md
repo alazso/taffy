@@ -3,6 +3,22 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.7] - Unreleased
+
+### Fixed
+- `ConfigReader.describe` writes a list or map only up to the 100 characters it shows, so one that reaches itself
+  again through another list or map, as a YAML alias can build, and a deep or wide chain of aliases are written as
+  `a list of <n> entries` or `a group of <n> keys`, where it threw a `StackOverflowError` or ran out of memory.
+  Every warning and error of `ConfigReader`, `ItemSpecReader` and `ConditionTreeReader` that names such a value
+  writes it that way. `StrictYaml` refuses a file whose anchor is used inside its own value, so a value that
+  reaches itself again came only from a configuration loaded another way, such as
+  `YamlConfiguration.loadFromString`, or from code.
+- `ConfigReader.sections` leaves out a key whose value is a map the key sits inside, as it leaves out a key Bukkit
+  cannot store, and `ConditionTreeReader.read` leaves such a key out of the reader of the condition's entry, where
+  both threw a `StackOverflowError`. Only code can build such a map: Bukkit refuses a file that would.
+- `ConditionTreeReader.read` reads a condition that holds a deep chain of list aliases, where its check for keys
+  with a dot threw a `StackOverflowError`.
+
 ## [0.5.6] - 2026-12-27
 
 ### Added
