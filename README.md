@@ -145,9 +145,11 @@ and runs javadoc with `-Xdoclint:all,-missing` and `--no-fonts`, so a broken com
 - one shadow jar with no classifier and the plain `jar` disabled, with the `META-INF/services` files merged, the
   root project's `LICENSE` as `META-INF/LICENSE` and each shaded jar's license files under
   `META-INF/licenses/<jar name>/`,
-- relocation of `org.bstats`, `dev.faststats` and `so.alaz.taffy` to `<group>.libs.*`, and a build failure when
-  the group is blank, or is `so.alaz.taffy` or a package inside it,
-- `RuntimeLibraries.COORDINATES` in the `<group>` package when `paperPlugin.runtimeLibraries` is not empty, and a
+- relocation of `org.bstats`, `dev.faststats` and `so.alaz.taffy` to `<package>.libs.*`, where `<package>` is
+  `paperPlugin.basePackage` when it is set and the project group otherwise, and a build failure when a base package
+  that is set is not a Java package name or is inside `so.alaz.taffy`, or, with none set, when the group is blank,
+  or is `so.alaz.taffy` or a package inside it,
+- `RuntimeLibraries.COORDINATES` in the `<package>` package when `paperPlugin.runtimeLibraries` is not empty, and a
   build failure when the main resources then hold no `paper-plugin.yml`, when its `loader` key is missing or has no
   value, or when the key names a class that is in neither the compiled classes nor the jars the plugin jar is built
   from,

@@ -25,6 +25,9 @@ MinimumGradle.require("so.alaz.taffy.paper-plugin")
 apply(plugin = "com.gradleup.shadow")
 
 val paperPlugin = extensions.create<PaperPluginExtension>("paperPlugin")
+// shadowJar takes the relocation targets as strings when it is configured, so a later value would not reach them.
+paperPlugin.basePackage.finalizeValueOnRead()
+val pluginPackage = paperPlugin.basePackage.orElse(provider { project.group.toString() })
 
 extensions.configure<CoverageExtension> {
     conventionExclusions.add("**/RuntimeLibraries.class")
@@ -41,7 +44,8 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 val generateRuntimeLibraries = tasks.register<GenerateRuntimeLibraries>("generateRuntimeLibraries") {
-    packageName.set(provider { project.group.toString() })
+    packageName.set(pluginPackage)
+    fromBasePackage.set(paperPlugin.basePackage.map { true }.orElse(false))
     coordinates.set(paperPlugin.runtimeLibraries)
     generateLoader.set(paperPlugin.generateLoader)
     outputDirectory.set(layout.buildDirectory.dir("generated/sources/runtimeLibraries/java/main"))
@@ -93,7 +97,7 @@ val verifyPluginLoader = tasks.register<VerifyPluginLoader>("verifyPluginLoader"
     generatedLoader.set(
         provider {
             if (paperPlugin.generateLoader.get()) {
-                project.group.toString() + "." + GenerateRuntimeLibraries.LOADER_NAME
+                pluginPackage.get() + "." + GenerateRuntimeLibraries.LOADER_NAME
             } else {
                 null
             }
@@ -194,8 +198,7 @@ tasks.named<ShadowJar>("shadowJar") {
     }
     eachFile(CollectDependencyLicenses.DropShadedCopies(layout.buildDirectory.dir("tmp/.cache/expanded")))
     from(collectDependencyLicenses)
-    val pluginGroup = PluginGroup.requireOutsideTaffy(PluginGroup.requireSegments(project.group.toString()))
-    val libraries = "$pluginGroup.libs"
+    val libraries = PluginGroup.require(project.group.toString(), paperPlugin.basePackage.orNull) + ".libs"
     relocate("org.bstats", "$libraries.bstats") {
         include("org.bstats.**")
     }

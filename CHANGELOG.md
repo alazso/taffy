@@ -3,6 +3,23 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.9] - Unreleased
+
+### Added
+- `paperPlugin.basePackage` names the Java package of a plugin's code when it is not the project group.
+  `so.alaz.taffy.paper-plugin` then relocates Taffy, bStats and FastStats under `<basePackage>.libs` and generates
+  `RuntimeLibraries` and `RuntimeLibrariesLoader` in it, so a plugin whose group is not a Java package name can list
+  runtime libraries. Unset, the project group is used in its place. A base package that is set must be a Java
+  package name outside `so.alaz.taffy`, or `shadowJar` and `generateRuntimeLibraries` fail with
+  `so.alaz.taffy.paper-plugin relocates Taffy under <basePackage>.libs and generates RuntimeLibraries in it, and
+  paperPlugin.basePackage "<value>" is not a Java package name.` or `... is so.alaz.taffy or inside it, ...`, each
+  naming the setting to change, and the project group is then not checked. Its value is final once configuring
+  `shadowJar` reads it, so a value set after a script configures `shadowJar` eagerly fails the build.
+
+### Changed
+- The message `generateRuntimeLibraries` gives for a project group that is not a Java package name ends with `or set
+  paperPlugin.basePackage.`
+
 ## [0.5.8] - 2026-12-28
 
 ### Changed

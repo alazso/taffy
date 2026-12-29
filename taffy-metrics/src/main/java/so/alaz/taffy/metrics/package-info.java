@@ -10,7 +10,8 @@
  *
  * <p>Each plugin carries its own relocated copy of both SDKs and of Taffy. A build on {@code so.alaz.taffy.paper-plugin}
  * needs nothing more: it relocates {@code org.bstats}, {@code dev.faststats} and {@code so.alaz.taffy} under
- * {@code <group>.libs} and keeps one {@code META-INF/faststats.properties}. Any other build relocates the same three
+ * {@code <group>.libs}, or {@code <basePackage>.libs} when {@code paperPlugin.basePackage} is set, and keeps one
+ * {@code META-INF/faststats.properties}. Any other build relocates the same three
  * packages and keeps that file in its shadow jar: bStats refuses to start from classes that were not relocated, and
  * FastStats cannot create its context without the file; without it, {@code start()} logs one warning and leaves
  * FastStats off before it writes {@code plugins/faststats/config.properties}. The FastStats SDK resolves from

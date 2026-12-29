@@ -17,10 +17,10 @@ import org.gradle.api.tasks.TaskAction
  * no [coordinates] listed neither class is written.
  *
  * The task fails, and writes nothing, when [packageName] is blank or has an empty segment, or is `so.alaz.taffy`
- * or a package inside it. With [coordinates] listed it also fails when [packageName] is not a Java package name, or
- * when an entry is not `group:name:version`, `group:name:extension:version` or
- * `group:name:extension:classifier:version` with segments that are not blank and hold no whitespace, quote or
- * backslash.
+ * or a package inside it, or, while [fromBasePackage] is true, is not a Java package name. With [coordinates]
+ * listed it also fails when [packageName] is not a Java package name, or when an entry is not `group:name:version`,
+ * `group:name:extension:version` or `group:name:extension:classifier:version` with segments that are not blank
+ * and hold no whitespace, quote or backslash.
  */
 @CacheableTask
 abstract class GenerateRuntimeLibraries : DefaultTask() {
@@ -31,6 +31,14 @@ abstract class GenerateRuntimeLibraries : DefaultTask() {
     @get:Input
     abstract val coordinates: ListProperty<String>
 
+    /**
+     * Whether [packageName] is `paperPlugin.basePackage` rather than the project group. While true, [packageName]
+     * must be a Java package name even with no [coordinates], and the messages of a failure name the base package.
+     * False unless set.
+     */
+    @get:Input
+    abstract val fromBasePackage: Property<Boolean>
+
     /** False unless set. */
     @get:Input
     abstract val generateLoader: Property<Boolean>
@@ -40,11 +48,12 @@ abstract class GenerateRuntimeLibraries : DefaultTask() {
 
     init {
         generateLoader.convention(false)
+        fromBasePackage.convention(false)
     }
 
     @TaskAction
     fun generate() {
-        val group = PluginGroup.requireOutsideTaffy(PluginGroup.requireSegments(packageName.get()))
+        val group = PluginGroup.require(packageName.get(), packageName.get().takeIf { fromBasePackage.get() })
         val libraries = coordinates.get()
         if (libraries.isNotEmpty()) {
             PluginGroup.requireJavaPackage(group)

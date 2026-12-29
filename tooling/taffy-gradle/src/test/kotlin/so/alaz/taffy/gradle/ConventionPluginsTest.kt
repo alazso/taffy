@@ -1977,10 +1977,295 @@ class ConventionPluginsTest {
         assertThat(result.output).contains(
             "paperPlugin.runtimeLibraries generates RuntimeLibraries in the package named by the project group, and " +
                 "\"so.alaz.my-demo\" is not a Java package name. Set group in gradle.properties to one, for example " +
-                "group=com.example.myplugin.",
+                "group=com.example.myplugin, or set paperPlugin.basePackage.",
         )
         assertThat(projectDirectory.resolve("build/generated/sources/runtimeLibraries/java/main").walk().toList())
             .noneMatch { it.isFile }
+    }
+
+    @Test
+    fun aBasePackageIsWhereTaffyIsRelocatedAndTheRuntimeLibrariesAreGenerated() {
+        write("gradle.properties", "group=io.github.my-name\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                basePackage.set("com.example.shop")
+                runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
+                generateLoader.set(true)
+            }
+            """,
+        )
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nloader: com.example.shop.RuntimeLibrariesLoader\n")
+        write("src/main/java/so/alaz/taffy/Fake.java", "package so.alaz.taffy;\n\npublic interface Fake {\n}\n")
+
+        val generated = run("generateRuntimeLibraries", "verifyPluginLoader")
+
+        assertThat(generated.task(":verifyPluginLoader")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        val sources = projectDirectory.resolve("build/generated/sources/runtimeLibraries/java/main")
+        assertThat(sources.resolve("com/example/shop/RuntimeLibraries.java").readText())
+            .startsWith("package com.example.shop;")
+        assertThat(sources.resolve("com/example/shop/RuntimeLibrariesLoader.java").readText())
+            .startsWith("package com.example.shop;")
+        assertThat(sources.walkTopDown().filter { it.isFile }.toList()).hasSize(2)
+
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                basePackage.set("com.example.shop")
+                runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
+            }
+            """,
+        )
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nloader: com.example.shop.ShopLoader\n")
+        write("src/main/java/org/bstats/Fake.java", "package org.bstats;\n\npublic interface Fake {\n}\n")
+        write("src/main/java/dev/faststats/Fake.java", "package dev.faststats;\n\npublic interface Fake {\n}\n")
+
+        run("shadowJar")
+
+        ZipFile(projectDirectory.resolve("build/libs/demo-1.2.3.jar")).use { jar ->
+            val names = jar.entries().asSequence().map { it.name }.toList()
+            assertThat(names).contains(
+                "com/example/shop/libs/taffy/Fake.class",
+                "com/example/shop/libs/bstats/Fake.class",
+                "com/example/shop/libs/faststats/Fake.class",
+                "com/example/shop/RuntimeLibraries.class",
+            )
+            assertThat(names).noneMatch { it.startsWith("io/github/") }
+        }
+    }
+
+    @Test
+    fun aBasePackageSetLaterInTheBuildScriptIsTheOneRelocatedUnder() {
+        write("gradle.properties", "group=so.alaz.demo\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            val shop = "com.example.shop"
+            paperPlugin.basePackage.set(provider { shop })
+            """,
+        )
+        write("src/main/java/so/alaz/taffy/Fake.java", "package so.alaz.taffy;\n\npublic interface Fake {\n}\n")
+
+        run("shadowJar")
+
+        ZipFile(projectDirectory.resolve("build/libs/demo-1.2.3.jar")).use { jar ->
+            assertThat(jar.getEntry("com/example/shop/libs/taffy/Fake.class")).isNotNull()
+            assertThat(jar.getEntry("so/alaz/demo/libs/taffy/Fake.class")).isNull()
+        }
+    }
+
+    @Test
+    fun aChangedBasePackageRegeneratesTheRuntimeLibrariesWithTheConfigurationCache() {
+        write("gradle.properties", "group=so.alaz.demo\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        fun script(basePackage: String) = write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                basePackage.set("$basePackage")
+                runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
+                generateLoader.set(true)
+            }
+            """,
+        )
+        script("com.example.a")
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nloader: com.example.a.RuntimeLibrariesLoader\n")
+        val sources = projectDirectory.resolve("build/generated/sources/runtimeLibraries/java/main")
+
+        run("generateRuntimeLibraries", "verifyPluginLoader", "--configuration-cache")
+        val reused = run("generateRuntimeLibraries", "verifyPluginLoader", "--configuration-cache")
+
+        assertThat(reused.output).contains("Reusing configuration cache.")
+        assertThat(reused.task(":generateRuntimeLibraries")?.outcome).isEqualTo(TaskOutcome.UP_TO_DATE)
+
+        script("com.example.b")
+        write("src/main/resources/paper-plugin.yml", "name: Demo\n")
+        val moved = runner("generateRuntimeLibraries", "verifyPluginLoader", "--configuration-cache", "--continue")
+            .buildAndFail()
+
+        assertThat(moved.task(":generateRuntimeLibraries")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        assertThat(moved.output).contains("Add loader: com.example.b.RuntimeLibrariesLoader")
+        assertThat(sources.walkTopDown().filter { it.isFile }.map { it.relativeTo(sources).invariantSeparatorsPath }
+            .toList()).containsExactlyInAnyOrder(
+            "com/example/b/RuntimeLibraries.java",
+            "com/example/b/RuntimeLibrariesLoader.java",
+        )
+    }
+
+    @Test
+    fun aBasePackageSetAfterShadowJarIsConfiguredFailsTheBuild() {
+        write("gradle.properties", "group=so.alaz.demo\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            tasks.withType<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar> {
+                archiveBaseName.set("demo")
+            }
+            paperPlugin.basePackage.set("com.example.shop")
+            """,
+        )
+        write("src/main/java/so/alaz/demo/Covered.java", covered)
+
+        val result = runner("shadowJar").buildAndFail()
+
+        assertThat(result.output).contains("is final and cannot be changed any further")
+        assertThat(projectDirectory.resolve("build/libs")).doesNotExist()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "com..shop", "so.alaz.taffy.addons"])
+    fun aBasePackageLeavesTheProjectGroupUnchecked(group: String) {
+        write("gradle.properties", "group=$group\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                basePackage.set("com.example.shop")
+                runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
+            }
+            """,
+        )
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nloader: com.example.shop.ShopLoader\n")
+        write("src/main/java/so/alaz/taffy/Fake.java", "package so.alaz.taffy;\n\npublic interface Fake {\n}\n")
+
+        val result = run("shadowJar")
+
+        assertThat(result.task(":shadowJar")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        ZipFile(projectDirectory.resolve("build/libs/demo-1.2.3.jar")).use { jar ->
+            val names = jar.entries().asSequence().map { it.name }.toList()
+            assertThat(names)
+                .contains("com/example/shop/libs/taffy/Fake.class", "com/example/shop/RuntimeLibraries.class")
+        }
+    }
+
+    @Test
+    fun aLoaderKeyThatNamesTheLoaderOfTheBasePackageWithoutLibrariesFailsTheBuild() {
+        write("gradle.properties", "group=io.github.my-name\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                basePackage.set("com.example.shop")
+                generateLoader.set(true)
+            }
+            """,
+        )
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nloader: com.example.shop.RuntimeLibrariesLoader\n")
+
+        val result = runner("verifyPluginLoader").buildAndFail()
+
+        assertThat(result.task(":verifyPluginLoader")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(result.output)
+            .contains("names the loader com.example.shop.RuntimeLibrariesLoader, which paperPlugin.generateLoader")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "com.example.my-shop", "com..shop", "com.example.class"])
+    fun aBasePackageThatIsNotAJavaPackageNameFailsTheBuild(basePackage: String) {
+        write("gradle.properties", "group=so.alaz.demo\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            "plugins {\n    id(\"so.alaz.taffy.paper-plugin\")\n}\npaperPlugin.basePackage.set(\"$basePackage\")",
+        )
+        write("src/main/java/so/alaz/demo/Covered.java", covered)
+        val message = "so.alaz.taffy.paper-plugin relocates Taffy under <basePackage>.libs and generates " +
+            "RuntimeLibraries in it, and paperPlugin.basePackage \"$basePackage\" is not a Java package name. Set " +
+            "it to one, for example paperPlugin { basePackage.set(\"com.example.myplugin\") }."
+
+        val generate = runner("generateRuntimeLibraries").buildAndFail()
+
+        assertThat(generate.task(":generateRuntimeLibraries")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(generate.output).contains(message)
+        val generated = projectDirectory.resolve("build/generated/sources/runtimeLibraries")
+        assertThat(generated.walkTopDown().filter { it.isFile }.toList()).isEmpty()
+
+        val shadow = runner("shadowJar", "-x", "generateRuntimeLibraries").buildAndFail()
+
+        assertThat(shadow.output).contains(message)
+        assertThat(projectDirectory.resolve("build/libs")).doesNotExist()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["so.alaz.taffy", "so.alaz.taffy.shop"])
+    fun aBasePackageThatIsTaffysPackageOrInsideItFailsTheBuild(basePackage: String) {
+        write("gradle.properties", "group=com.example.shop\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            "plugins {\n    id(\"so.alaz.taffy.paper-plugin\")\n}\npaperPlugin.basePackage.set(\"$basePackage\")",
+        )
+        write("src/main/java/so/alaz/demo/Covered.java", covered)
+        val message = "so.alaz.taffy.paper-plugin relocates Taffy under <basePackage>.libs, and " +
+            "paperPlugin.basePackage \"$basePackage\" is so.alaz.taffy or inside it, so the relocated copy would " +
+            "still be inside so.alaz.taffy and Taffy refuses it when the plugin enables. Set it to a package outside " +
+            "so.alaz.taffy, for example paperPlugin { basePackage.set(\"com.example.myplugin\") }."
+
+        val generate = runner("generateRuntimeLibraries").buildAndFail()
+
+        assertThat(generate.task(":generateRuntimeLibraries")?.outcome).isEqualTo(TaskOutcome.FAILED)
+        assertThat(generate.output).contains(message)
+
+        val shadow = runner("shadowJar", "-x", "generateRuntimeLibraries").buildAndFail()
+
+        assertThat(shadow.output).contains(message)
+        assertThat(projectDirectory.resolve("build/libs")).doesNotExist()
+    }
+
+    @Test
+    fun aBasePackageLetsAGroupThatIsNoJavaPackageNameListRuntimeLibraries() {
+        write("gradle.properties", "group=so.alaz.my-demo\nversion=1.2.3\n")
+        write("settings.gradle.kts", "rootProject.name = \"demo\"", centralOnly)
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("so.alaz.taffy.paper-plugin")
+            }
+            paperPlugin {
+                basePackage.set("so.alaz.mydemo")
+                runtimeLibraries.add("com.zaxxer:HikariCP:7.1.0")
+            }
+            """,
+        )
+        write("src/main/resources/paper-plugin.yml", "name: Demo\nloader: so.alaz.mydemo.DemoLoader\n")
+        val mine = covered.replace("package so.alaz.demo;", "package so.alaz.mydemo;")
+        write("src/main/java/so/alaz/mydemo/Covered.java", mine)
+
+        val result = run("shadowJar")
+
+        assertThat(result.task(":shadowJar")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        ZipFile(projectDirectory.resolve("build/libs/demo-1.2.3.jar")).use { jar ->
+            assertThat(jar.getEntry("so/alaz/mydemo/RuntimeLibraries.class")).isNotNull()
+        }
     }
 
     @Test
