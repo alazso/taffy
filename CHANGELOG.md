@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.6.2] - Unreleased
+## [0.6.2] - 2026-12-29
 
 ### Added
 - `Scheduler.withChunk(location, task)` loads the chunk holding the block of a `Location`, generating it if it does
