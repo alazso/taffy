@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.6.1] - Unreleased
+## [0.6.1] - 2026-12-29
 
 ### Added
 - `Text.withPlaceholdersInEvents()` gives a `Text` that also fills a PlaceholderAPI placeholder written in the value of
