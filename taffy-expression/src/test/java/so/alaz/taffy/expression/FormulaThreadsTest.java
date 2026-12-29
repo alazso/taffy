@@ -89,6 +89,47 @@ class FormulaThreadsTest {
         assertThat(allocated).as("bytes allocated by 400000 evaluations").isLessThan(4096);
     }
 
+    @Test
+    void evaluatingWithAGeneratorAllocatesNothingWhetherItGivesANumberOrFails() throws FormulaException {
+        assumeTrue(ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean);
+        com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        assumeTrue(threads.isThreadAllocatedMemorySupported());
+        threads.setThreadAllocatedMemoryEnabled(true);
+        Formula formula = Formula.compile(
+            "pow(sqrt(level), 2) + lerp(0, 1, random()) + random(1, 2) + remap(level, 0, 4, 0, 1)"
+                + " + smoothstep(0, 4, level) - 1 / (level - 4)", "level");
+        java.util.SplittableRandom random = new java.util.SplittableRandom(7);
+        double[] good = {2};
+        double[] bad = {4};
+        long thread = Thread.currentThread().threadId();
+
+        double sum = 0;
+        int failures = 0;
+        for (int i = 0; i < 20_000; i++) {
+            sum += formula.evaluate(random, good);
+            failures += failures(formula, random, bad);
+        }
+        long before = threads.getThreadAllocatedBytes(thread);
+        for (int i = 0; i < 200_000; i++) {
+            sum += formula.evaluate(random, good);
+            failures += failures(formula, random, bad);
+        }
+        long allocated = threads.getThreadAllocatedBytes(thread) - before;
+
+        assertThat(sum).isGreaterThan(0);
+        assertThat(failures).isEqualTo(220_000);
+        assertThat(allocated).as("bytes allocated by 400000 evaluations").isLessThan(4096);
+    }
+
+    private static int failures(Formula formula, java.util.random.RandomGenerator random, double[] values) {
+        try {
+            formula.evaluate(random, values);
+            return 0;
+        } catch (FormulaException expected) {
+            return 1;
+        }
+    }
+
     private static int failures(Formula formula, double[] values) {
         try {
             formula.evaluate(values);

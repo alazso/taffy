@@ -283,7 +283,7 @@ final class MenuLifecycleTest {
         layouts.put(PLAIN.id(), badFiller);
         assertThatThrownBy(() -> harness.menus.reload(layouts))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("the filler of the plain menu has the material WATER, which is not an item");
+            .hasMessage("the filler of the plain menu has the material WATER, which is neither an item nor air");
         layouts.put(PLAIN.id(), badEmpty);
         assertThatThrownBy(() -> harness.menus.reload(layouts))
             .isInstanceOf(IllegalArgumentException.class)
@@ -306,7 +306,7 @@ final class MenuLifecycleTest {
 
         assertThatThrownBy(() -> filler.menus.register(new TestMenu(PLAIN)))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("the filler of the menu settings has the material WATER, which is not an item");
+            .hasMessage("the filler of the menu settings has the material WATER, which is neither an item nor air");
         assertThatThrownBy(() -> loading.menus.register(new TestMenu(PLAIN)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("the loading item of the menu settings has the material AIR, which is not an item");
@@ -646,7 +646,7 @@ final class MenuLifecycleTest {
         MenuHarness harness = new MenuHarness(folder);
         Menus menus = new Menus(Menus.Parts.of(harness.plugin, harness.messages, harness.tasks, harness.entity,
             harness.errors).layouts(harness.layouts).sounds(() -> sounds), marker -> harness.inventories,
-            player -> true, material -> true, harness.clock, listener -> {
+            player -> true, material -> true, MenuHarness::ownScreen, harness.clock, listener -> {
             }, LayoutIcons.PLAIN);
         MenuHarness.Viewer viewer = harness.viewer("Alex");
 

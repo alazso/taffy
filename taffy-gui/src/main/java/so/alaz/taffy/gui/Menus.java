@@ -426,6 +426,7 @@ public final class Menus {
     private final Inventories inventories;
     private final Predicate<Player> ownedHere;
     private final Predicate<Material> item;
+    private final Predicate<Player> ownScreen;
     private final Feedback feedback;
     private final MenuText text;
     private final Debounce debounce;
@@ -456,17 +457,19 @@ public final class Menus {
      */
     public Menus(Parts parts) {
         this(parts, marker -> new PaperInventories(parts.server(), marker),
-            player -> parts.server().isOwnedByCurrentRegion(player), Menus::showable, System::nanoTime,
-            listener -> parts.server().getPluginManager().registerEvents(listener, parts.plugin()),
+            player -> parts.server().isOwnedByCurrentRegion(player), Menus::showable, Prompts::ownScreen,
+            System::nanoTime, listener -> parts.server().getPluginManager().registerEvents(listener, parts.plugin()),
             new PaperLayoutIcons(Objects.requireNonNull(parts, "parts").itemSource(), parts.logger(), parts.errors()));
     }
 
     Menus(Parts parts, Function<PreviewMarker, Inventories> inventories, Predicate<Player> ownedHere,
-          Predicate<Material> item, LongSupplier nanos, Consumer<Listener> registrar, LayoutIcons icons) {
+          Predicate<Material> item, Predicate<Player> ownScreen, LongSupplier nanos, Consumer<Listener> registrar,
+          LayoutIcons icons) {
         this.parts = Objects.requireNonNull(parts, "parts");
         this.registrar = registrar;
         this.icons = icons;
         this.item = item;
+        this.ownScreen = ownScreen;
         this.nanos = nanos;
         this.marker = new PreviewMarker(parts.preview());
         this.inventories = inventories.apply(marker);
@@ -514,6 +517,11 @@ public final class Menus {
         return material.isItem() && !material.isAir();
     }
 
+    // Material.isAir needs a running server.
+    static boolean air(Material material) {
+        return material == Material.AIR || material == Material.CAVE_AIR || material == Material.VOID_AIR;
+    }
+
     void prompts(MenuPrompts prompts) {
         this.prompts = prompts;
     }
@@ -537,9 +545,9 @@ public final class Menus {
      * @throws IllegalArgumentException if no layout was given for the menu's id, the layout does not fit the menu's
      *     kind (a kind that shows a list with a layout that has none, or an item whose action is neither one of the
      *     kind's actions nor a footer action), a material is not an item a slot can show (the material of a layout
-     *     item, the layout's filler or empty state, or the filler or loading item of the {@link MenuSettings}; air
-     *     is no such item), an item has an item reference while {@link Parts#itemSource()} is {@code null}, or a
-     *     menu is already registered under it
+     *     item, the layout's empty state, or the loading item of the {@link MenuSettings}; air is no such item), a
+     *     filler of the layout or of the settings is neither such an item nor air, an item has an item reference
+     *     while {@link Parts#itemSource()} is {@code null}, or a menu is already registered under it
      */
     public void register(Menu<?> menu) {
         String id = menu.kind().id();
@@ -619,9 +627,18 @@ public final class Menus {
         Player viewer = session.viewer();
         parts.tasks().accept(viewer, () -> {
             if (sessions.get(viewer.getUniqueId()) == session) {
-                viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+                close(session);
             }
         });
+    }
+
+    // A session waiting to open again shows no inventory, so no close event ends it.
+    private void close(MenuSession<?> session) {
+        if (session.reopening()) {
+            closed(session);
+        } else {
+            session.viewer().closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+        }
     }
 
     /**
@@ -863,8 +880,9 @@ public final class Menus {
      */
     public void closeLater(Player viewer) {
         parts.tasks().accept(viewer, () -> {
-            if (sessions.containsKey(viewer.getUniqueId())) {
-                viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+            MenuSession<?> session = sessions.get(viewer.getUniqueId());
+            if (session != null) {
+                close(session);
             }
         });
     }
@@ -931,10 +949,11 @@ public final class Menus {
     }
 
     /**
-     * Gives the viewer's open session.
+     * Gives the viewer's session: the menu the viewer has open, or the one {@link Menu#keepOpen} kept after the viewer
+     * closed it, which opens again on the viewer's next tick.
      *
      * @param viewer the id of the viewer
-     * @return the session, or empty when the viewer has no menu open
+     * @return the session, or empty when the viewer has no session
      */
     public Optional<MenuSession<?>> session(UUID viewer) {
         return Optional.ofNullable(sessions.get(viewer));
@@ -987,8 +1006,9 @@ public final class Menus {
      * @param layouts the layout of each menu, keyed by menu id
      * @throws NullPointerException if {@code layouts}, a key or a layout is {@code null}
      * @throws IllegalArgumentException if a key differs from its layout's {@link MenuLayout#menu()}, a registered
-     *     menu has no layout, or a registered menu's layout does not fit its kind, holds a material that is not an
-     *     item, or has an item with an item reference while {@link Parts#itemSource()} is {@code null}, as
+     *     menu has no layout, or a registered menu's layout does not fit its kind, has a layout item or empty state
+     *     whose material is not an item a slot can show, has a filler that is neither such an item nor air, or has
+     *     an item with an item reference while {@link Parts#itemSource()} is {@code null}, as
      *     {@link #register(Menu)} requires
      */
     public void reload(Map<String, MenuLayout> layouts) {
@@ -1024,6 +1044,10 @@ public final class Menus {
             return replace.getAsBoolean();
         }
         previous.handoff(true);
+        if (previous.reopening()) {
+            sessions.remove(viewer.getUniqueId(), previous);
+            previous.close();
+        }
         boolean replaced = false;
         try {
             replaced = replace.getAsBoolean();
@@ -1048,11 +1072,61 @@ public final class Menus {
         notifyClosed(session, !stopping);
     }
 
-    /** Forgets everything kept for a viewer who quit: the click debounce, the view memory and the session. */
+    /**
+     * Forgets everything kept for a viewer who quit: the click debounce, the view memory and the session. A session
+     * waiting to open again ends here, as the quit closed no inventory of it.
+     */
     void forget(UUID viewer) {
         debounce.forget(viewer);
         memory.forget(viewer);
+        MenuSession<?> session = sessions.get(viewer);
+        if (session != null && session.reopening()) {
+            closed(session);
+        }
         sessions.remove(viewer);
+    }
+
+    private static boolean asked(@Nullable Pending now, @Nullable Pending pending, @Nullable Pending judging) {
+        return now != null && now != pending && now != judging;
+    }
+
+    /** Ends the viewer's session as the viewer leaving it when it waits to open again, as no close event ends it. */
+    void leave(Player viewer) {
+        MenuSession<?> session = sessions.get(viewer.getUniqueId());
+        if (session != null && session.reopening()) {
+            closed(session);
+        }
+    }
+
+    /**
+     * Opens the session again on the viewer's next tick, after its viewer closed it and its menu kept it open; ends
+     * it then instead when the viewer is gone or dead, another inventory is open, a prompt of the plugin started an
+     * ask for the viewer since the close, its menu was unregistered, the menus are stopping or the server refuses the
+     * open. Something that ends it before that tick leaves the task nothing to do.
+     */
+    void keep(MenuSession<?> session) {
+        session.reopening(true);
+        Player viewer = session.viewer();
+        UUID id = viewer.getUniqueId();
+        Asks linked = prompts.asks();
+        Asks asks = linked != null ? linked : Asks.of(parts.plugin());
+        Pending pending = asks.pending().get(id);
+        Pending judging = asks.judging().get(id);
+        parts.tasks().accept(viewer, () -> {
+            if (!session.reopening() || session.closed()) {
+                return;
+            }
+            if (stopping || session.retired() || !viewer.isOnline() || viewer.isDead() || !ownScreen.test(viewer)
+                || sessions.get(id) != session || asked(asks.pending().get(id), pending, judging)
+                || asked(asks.judging().get(id), pending, judging)) {
+                closed(session);
+                return;
+            }
+            session.reopening(false);
+            if (!shows(viewer.openInventory(session.getInventory()), session)) {
+                closed(session);
+            }
+        });
     }
 
     /**
@@ -1082,9 +1156,14 @@ public final class Menus {
                     continue;
                 }
                 if (viewer.isOnline() && ownedHere.test(viewer)) {
-                    viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+                    boolean shown = !session.reopening();
+                    if (shown) {
+                        viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+                    }
                     closed(session);
-                    viewer.updateInventory();
+                    if (shown) {
+                        viewer.updateInventory();
+                    }
                 } else {
                     session.getInventory().clear();
                 }
@@ -1277,11 +1356,11 @@ public final class Menus {
 
     private void materials(MenuLayout layout) {
         MenuSettings settings = parts.settings();
-        item("the filler of the menu settings", settings.filler());
+        filler("the filler of the menu settings", settings.filler());
         item("the loading item of the menu settings", settings.loadingItem());
         String menu = "the " + layout.menu() + " menu";
         if (layout.filler() != null) {
-            item("the filler of " + menu, layout.filler());
+            filler("the filler of " + menu, layout.filler());
         }
         PagerLayout pager = layout.pager();
         if (pager != null && pager.emptyMaterial() != null) {
@@ -1309,6 +1388,13 @@ public final class Menus {
     private void item(String what, Material material) {
         if (!item.test(material)) {
             throw new IllegalArgumentException(what + " has the material " + material + ", which is not an item");
+        }
+    }
+
+    private void filler(String what, Material material) {
+        if (!air(material) && !item.test(material)) {
+            throw new IllegalArgumentException(what + " has the material " + material
+                + ", which is neither an item nor air");
         }
     }
 

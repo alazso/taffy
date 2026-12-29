@@ -69,6 +69,31 @@ public interface Menu<S> {
     }
 
     /**
+     * Tells whether the menu stays open when its viewer closes it themselves, such as with the escape key. Asked only
+     * for that close, never when another menu or a prompt opens in its place, a plugin closes it (through
+     * {@link Menus#closeLater(Player)}, {@link MenuSettings#closeOnDamage()} or {@link Menus#unregister(String)}), or
+     * the viewer quits, dies, changes world or {@link Menus#shutdown()} runs. Returns {@code false} by default.
+     *
+     * <p>Paper cannot refuse a close, so a menu that returns {@code true} opens again on the viewer's next tick
+     * through {@link Menus.Parts#tasks()}: the same session, with its state and its inventory, and with no second
+     * {@link #opened(MenuSession, Player)} or {@link #closed(MenuSession, boolean)} call. When it cannot open again
+     * then, because the viewer quit or died, another inventory is open, the menu was unregistered,
+     * {@code Menus.shutdown()} ran or the server refused the open, the session ends instead, with
+     * {@code closed(session, true)}, or {@code false} once {@code shutdown} ran. A menu or a prompt that opens for the
+     * viewer before that tick ends it as it ends a menu the viewer has open. A call that throws is logged with its
+     * stack, reported under {@code gui.close} and lets the menu close. A menu that always returns {@code true} keeps
+     * its viewer in it, so it gives the viewer a way out, such as a button that closes it.
+     *
+     * @param session the session the viewer closed
+     * @param viewer the player who closed it
+     * @return {@code true} to open the session again, {@code false} to let it end
+     * @since 0.6.0
+     */
+    default boolean keepOpen(MenuSession<S> session, Player viewer) {
+        return false;
+    }
+
+    /**
      * Runs once the session ended. Does nothing by default.
      *
      * <p>The session never opens again after this call, whatever {@code left} is: a menu that opens in its place, and
@@ -79,8 +104,10 @@ public interface Menu<S> {
      *
      * @param session the session that ended
      * @param left {@code true} when the viewer left on their own (closed it, quit, died, or another plugin's menu
-     *     replaced it) or {@link Menus#unregister(String)} closed it, {@code false} when this {@link Menus} opened
-     *     another menu in its place, a prompt built over it took over through
+     *     replaced it), a plugin closed it through {@link Menus#closeLater(Player)},
+     *     {@link MenuSettings#closeOnDamage()} or {@link Menus#unregister(String)}, a prompt that opens no menu when
+     *     it ends took over, or a session {@link #keepOpen} kept could not open again, {@code false} when this
+     *     {@link Menus} opened another menu in its place, a prompt built over it took over through
      *     {@link Prompts#ask(Player, PromptRequest)}, or it is stopping
      */
     default void closed(MenuSession<S> session, boolean left) {

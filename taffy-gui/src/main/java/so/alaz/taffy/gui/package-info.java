@@ -54,8 +54,11 @@
  * it and the plugin registers nothing. It cancels every click and drag in a menu view, passes a plain click by the
  * menu's viewer to the button in the clicked slot once the menu is past its opening window, the slot is past the
  * window of the redraw that last put another button in it, the button is not held back by a busy session and its own
- * click debounce passed, and deletes menu copies it finds outside menus. A close
- * ends the session and a quit forgets what the menus and prompts kept for the player.
+ * click debounce passed, and deletes menu copies it finds outside menus. While a player's open view is a menu view,
+ * it also cancels the player picking up, dropping and hand-swapping items. A close ends the session, unless the
+ * viewer closed it themselves and {@link so.alaz.taffy.gui.Menu#keepOpen} opens it again on the next tick, and a quit
+ * forgets what the menus and prompts kept for the player. With {@link so.alaz.taffy.gui.MenuSettings#closeOnDamage()}
+ * on, damage to the viewer closes the menu.
  *
  * <p>A menu loads slow data through {@code Menus.load}: the source completes on any thread, the value is applied on
  * the viewer's entity thread and the session is drawn again, unless it closed or a later load started. A failed load is

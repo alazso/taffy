@@ -1766,7 +1766,8 @@ final class PromptsTest {
     void promptsWhoseListenerTheServerRefusesAreNotLinkedToTheMenus() {
         MenuHarness refusing = new MenuHarness(folder);
         Menus menus = new Menus(Menus.Parts.of(refusing.plugin, refusing.messages, refusing.tasks, refusing.entity,
-            refusing.errors), marker -> refusing.inventories, player -> true, material -> true, refusing.clock,
+            refusing.errors), marker -> refusing.inventories, player -> true, material -> true, MenuHarness::ownScreen,
+            refusing.clock,
             listener -> {
                 if (listener instanceof PaperPromptListener) {
                     throw new IllegalStateException("refused");

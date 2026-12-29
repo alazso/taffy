@@ -5,12 +5,16 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryCreativeEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
@@ -24,8 +28,10 @@ import java.util.logging.Logger;
  * register it as a listener of their plugin when they are built.
  *
  * <p>Every click and drag in a menu view is cancelled first, at {@link EventPriority#LOWEST}, and again at
- * {@link EventPriority#HIGHEST} in case another plugin cancelled it back. Closes and quits are watched at
- * {@link EventPriority#MONITOR}.
+ * {@link EventPriority#HIGHEST} in case another plugin cancelled it back. So are, for a player whose open view is a
+ * menu view, the player picking up an item ({@link EntityPickupItemEvent}), dropping one ({@link PlayerDropItemEvent})
+ * and swapping the items of their hands ({@link PlayerSwapHandItemsEvent}). A prompt's view is no menu view. Closes,
+ * quits and damage are watched at {@link EventPriority#MONITOR}.
  *
  * <p>A click or drag in the menu view of any {@link Menus} is cancelled. A click is dispatched, and a close ends the
  * session, only for a session the menus of this listener opened, so two {@code Menus} over one viewer run a handler and
@@ -216,9 +222,93 @@ final class MenuListener implements Listener {
     }
 
     /**
+     * Cancels an item pickup by a player whose open view is a menu view.
+     *
+     * @param event the pickup
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player && inMenu(player)) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * Cancels an item pickup by a player whose open view is a menu view again, after every other plugin's handler
+     * below this priority.
+     *
+     * @param event the pickup
+     */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void recancelPickup(EntityPickupItemEvent event) {
+        onPickup(event);
+    }
+
+    /**
+     * Cancels an item drop by a player whose open view is a menu view.
+     *
+     * @param event the drop
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDrop(PlayerDropItemEvent event) {
+        if (inMenu(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * Cancels an item drop by a player whose open view is a menu view again, after every other plugin's handler below
+     * this priority.
+     *
+     * @param event the drop
+     */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void recancelDrop(PlayerDropItemEvent event) {
+        onDrop(event);
+    }
+
+    /**
+     * Cancels a hand swap by a player whose open view is a menu view.
+     *
+     * @param event the swap
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onSwap(PlayerSwapHandItemsEvent event) {
+        if (inMenu(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * Cancels a hand swap by a player whose open view is a menu view again, after every other plugin's handler below
+     * this priority.
+     *
+     * @param event the swap
+     */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void recancelSwap(PlayerSwapHandItemsEvent event) {
+        onSwap(event);
+    }
+
+    /**
+     * Closes the viewer's menu of these menus on the next tick, as {@link Menus#closeLater(Player)} does, when
+     * {@link MenuSettings#closeOnDamage()} is on and the damage, which no plugin cancelled, is above zero.
+     *
+     * @param event the damage
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDamage(EntityDamageEvent event) {
+        if (menus.settings().closeOnDamage() && event.getFinalDamage() > 0 && event.getEntity() instanceof Player player
+            && menus.session(player.getUniqueId()).isPresent()) {
+            menus.closeLater(player);
+        }
+    }
+
+    /**
      * Ends the session of a menu view of these menus its own viewer closed, for any reason, and sends the viewer's
      * inventory again on the next tick unless another inventory opens in place of the menu or the menus are stopping,
-     * when {@link Menus#shutdown()} sends it.
+     * when {@link Menus#shutdown()} sends it. A close by the viewer themselves that {@link Menu#keepOpen} keeps
+     * leaves the session open, to open again on the next tick.
      *
      * @param event the close
      */
@@ -226,12 +316,36 @@ final class MenuListener implements Listener {
     public void onClose(InventoryCloseEvent event) {
         if (event.getView().getTopInventory().getHolder(false) instanceof MenuSession<?> session
             && session.owner() == menus && event.getPlayer().getUniqueId().equals(session.viewer().getUniqueId())) {
-            menus.closed(session);
+            if (event.getReason() == InventoryCloseEvent.Reason.PLAYER && event.getPlayer() instanceof Player player
+                && kept(session, player)) {
+                menus.keep(session);
+            } else {
+                menus.closed(session);
+            }
             if (event.getReason() != InventoryCloseEvent.Reason.OPEN_NEW && !menus.stopping()
                 && event.getPlayer() instanceof Player player) {
                 resync(player);
             }
         }
+    }
+
+    private <S> boolean kept(MenuSession<S> session, Player viewer) {
+        if (menus.stopping() || session.closed() || session.retired()) {
+            return false;
+        }
+        try {
+            return session.menu().keepOpen(session, viewer);
+        } catch (RuntimeException failure) {
+            logger.log(Level.WARNING, "gui: " + session.id() + " failed to answer a close by " + viewer.getName()
+                + ": " + failure, failure);
+            errors.report("gui.close", failure);
+            return false;
+        }
+    }
+
+    private static boolean inMenu(Player player) {
+        InventoryView view = player.getOpenInventory();
+        return view != null && view.getTopInventory().getHolder(false) instanceof MenuSession<?>;
     }
 
     /**

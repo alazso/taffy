@@ -96,7 +96,7 @@ public final class MenuLayout {
     }
 
     /**
-     * Gives the item in every slot nothing else fills.
+     * Gives the item in every slot nothing else fills. Air leaves those slots empty.
      *
      * @return the filler, or {@code null} for the menus' default filler
      */
@@ -152,9 +152,11 @@ public final class MenuLayout {
 
     /**
      * Gives this layout with another filler. {@link Menus#register(Menu)} and {@link Menus#reload(Map)} refuse a
-     * material that is not an item, air included.
+     * material that is neither an item nor air ({@code AIR}, {@code CAVE_AIR} or {@code VOID_AIR}, each of which
+     * leaves the slots it fills empty).
      *
-     * @param filler the item in every slot nothing else fills, or {@code null} for the menus' default filler
+     * @param filler the item in every slot nothing else fills, air to leave those slots empty, or {@code null} for
+     *     the menus' default filler
      * @return a copy of this layout with {@code filler} replaced
      */
     public MenuLayout filler(@Nullable Material filler) {

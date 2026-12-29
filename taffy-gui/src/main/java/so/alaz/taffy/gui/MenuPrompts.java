@@ -1,6 +1,7 @@
 package so.alaz.taffy.gui;
 
 import org.bukkit.inventory.InventoryView;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
 
@@ -55,4 +56,13 @@ interface MenuPrompts {
 
     /** Ends every pending prompt without a message, as the menus shut down. */
     void shutdown();
+
+    /**
+     * Gives the asks these prompts share with the other prompts of the plugin.
+     *
+     * @return the asks, or {@code null} for no prompts
+     */
+    default @Nullable Asks asks() {
+        return null;
+    }
 }

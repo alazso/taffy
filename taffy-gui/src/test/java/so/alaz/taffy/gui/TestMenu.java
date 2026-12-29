@@ -4,6 +4,7 @@ import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
 // A menu whose state is a page number and whose render, open and close steps and state type a test sets.
@@ -16,6 +17,7 @@ final class TestMenu implements Menu<Integer> {
     };
     Consumer<Boolean> closing = left -> {
     };
+    BiPredicate<MenuSession<Integer>, Player> keep = (session, viewer) -> false;
     Class<? super Integer> stateType = Object.class;
     final List<Boolean> closes = new ArrayList<>();
     final List<MenuSession<Integer>> sessions = new ArrayList<>();
@@ -52,6 +54,11 @@ final class TestMenu implements Menu<Integer> {
     public void opened(MenuSession<Integer> session, Player viewer) {
         sessions.add(session);
         opened.accept(session);
+    }
+
+    @Override
+    public boolean keepOpen(MenuSession<Integer> session, Player viewer) {
+        return keep.test(session, viewer);
     }
 
     @Override

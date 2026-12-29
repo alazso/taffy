@@ -715,11 +715,17 @@ public final class Prompts {
 
     /**
      * Runs {@code replace}, which closes the player's inventory for an ask. For an ask that opens a menu when it
-     * ends, a menu the player has open is handed off, as {@link Menus#handoff} does.
+     * ends, a menu the player has open is handed off, as {@link Menus#handoff} does. For any other ask, a menu
+     * session waiting to open again after {@link Menu#keepOpen} kept it ends first, as the viewer leaving it.
      */
     private boolean handoff(Player player, Pending entry, BooleanSupplier replace) {
-        return menus != null && entry.ask().menu() != null ? menus.handoff(player, replace)
-            : replace.getAsBoolean();
+        if (menus != null && entry.ask().menu() != null) {
+            return menus.handoff(player, replace);
+        }
+        if (menus != null) {
+            menus.leave(player);
+        }
+        return replace.getAsBoolean();
     }
 
     private boolean open(Player player, Pending entry, String initial, @Nullable Component note) {
@@ -1022,6 +1028,11 @@ public final class Prompts {
 
     /** The link that makes these prompts the prompts of their menus. */
     private final class Link implements MenuPrompts {
+
+        @Override
+        public Asks asks() {
+            return Prompts.this.asks;
+        }
 
         @Override
         public void end(UUID player) {

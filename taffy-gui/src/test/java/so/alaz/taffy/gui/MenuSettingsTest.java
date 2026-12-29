@@ -67,6 +67,11 @@ final class MenuSettingsTest {
         assertThat(loading.filler()).isEqualTo(Material.BLACK_STAINED_GLASS_PANE);
         assertThat(loading.clickDebounce()).isEqualTo(Duration.ofMillis(500));
         assertThat(loading.loadingItem()).isEqualTo(Material.HOPPER);
+        MenuSettings closing = MenuSettings.DEFAULTS.closeOnDamage(true);
+        assertThat(closing.pageSize(28).closeOnDamage()).isTrue();
+        assertThat(closing.filler(Material.STONE).closeOnDamage()).isTrue();
+        assertThat(closing.clickDebounce(Duration.ofMillis(500)).closeOnDamage()).isTrue();
+        assertThat(closing.loadingItem(Material.HOPPER).closeOnDamage()).isTrue();
     }
 
     @Test
@@ -76,7 +81,12 @@ final class MenuSettingsTest {
 
         assertThat(settings).isEqualTo(same).hasSameHashCodeAs(same).isNotEqualTo(MenuSettings.DEFAULTS);
         assertThat(settings).hasToString("MenuSettings[pageSize=28, filler=GRAY_STAINED_GLASS_PANE, "
-            + "clickDebounce=PT0.25S, loadingItem=HOPPER]");
+            + "clickDebounce=PT0.25S, loadingItem=HOPPER, closeOnDamage=false]");
+        assertThat(settings.closeOnDamage(true)).isNotEqualTo(settings)
+            .isEqualTo(same.closeOnDamage(true)).hasSameHashCodeAs(same.closeOnDamage(true));
+        assertThat(MenuSettings.DEFAULTS.closeOnDamage()).isFalse();
+        assertThat(settings.closeOnDamage(true).closeOnDamage()).isTrue();
+        assertThat(settings.closeOnDamage(true).loadingItem()).isEqualTo(Material.HOPPER);
     }
 
     @Test

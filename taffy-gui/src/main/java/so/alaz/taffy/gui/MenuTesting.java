@@ -8,11 +8,15 @@ import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
@@ -44,7 +48,11 @@ import java.util.function.Predicate;
  * {@link #advance(Duration)} moves it, so a test steps over the click debounce window instead of waiting. The
  * calling thread owns every player until {@link #owned(Predicate)} says otherwise. Every material but
  * {@code AIR}, {@code CAVE_AIR} and {@code VOID_AIR} counts as an item a slot can show, also one that is a block
- * only, since {@code Material.isItem} and {@code Material.isAir} need a running server. The listeners are
+ * only, since {@code Material.isItem} and {@code Material.isAir} need a running server; the three airs are accepted
+ * as a filler, as {@code new Menus(parts)} accepts them, and a slot they fill holds {@code Icon.Filler} of that air.
+ * A player is on their own screen, where a menu {@link Menu#keepOpen} kept opens again, when
+ * {@link Player#getOpenInventory()} is {@code null} or shows a top inventory whose
+ * {@link Inventory#getHolder(boolean) getHolder(false)} is the player. The listeners are
  * registered with no plugin manager: the {@code deliver} methods and {@link #chat(Player, String)} pass an event to
  * them as the server does. {@link Menus.Parts#server()} is not used.
  *
@@ -80,7 +88,7 @@ public final class MenuTesting {
      */
     public MenuTesting(Menus.Parts parts) {
         menus = new Menus(parts, marker -> this::create, player -> owned.test(player),
-            material -> !AIR.contains(material), nanos::get, listeners::add, LayoutIcons.PLAIN);
+            material -> !AIR.contains(material), MenuTesting::ownScreen, nanos::get, listeners::add, LayoutIcons.PLAIN);
     }
 
     /**
@@ -204,6 +212,51 @@ public final class MenuTesting {
      * @throws NullPointerException if {@code event} is {@code null}
      */
     public void deliver(InventoryCloseEvent event) {
+        post(event);
+    }
+
+    /**
+     * Passes an item pickup to the listeners, as {@link #deliver(InventoryClickEvent)} passes a click.
+     *
+     * @param event the pickup
+     * @throws NullPointerException if {@code event} is {@code null}
+     * @since 0.6.0
+     */
+    public void deliver(EntityPickupItemEvent event) {
+        post(event);
+    }
+
+    /**
+     * Passes an item drop to the listeners, as {@link #deliver(InventoryClickEvent)} passes a click.
+     *
+     * @param event the drop
+     * @throws NullPointerException if {@code event} is {@code null}
+     * @since 0.6.0
+     */
+    public void deliver(PlayerDropItemEvent event) {
+        post(event);
+    }
+
+    /**
+     * Passes a hand swap to the listeners, as {@link #deliver(InventoryClickEvent)} passes a click.
+     *
+     * @param event the swap
+     * @throws NullPointerException if {@code event} is {@code null}
+     * @since 0.6.0
+     */
+    public void deliver(PlayerSwapHandItemsEvent event) {
+        post(event);
+    }
+
+    /**
+     * Passes damage to the listeners, as {@link #deliver(InventoryClickEvent)} passes a click. A handler that ignores
+     * cancelled events skips an event that is cancelled when its turn comes.
+     *
+     * @param event the damage
+     * @throws NullPointerException if {@code event} is {@code null}
+     * @since 0.6.0
+     */
+    public void deliver(EntityDamageEvent event) {
         post(event);
     }
 

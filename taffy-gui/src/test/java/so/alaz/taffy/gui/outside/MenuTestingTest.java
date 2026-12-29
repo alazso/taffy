@@ -5,14 +5,19 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
@@ -199,6 +204,146 @@ final class MenuTestingTest {
 
         assertThat(closes).containsExactly(true);
         assertThat(menus.session(alex.id)).isEmpty();
+    }
+
+    @Test
+    void aDeliveredPickupDropOrHandSwapInAMenuIsCancelled() {
+        Viewer alex = new Viewer();
+        menus.open(alex.player, SHOP.id(), null);
+        Item item = mock(Item.class);
+        EntityPickupItemEvent pickup = new EntityPickupItemEvent(alex.player, item, 0);
+        PlayerDropItemEvent drop = new PlayerDropItemEvent(alex.player, item);
+        PlayerSwapHandItemsEvent swap = new PlayerSwapHandItemsEvent(alex.player, null, null);
+
+        testing.deliver(pickup);
+        testing.deliver(drop);
+        testing.deliver(swap);
+
+        assertThat(pickup.isCancelled()).isTrue();
+        assertThat(drop.isCancelled()).isTrue();
+        assertThat(swap.isCancelled()).isTrue();
+    }
+
+    @Test
+    void deliveredDamageClosesTheMenuOnceTheTickRanUnlessItWasCancelled() {
+        MenuTesting closing = new MenuTesting(base.layouts(Map.of(SHOP.id(), MenuLayout.of(SHOP.id(), 3)))
+            .settings(MenuSettings.DEFAULTS.closeOnDamage(true)));
+        List<Boolean> ended = new ArrayList<>();
+        closing.menus().register(new Menu<Integer>() {
+            @Override
+            public MenuKind kind() {
+                return SHOP;
+            }
+
+            @Override
+            public Integer initial(Player viewer) {
+                return 1;
+            }
+
+            @Override
+            public void render(Frame<Integer> frame) {
+            }
+
+            @Override
+            public void closed(MenuSession<Integer> session, boolean left) {
+                ended.add(left);
+            }
+        });
+        Viewer alex = new Viewer(closing);
+        closing.menus().open(alex.player, SHOP.id(), null);
+        EntityDamageEvent blocked = damage(alex.player);
+        when(blocked.isCancelled()).thenReturn(true);
+
+        closing.deliver(blocked);
+        tick();
+        assertThat(ended).isEmpty();
+        closing.deliver(damage(alex.player));
+        tick();
+
+        assertThat(ended).containsExactly(true);
+        assertThat(closing.menus().session(alex.id)).isEmpty();
+    }
+
+    @Test
+    void aMenuThatKeepsItselfOpenOpensAgainOnceTheTickRan() {
+        MenuTesting keeping = new MenuTesting(base.layouts(Map.of(SHOP.id(), MenuLayout.of(SHOP.id(), 3))));
+        keeping.menus().register(new Menu<Integer>() {
+            @Override
+            public MenuKind kind() {
+                return SHOP;
+            }
+
+            @Override
+            public Integer initial(Player viewer) {
+                return 1;
+            }
+
+            @Override
+            public void render(Frame<Integer> frame) {
+            }
+
+            @Override
+            public boolean keepOpen(MenuSession<Integer> session, Player viewer) {
+                return true;
+            }
+        });
+        Viewer alex = new Viewer(keeping);
+        keeping.menus().open(alex.player, SHOP.id(), null);
+        Inventory top = alex.top();
+
+        alex.close(InventoryCloseEvent.Reason.PLAYER);
+        assertThat(alex.view).isNull();
+        tick();
+
+        assertThat(alex.top()).isSameAs(top);
+        assertThat(keeping.menus().session(alex.id)).isPresent();
+    }
+
+    private static EntityDamageEvent damage(Player player) {
+        EntityDamageEvent event = mock(EntityDamageEvent.class);
+        when(event.getEntity()).thenReturn(player);
+        when(event.getFinalDamage()).thenReturn(2.0);
+        return event;
+    }
+
+    @Test
+    void anAirFillerOfTheSettingsOrTheLayoutShowsAsThatAir() {
+        MenuTesting settings = new MenuTesting(base.layouts(Map.of(SHOP.id(), MenuLayout.of(SHOP.id(), 3)))
+            .settings(MenuSettings.DEFAULTS.filler(Material.VOID_AIR)));
+        MenuTesting layout = new MenuTesting(base.layouts(Map.of(SHOP.id(),
+            MenuLayout.of(SHOP.id(), 3).filler(Material.CAVE_AIR))));
+        MenuTesting water = new MenuTesting(base.layouts(Map.of(SHOP.id(), MenuLayout.of(SHOP.id(), 3)))
+            .settings(MenuSettings.DEFAULTS.filler(Material.WATER)));
+        settings.menus().register(blank());
+        layout.menus().register(blank());
+        water.menus().register(blank());
+        Viewer alex = new Viewer(settings);
+        Viewer sam = new Viewer(layout);
+
+        settings.menus().open(alex.player, SHOP.id(), null);
+        layout.menus().open(sam.player, SHOP.id(), null);
+
+        assertThat(settings.icon(alex.top(), 0)).isEqualTo(new Icon.Filler(Material.VOID_AIR));
+        assertThat(layout.icon(sam.top(), 0)).isEqualTo(new Icon.Filler(Material.CAVE_AIR));
+        assertThat(water.menus().registered(SHOP.id())).isTrue();
+    }
+
+    private static Menu<Integer> blank() {
+        return new Menu<>() {
+            @Override
+            public MenuKind kind() {
+                return SHOP;
+            }
+
+            @Override
+            public Integer initial(Player viewer) {
+                return 1;
+            }
+
+            @Override
+            public void render(Frame<Integer> frame) {
+            }
+        };
     }
 
     @Test
@@ -392,9 +537,15 @@ final class MenuTestingTest {
         final Player player = mock(Player.class);
         final UUID id = UUID.randomUUID();
         final List<String> said = new ArrayList<>();
+        private final MenuTesting delivered;
         @Nullable InventoryView view;
 
         Viewer() {
+            this(testing);
+        }
+
+        Viewer(MenuTesting delivered) {
+            this.delivered = delivered;
             when(player.getUniqueId()).thenReturn(id);
             when(player.getName()).thenReturn("Alex");
             when(player.locale()).thenReturn(Locale.ENGLISH);
@@ -421,7 +572,7 @@ final class MenuTestingTest {
             InventoryView closing = view;
             if (closing != null) {
                 view = null;
-                testing.deliver(new InventoryCloseEvent(closing, reason));
+                delivered.deliver(new InventoryCloseEvent(closing, reason));
             }
         }
 

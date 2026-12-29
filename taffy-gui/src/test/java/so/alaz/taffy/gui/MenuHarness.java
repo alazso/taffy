@@ -125,7 +125,8 @@ final class MenuHarness {
     private final Menus.Parts parts;
     private final LayoutIcons icons;
     Predicate<Player> owned = player -> true;
-    final Set<Material> notItems = new HashSet<>(Set.of(Material.AIR, Material.WATER, Material.WALL_TORCH));
+    final Set<Material> notItems = new HashSet<>(Set.of(Material.AIR, Material.CAVE_AIR, Material.VOID_AIR,
+        Material.WATER, Material.WALL_TORCH));
     boolean listening = true;
 
     MenuHarness(Path folder) {
@@ -199,7 +200,13 @@ final class MenuHarness {
 
     private Menus build(Function<PreviewMarker, Inventories> inventories) {
         return new Menus(parts, inventories, player -> owned.test(player),
-            material -> !notItems.contains(material), clock, registered::add, icons);
+            material -> !notItems.contains(material), MenuHarness::ownScreen, clock, registered::add, icons);
+    }
+
+    // The fakes show the player's own screen as a view whose top inventory the player holds.
+    static boolean ownScreen(Player player) {
+        InventoryView view = player.getOpenInventory();
+        return view == null || view.getTopInventory().getHolder(false) == player;
     }
 
     // A mocked plugin named TaffyTest, so its preview key is taffytest:preview.

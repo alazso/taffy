@@ -3,6 +3,56 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.6.0] - Unreleased
+
+### Added
+- Formulas have the functions `pow(base, exponent)`, `sqrt(x)`, `lerp(from, to, fraction)`, `remap(value, fromLow,
+  fromHigh, toLow, toHigh)` and `smoothstep(edge0, edge1, value)`. `lerp` and `remap` do not clamp, and
+  `smoothstep` gives 0 up to `edge0`, 1 from `edge1` and a smooth curve between, mirrored when `edge0` is above
+  `edge1`. A result that is not a real number
+  fails the evaluation at the function, with the new reasons `UNDEFINED_RESULT` (`sqrt of a negative number at line
+  1, column 5.`, or `pow raises a negative number to a power that is not whole at ...`) and `EMPTY_RANGE` (`The range
+  remap maps from is empty at ...: its lowest and highest are equal.`, `The two edges of smoothstep are equal at
+  ...`), and `pow(0, -1)` fails as a division by zero.
+- Formulas have `random()`, a number from 0 up to 1, and `random(lowest, highest)`, a number from `lowest` up to
+  `highest`, drawn from a generator the plugin passes to the new `Formula.evaluate(RandomGenerator, double...)`, such
+  as `ThreadLocalRandom.current()` or a seeded `SplittableRandom` for results that repeat. `random(5, 1)` fails with
+  the new reason `RANDOM_BOUNDS`. `Formula.varies()` tells whether a formula calls `random`, and
+  `Formula.evaluate(double...)` refuses such a formula with an `IllegalStateException` naming the other method.
+  Evaluating still allocates nothing beyond what the generator allocates.
+- A menu filler may be air (`AIR`, `CAVE_AIR` or `VOID_AIR`) in `MenuLayout.filler` and `MenuSettings.filler`,
+  leaving the slots nothing else fills empty. Every click and drag in the menu stays cancelled, empty slots included.
+  Air is still refused for layout items, the loading item and the list's empty state.
+- `MenuSettings.closeOnDamage(true)` closes a menu on the next tick when its viewer takes damage that no plugin
+  cancelled and that is above zero, as `Menus.closeLater` does; the menu's `closed` step runs with `left = true`. It
+  is off by default, and an open prompt stays open.
+- `Menu.keepOpen(session, viewer)` lets a menu refuse a close by its viewer, such as with the escape key: the same
+  session, with its state and inventory, opens again on the next tick, with no second `opened` or `closed` call. It
+  is asked only for that close, never when another menu or a prompt takes the menu's place, a plugin closes it, or the
+  viewer quits, dies or changes world. When the menu cannot open again on that tick, the session ends then.
+- `MenuTesting.deliver` takes an `EntityPickupItemEvent`, a `PlayerDropItemEvent`, a `PlayerSwapHandItemsEvent` and
+  an `EntityDamageEvent`.
+
+### Changed
+- An owner can write `random` in any formula a plugin compiles, where it used to fail with `Unknown function
+  random`, and `Formula.evaluate(double...)` throws `IllegalStateException` for such a formula. A plugin evaluates
+  formulas from its config through `evaluate(RandomGenerator, double...)`, which gives the same number for a formula
+  that does not call `random`, or refuses a formula whose `varies()` is `true` when the config loads.
+- `pow`, `sqrt`, `lerp`, `remap`, `smoothstep` and `random` are words of the formula grammar, so `Formula.compile`
+  refuses them as variable names with `<name> is a word of the formula grammar, not a variable name`, and a formula that
+  called one of them with the arguments it takes now compiles; a call with the wrong number or kind of arguments fails
+  with `ARGUMENT_COUNT`, `EXPECTED_NUMBER` or `EXPECTED_CONDITION`, where it failed with `UNKNOWN_FUNCTION`. A bare name
+  such as `random + 1` fails with `UNEXPECTED_TOKEN` and `random is a function, at line 1, column 1. Write it with its
+  arguments in parentheses, as in random() or random(lowest, highest).` where it failed with `UNKNOWN_VARIABLE`, and the
+  `UNKNOWN_FUNCTION` message lists the six new functions. `FormulaProblem.Reason` has the constants `UNDEFINED_RESULT`,
+  `EMPTY_RANGE` and `RANDOM_BOUNDS`, so a `switch` expression over it that names every constant and has no `default`
+  branch needs the three new ones.
+- While a player's open view is a Taffy menu, the player cannot pick up, drop or hand-swap items: the menus' listener
+  cancels `EntityPickupItemEvent`, `PlayerDropItemEvent` and `PlayerSwapHandItemsEvent` for that player at `LOWEST`
+  and again at `HIGHEST`, as it does for clicks. A prompt's anvil or dialog is no menu.
+- A filler of a layout or of the settings that is neither an item nor air is refused with `... has the material
+  <material>, which is neither an item nor air`.
+
 ## [0.5.9] - 2026-12-28
 
 ### Added

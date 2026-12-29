@@ -44,6 +44,7 @@ public final class MenuSession<S> implements InventoryHolder {
     private boolean closed;
     private boolean handoff;
     private boolean closedInHandoff;
+    private boolean reopening;
     // Set by Menus.unregister on any thread, read on the viewer's entity thread.
     private volatile boolean retired;
 
@@ -368,6 +369,16 @@ public final class MenuSession<S> implements InventoryHolder {
             closedInHandoff = true;
         }
         return handoff;
+    }
+
+    /** Marks whether the viewer closed the session's inventory and its menu kept it, so it opens again. */
+    void reopening(boolean on) {
+        this.reopening = on;
+    }
+
+    /** Tells whether the session waits to open again after {@link Menu#keepOpen} kept it. */
+    boolean reopening() {
+        return reopening;
     }
 
     boolean takeClosedInHandoff() {

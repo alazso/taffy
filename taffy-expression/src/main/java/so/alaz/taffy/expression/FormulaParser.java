@@ -16,11 +16,13 @@ import java.util.Set;
 /** Reads one source into a tree of {@link Nodes}. An instance reads one source once, on one thread. */
 final class FormulaParser {
 
-    static final Set<String> FUNCTIONS = Set.of("min", "max", "clamp", "abs", "floor", "ceil", "round", "if");
+    static final Set<String> FUNCTIONS = Set.of("min", "max", "clamp", "abs", "floor", "ceil", "round", "pow",
+        "sqrt", "lerp", "remap", "smoothstep", "random", "if");
 
     static final Set<String> WORDS = Set.of("and", "or");
 
-    private static final String FUNCTION_LIST = "min, max, clamp, abs, floor, ceil, round and if";
+    private static final String FUNCTION_LIST =
+        "min, max, clamp, abs, floor, ceil, round, pow, sqrt, lerp, remap, smoothstep, random and if";
 
     private enum Kind {
         NUMBER, NAME, PLUS, MINUS, STAR, SLASH, PERCENT, OPEN, CLOSE, COMMA, LESS, LESS_OR_EQUAL, GREATER,
@@ -49,6 +51,7 @@ final class FormulaParser {
 
     private int depth;
     private int nodes;
+    private boolean varies;
 
     FormulaParser(String source, List<String> variables, Map<String, Integer> indexes) {
         this.source = source;
@@ -59,6 +62,11 @@ final class FormulaParser {
 
     boolean[] used() {
         return used;
+    }
+
+    /** Whether the source calls {@code random}, read after {@link #parse}. */
+    boolean varies() {
+        return varies;
     }
 
     Num parse() throws FormulaException {
@@ -291,6 +299,53 @@ final class FormulaParser {
                 arity(name, function, count, count == 3, "3 arguments: the condition, then and else");
                 yield new Nodes.If(whole, (Cond) arguments.get(0), (Num) arguments.get(1), (Num) arguments.get(2));
             }
+            case "pow" -> {
+                arity(name, function, count, count == 2, "2 arguments: the base and the exponent");
+                String where = at(name.line(), name.column());
+                yield new Nodes.Power(whole, (Num) arguments.get(0), (Num) arguments.get(1), tooLarge(name, function),
+                    byZero(name, function),
+                    problem(Reason.UNDEFINED_RESULT, name.line(), name.column(), function,
+                        "pow raises a negative number to a power that is not whole at " + where + "."));
+            }
+            case "sqrt" -> {
+                arity(name, function, count, count == 1, "1 argument");
+                yield new Nodes.Sqrt(whole, (Num) arguments.get(0),
+                    problem(Reason.UNDEFINED_RESULT, name.line(), name.column(), function,
+                        "sqrt of a negative number at " + at(name.line(), name.column()) + "."));
+            }
+            case "lerp" -> {
+                arity(name, function, count, count == 3, "3 arguments: from, to and the fraction");
+                yield new Nodes.Lerp(whole, (Num) arguments.get(0), (Num) arguments.get(1), (Num) arguments.get(2),
+                    tooLarge(name, function));
+            }
+            case "remap" -> {
+                arity(name, function, count, count == 5,
+                    "5 arguments: the value, the lowest and highest of its range, and the lowest and highest of the"
+                        + " range it maps to");
+                yield new Nodes.Remap(whole, (Num) arguments.get(0), (Num) arguments.get(1), (Num) arguments.get(2),
+                    (Num) arguments.get(3), (Num) arguments.get(4), tooLarge(name, function),
+                    problem(Reason.EMPTY_RANGE, name.line(), name.column(), function,
+                        "The range remap maps from is empty at " + at(name.line(), name.column())
+                            + ": its lowest and highest are equal."));
+            }
+            case "smoothstep" -> {
+                arity(name, function, count, count == 3, "3 arguments: the two edges and the value");
+                yield new Nodes.Smoothstep(whole, (Num) arguments.get(0), (Num) arguments.get(1),
+                    (Num) arguments.get(2),
+                    problem(Reason.EMPTY_RANGE, name.line(), name.column(), function,
+                        "The two edges of smoothstep are equal at " + at(name.line(), name.column()) + "."));
+            }
+            case "random" -> {
+                arity(name, function, count, count == 0 || count == 2,
+                    "no arguments, or 2: the lowest and the highest");
+                varies = true;
+                yield count == 0 ? new Nodes.Random(whole) : new Nodes.RandomBetween(whole, (Num) arguments.get(0),
+                    (Num) arguments.get(1),
+                    problem(Reason.RANDOM_BOUNDS, name.line(), name.column(), function,
+                        "The lowest bound of random is above its highest at " + at(name.line(), name.column())
+                            + "."),
+                    tooLarge(name, function));
+            }
             default -> {
                 arity(name, function, count, count == 1, "1 argument");
                 Num operand = (Num) arguments.get(0);
@@ -423,6 +478,11 @@ final class FormulaParser {
             case "min", "max" -> function + "(a, b)";
             case "clamp" -> "clamp(value, lowest, highest)";
             case "if" -> "if(condition, then, else)";
+            case "pow" -> "pow(base, exponent)";
+            case "lerp" -> "lerp(from, to, fraction)";
+            case "remap" -> "remap(value, fromLow, fromHigh, toLow, toHigh)";
+            case "smoothstep" -> "smoothstep(edge0, edge1, value)";
+            case "random" -> "random() or random(lowest, highest)";
             default -> function + "(value)";
         };
     }

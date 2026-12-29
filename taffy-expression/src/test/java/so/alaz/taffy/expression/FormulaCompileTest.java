@@ -32,11 +32,11 @@ class FormulaCompileTest {
 
     @Test
     void anUnknownFunctionFailsAtItsPosition() {
-        FormulaProblem problem = problem("1 + sqrt(level)", "level");
+        FormulaProblem problem = problem("1 + cbrt(level)", "level");
 
-        assertThat(problem).isEqualTo(new FormulaProblem(Reason.UNKNOWN_FUNCTION, 1, 5, "sqrt",
-            "Unknown function sqrt at line 1, column 5. The functions are min, max, clamp, abs, floor, ceil, round"
-                + " and if."));
+        assertThat(problem).isEqualTo(new FormulaProblem(Reason.UNKNOWN_FUNCTION, 1, 5, "cbrt",
+            "Unknown function cbrt at line 1, column 5. The functions are min, max, clamp, abs, floor, ceil, round,"
+                + " pow, sqrt, lerp, remap, smoothstep, random and if."));
         assertThat(problem("level(2)", "level").message())
             .isEqualTo("Unknown function level at line 1, column 1. level is a variable: write level * (...) to"
                 + " multiply.");
@@ -364,7 +364,8 @@ class FormulaCompileTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"min", "max", "clamp", "abs", "floor", "ceil", "round", "if", "and", "or"})
+    @ValueSource(strings = {"min", "max", "clamp", "abs", "floor", "ceil", "round", "pow", "sqrt", "lerp", "remap",
+        "smoothstep", "random", "if", "and", "or"})
     void aWordOfTheGrammarCannotBeDeclared(String name) {
         assertThatIllegalArgumentException().isThrownBy(() -> Formula.compile("1", name))
             .withMessage(name + " is a word of the formula grammar, not a variable name");

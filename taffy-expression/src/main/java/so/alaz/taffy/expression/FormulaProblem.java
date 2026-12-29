@@ -88,14 +88,26 @@ public record FormulaProblem(Reason reason, int line, int column, String subject
         /** The plugin passed an infinite value for a variable that the evaluation read. */
         INPUT_NOT_FINITE,
 
-        /** The right operand of {@code /} or {@code %} was zero. */
+        /** The right operand of {@code /} or {@code %} was zero, or {@code pow} raised zero to a negative power. */
         DIVISION_BY_ZERO,
 
         /** An operation gave a value too large to be held as a {@code double}. */
         NOT_FINITE,
 
         /** The lowest bound of {@code clamp} was above its highest. */
-        CLAMP_BOUNDS
+        CLAMP_BOUNDS,
+
+        /**
+         * An operation has no real result: {@code sqrt} of a negative number, or {@code pow} of a negative number
+         * to a power that is not whole.
+         */
+        UNDEFINED_RESULT,
+
+        /** The two bounds of the range {@code remap} maps from, or the two edges of {@code smoothstep}, were equal. */
+        EMPTY_RANGE,
+
+        /** The lowest bound of {@code random(lowest, highest)} was above its highest. */
+        RANDOM_BOUNDS
     }
 
     /**
