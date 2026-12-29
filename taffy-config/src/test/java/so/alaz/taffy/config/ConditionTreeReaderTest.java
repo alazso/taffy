@@ -1,6 +1,7 @@
 package so.alaz.taffy.config;
 
 import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.MemoryConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import so.alaz.taffy.platform.ConditionTree.Kind;
 import so.alaz.taffy.platform.ConditionTree.Result;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -472,6 +474,130 @@ final class ConditionTreeReaderTest {
 
         assertThat(read(text.append("conditions: [ {type: pass, chain: *l20000} ]\n").toString())).isNotNull();
         assertThat(errors()).isEmpty();
+    }
+
+    /** A condition of type pass whose key {@code deep} nests {@code levels} groups beneath the condition. */
+    private static Map<String, Object> deepCondition(int levels) {
+        Map<String, Object> group = new LinkedHashMap<>();
+        group.put("end", true);
+        for (int level = 1; level < levels; level++) {
+            Map<String, Object> outer = new LinkedHashMap<>();
+            outer.put("inner", group);
+            group = outer;
+        }
+        Map<String, Object> condition = new LinkedHashMap<>();
+        condition.put("type", "pass");
+        condition.put("deep", group);
+        return condition;
+    }
+
+    /** A condition of type pass that also holds {@code count} keys of its own beneath {@code wide}. */
+    private static Map<String, Object> wideCondition(int count) {
+        Map<String, Object> group = new LinkedHashMap<>();
+        for (int key = 0; key < count; key++) {
+            group.put("k" + key, key);
+        }
+        Map<String, Object> condition = new LinkedHashMap<>();
+        condition.put("type", "pass");
+        condition.put("wide", group);
+        return condition;
+    }
+
+    @Test
+    void aConditionThatNestsGroupsMoreThanAHundredLevelsDeepIsAnError() {
+        assertThat(read(List.of(deepCondition(99), deepCondition(100)))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[1] nests groups of keys more than 100 levels deep.");
+    }
+
+    @Test
+    void conditionsThatTakeTheCopiedKeysPastAHundredThousandStopTheRead() {
+        Map<String, Object> condition = wideCondition(40_000);
+
+        assertThat(read(List.of(condition, condition, condition, condition))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[2] takes the entries read from this configuration past 100000 keys.");
+    }
+
+    @Test
+    void theKeysOfANotCountOnce() {
+        assertThat(read(List.of(Map.of("not", wideCondition(60_000))))).isNotNull();
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void anEntryOfAnAnyThatRunsOutOfKeysStopsTheWholeRead() {
+        Map<String, Object> any = Map.of("any", List.of(wideCondition(60_000), wideCondition(60_000)));
+
+        assertThat(read(List.of(any, Map.of("type", "bogus")))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[0].any[1] takes the entries read from this configuration past 100000 keys.");
+    }
+
+    @Test
+    void theKeysTheReadersOfTwoEntriesCopyCountTogether() {
+        Map<String, Object> first = Map.of("any", List.of(wideCondition(60_000)));
+        Map<String, Object> second = Map.of("any", List.of(wideCondition(60_000)));
+
+        assertThat(read(List.of(first, second))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[1].any[0] takes the entries read from this configuration past 100000 keys.");
+    }
+
+    @Test
+    void aNotTooDeepToCopyIsAnError() {
+        MemoryConfiguration entry = new MemoryConfiguration();
+        entry.set("not", deepCondition(100));
+
+        assertThat(read(List.of(entry, Map.of("type", "bogus")))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[0].not nests groups of keys more than 100 levels deep.",
+            "conditions[1].type is \"bogus\"; expected pass, fail or unavailable.");
+    }
+
+    @Test
+    void aNotThatHoldsItsOwnEntryIsAnError() {
+        Map<String, Object> condition = new LinkedHashMap<>();
+        condition.put("not", condition);
+
+        assertThat(read(List.of(condition))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[0].not holds a group of keys it sits inside; expected one condition as a group of keys.");
+    }
+
+    @Test
+    void aConditionWithAKeyThatIsAListIsReadWithoutWritingItOut() {
+        List<Object> key = Collections.nCopies(10, "x");
+        for (int level = 0; level < 9; level++) {
+            key = Collections.nCopies(10, key);
+        }
+        Map<Object, Object> condition = new LinkedHashMap<>();
+        condition.put("type", "pass");
+        condition.put(key, Map.of(key, 1));
+
+        assertThat(read(List.of(condition))).isNotNull();
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void anEntryTooDeepToCopyLeavesTheEntriesAfterItRead() {
+        assertThat(read(List.of(deepCondition(100), Map.of("type", "bogus")))).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[0] nests groups of keys more than 100 levels deep.",
+            "conditions[1].type is \"bogus\"; expected pass, fail or unavailable.");
+    }
+
+    @Test
+    void aTreeReadOnceTheKeysHaveRunOutIsAnErrorAtItsFirstEntry() {
+        YamlConfiguration file = new YamlConfiguration();
+        file.set("rewards", List.of(wideCondition(100_000)));
+        file.set("conditions", List.of("oops", Map.of(), Map.of("type", "bogus")));
+        reader = new ConfigReader(file, warnings::add);
+
+        assertThat(reader.sections("rewards")).isEmpty();
+        assertThat(ConditionTreeReader.read(reader, "conditions", LEAVES)).isNull();
+        assertThat(errors()).containsExactly(
+            "conditions[0] takes the entries read from this configuration past 100000 keys.");
     }
 
     @Test

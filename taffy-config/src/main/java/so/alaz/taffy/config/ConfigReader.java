@@ -73,6 +73,23 @@ public final class ConfigReader {
     private static final String QUOTE_DATE_TIME =
         " must be in quotes, because YAML reads a date and time written without them in UTC";
     static final int DESCRIBE_LIMIT = 100;
+    /**
+     * The most keys the entries of lists copy for a reader made by a constructor and every reader under it, as
+     * {@link #sections} counts them. It is the alias budget of {@link StrictYaml}.
+     */
+    static final int MAX_COPIED_KEYS = StrictYaml.MAX_REPEATED_NODES;
+    /**
+     * The most characters the full paths of the keys that the copies of list entries hold may have in all, for a
+     * reader made by a constructor and every reader under it, since Bukkit keeps the full path in each group and
+     * builds it for each key it lists. It is the size of the largest file {@link StrictYaml} reads.
+     */
+    static final long MAX_COPIED_PATH_CHARACTERS = StrictYaml.MAX_FILE_BYTES;
+    /**
+     * The deepest one entry of a list nests groups of keys, the entry counting as the first level and a key with
+     * dots one level for each part that is not empty.
+     */
+    static final int MAX_ENTRY_DEPTH = 100;
+    private static final String TOO_DEEP = "nests groups of keys more than " + MAX_ENTRY_DEPTH + " levels deep";
     private static final String WHOLE = "a whole number";
     private static final String INT_RANGE = WHOLE + " from " + Integer.MIN_VALUE + " to " + Integer.MAX_VALUE;
     private static final String LONG_RANGE = WHOLE + " from " + Long.MIN_VALUE + " to " + Long.MAX_VALUE;
@@ -84,6 +101,7 @@ public final class ConfigReader {
     private final Set<String> read;
     private final List<String> errors;
     private final List<ConfigProblem> problems;
+    private final Copies copied;
 
     /**
      * A reader whose {@link #problems()} name no file.
@@ -92,7 +110,7 @@ public final class ConfigReader {
      * @param warnings receives each warning line as it is found, on the calling thread
      */
     public ConfigReader(ConfigurationSection root, Consumer<String> warnings) {
-        this(root, null, "", warnings, new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>());
+        this(root, null, "", warnings, new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new Copies());
     }
 
     /**
@@ -106,7 +124,7 @@ public final class ConfigReader {
      */
     public ConfigReader(ConfigurationSection root, String source, Consumer<String> warnings) {
         this(root, Objects.requireNonNull(source, "source"), "", warnings, new LinkedHashSet<>(),
-            new ArrayList<>(), new ArrayList<>());
+            new ArrayList<>(), new ArrayList<>(), new Copies());
     }
 
     private ConfigReader(
@@ -116,7 +134,8 @@ public final class ConfigReader {
         Consumer<String> warnings,
         Set<String> read,
         List<String> errors,
-        List<ConfigProblem> problems) {
+        List<ConfigProblem> problems,
+        Copies copied) {
         this.root = root;
         this.source = source;
         this.prefix = prefix;
@@ -124,6 +143,7 @@ public final class ConfigReader {
         this.read = read;
         this.errors = errors;
         this.problems = problems;
+        this.copied = copied;
     }
 
     /**
@@ -595,7 +615,25 @@ public final class ConfigReader {
      *
      * <p>An absent key and an empty list give an empty list. An entry that is not a group of keys is skipped
      * with the warning {@code <path>[<index>] is <entry>, which is not a group of keys, so it is skipped.},
-     * with an entry left empty written as {@code an empty entry}, and the other entries keep their index. A
+     * with an entry left empty written as {@code an empty entry}, and the other entries keep their index. An
+     * entry that nests groups of keys more than 100 levels deep, the entry counting as the first level and a key
+     * with dots one level for each part that is not empty, as Bukkit stores it, is skipped with the warning
+     * {@code <path>[<index>] nests groups of keys more than 100 levels deep, so it is skipped.}
+     *
+     * <p>The entries copied for the reader made by a constructor and every reader under it hold at most 100000
+     * keys in all, and those keys have full paths of at most 16777216 characters in all, since Bukkit keeps the full
+     * path in each group and builds it for each key it lists. Each copy counts the keys of the entry and of the
+     * groups inside it, a key with dots once for each part and with the full path of each part that is not empty,
+     * and a key left out once, so an alias counts each time it repeats and a list read twice counts twice, and an
+     * entry skipped for its depth keeps what it counted. A key that is a list or a group of keys, which YAML writes
+     * as a complex key, is left out of the entry as an unstorable key is. An entry that is already a
+     * {@link ConfigurationSection}, which only code can put in a list, is used as it is, neither checked nor
+     * counted. The entry that passes either limit is skipped with the rest of its list and the warning
+     * {@code <path>[<index>] takes the entries read from this configuration past 100000 keys, so it and the entries
+     * after it are skipped.} or {@code <path>[<index>] takes the paths of the keys read from this configuration past
+     * 16777216 characters, so it and the entries after it are skipped.}, and from then on a list that is not empty
+     * gives an empty list with that warning at its first entry. A YAML file reaches these limits only through
+     * aliases, a key with many dots, long keys nested many levels deep or lists that large. A
      * value that is not a list gives an empty list and the warning
      * {@code <path> is <value>; expected a list of groups of keys, so it is ignored.}
      *
@@ -611,18 +649,36 @@ public final class ConfigReader {
                 + " ignored.");
             return List.of();
         }
+        String spent = copiesSpent();
+        if (spent != null && !list.isEmpty()) {
+            String first = path + "[0]";
+            warnAt(first, at(first) + " " + spent + ", so it and the entries after it are skipped.");
+            return List.of();
+        }
         List<ConfigReader> readers = new ArrayList<>();
         int index = 0;
         for (Object entry : list) {
             String entryPath = path + "[" + index++ + "]";
-            ConfigurationSection section = entry instanceof Map<?, ?> map ? section(map)
-                : entry instanceof ConfigurationSection given ? given : null;
+            ConfigurationSection section;
+            try {
+                section = entry instanceof Map<?, ?> map ? section(map)
+                    : entry instanceof ConfigurationSection given ? given : null;
+            } catch (EntryTooLarge tooLarge) {
+                if (tooLarge.budget) {
+                    warnAt(entryPath, at(entryPath) + " " + tooLarge.getMessage()
+                        + ", so it and the entries after it are skipped.");
+                    break;
+                }
+                warnAt(entryPath, at(entryPath) + " " + tooLarge.getMessage() + ", so it is skipped.");
+                continue;
+            }
             if (section == null) {
                 warnAt(entryPath, at(entryPath) + " is " + (entry == null ? "an empty entry" : describe(entry))
                     + ", which is not a group of keys, so it is skipped.");
                 continue;
             }
-            readers.add(new ConfigReader(section, source, at(entryPath) + ".", warnings, read, errors, problems));
+            readers.add(new ConfigReader(section, source, at(entryPath) + ".", warnings, read, errors, problems,
+                copied));
         }
         return List.copyOf(readers);
     }
@@ -632,18 +688,94 @@ public final class ConfigReader {
      * value of a key: it takes its paths relative to the group, writes them as {@code <path>.<key>} and shares this
      * reader's warning consumer, errors, problems and read paths, as a reader of {@link #sections} does. {@code null}
      * when {@code value} is not a group of keys. Nothing is recorded as read.
+     *
+     * @throws EntryTooLarge when the group nests deeper than an entry of {@link #sections} may, or its copy takes
+     *     the keys or the path characters copied for this reader past their limit
      */
     @Nullable ConfigReader group(String path, @Nullable Object value) {
         ConfigurationSection section = value instanceof Map<?, ?> map ? section(map)
             : value instanceof ConfigurationSection given ? given : null;
         return section == null ? null : new ConfigReader(section, source, at(path) + ".", warnings, read, errors,
-            problems);
+            problems, copied);
     }
 
-    private static ConfigurationSection section(Map<?, ?> map) {
+    /**
+     * The clause of the warning and error for an entry of a list once the keys or the path characters copied for this
+     * reader have passed their limit, such as {@code takes the entries read from this configuration past 100000
+     * keys}, or {@code null} while both are within it.
+     */
+    @Nullable String copiesSpent() {
+        return copied.spent();
+    }
+
+    /** The keys, and the characters of their full paths, the copies of list entries hold for one family of readers. */
+    private static final class Copies {
+
+        int keys;
+        long pathCharacters;
+
+        @Nullable String spent() {
+            if (keys > MAX_COPIED_KEYS) {
+                return "takes the entries read from this configuration past " + MAX_COPIED_KEYS + " keys";
+            }
+            if (pathCharacters > MAX_COPIED_PATH_CHARACTERS) {
+                return "takes the paths of the keys read from this configuration past " + MAX_COPIED_PATH_CHARACTERS
+                    + " characters";
+            }
+            return null;
+        }
+    }
+
+    private ConfigurationSection section(Map<?, ?> map) {
         MemoryConfiguration section = new MemoryConfiguration();
-        fill(section, map, Collections.newSetFromMap(new IdentityHashMap<>()));
+        fill(section, map, Collections.newSetFromMap(new IdentityHashMap<>()), copied, 1, 0);
         return section;
+    }
+
+    /**
+     * A group of keys that nests deeper than {@link #MAX_ENTRY_DEPTH}, or whose copy takes the keys copied for one
+     * family of readers past {@link #MAX_COPIED_KEYS} or the characters of their full paths past
+     * {@link #MAX_COPIED_PATH_CHARACTERS}. Its message is the clause that follows the path of the group, such as
+     * {@code nests groups of keys more than 100 levels deep}.
+     */
+    static final class EntryTooLarge extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        /** Whether the keys or path characters copied for the reader ran out, so no later entry is copied. */
+        final boolean budget;
+
+        EntryTooLarge(String message, boolean budget) {
+            super(message, null, false, false);
+            this.budget = budget;
+        }
+    }
+
+    /**
+     * Adds {@code keys} keys and {@code paths} path characters to {@code copies}.
+     *
+     * @throws EntryTooLarge when {@code copies} then passes a limit
+     */
+    private static void charge(Copies copies, int keys, long paths) {
+        copies.keys += keys;
+        copies.pathCharacters += paths;
+        String spent = copies.spent();
+        if (spent != null) {
+            throw new EntryTooLarge(spent, true);
+        }
+    }
+
+    /**
+     * Whether {@code key}, a key of a map, is a single value rather than a list, a map or an array, which YAML
+     * builds from a complex key and whose text an alias can make as large as it likes.
+     */
+    static boolean scalar(@Nullable Object key) {
+        return !(key instanceof Collection<?> || key instanceof Map<?, ?> || key != null && key.getClass().isArray());
+    }
+
+    /** The text of {@code key}, a key of a map: as {@link #describe} writes it when it is not {@link #scalar}. */
+    static String keyText(@Nullable Object key) {
+        return scalar(key) ? String.valueOf(key) : describe(key);
     }
 
     /**
@@ -655,20 +787,57 @@ public final class ConfigReader {
     }
 
     /**
-     * Copies {@code map} into {@code section}, a map inside it as a group of keys. A map that {@code open} holds,
-     * one that is being copied, is met again inside itself and is left out at that key, as an unstorable key is.
+     * Copies {@code map}, at nesting level {@code depth} and into {@code section}, whose full path is
+     * {@code pathLength} characters long, a map inside it as a group of keys. A map that {@code open} holds, one that
+     * is being copied, is met again inside itself and is left out at that key, as an unstorable key is. Bukkit
+     * stores a key with dots as one group for each part before the last, an empty part making none, so such a key
+     * counts once for each part in {@code copies}, takes one level for each part that is not empty and adds the full
+     * path of each such part to the path characters, as a key without dots adds its own. A key left out, one Bukkit
+     * cannot store, one that is not {@link #scalar} or one whose map {@code open} holds, counts once. Every key is
+     * counted before its depth is checked.
+     *
+     * @throws EntryTooLarge when a level passes {@link #MAX_ENTRY_DEPTH}, or {@code copies} passes a limit
      */
-    private static void fill(ConfigurationSection section, Map<?, ?> map, Set<Object> open) {
+    private static void fill(ConfigurationSection section, Map<?, ?> map, Set<Object> open, Copies copies,
+                             int depth, int pathLength) {
+        if (depth > MAX_ENTRY_DEPTH) {
+            throw new EntryTooLarge(TOO_DEEP, false);
+        }
         open.add(map);
         for (Map.Entry<?, ?> entry : map.entrySet()) {
-            String key = String.valueOf(entry.getKey());
-            if (!storable(key)) {
+            if (!scalar(entry.getKey())) {
+                charge(copies, 1, 0);
                 continue;
             }
-            if (entry.getValue() instanceof Map<?, ?> nested) {
-                if (!open.contains(nested)) {
-                    fill(section.createSection(key), nested, open);
+            String key = String.valueOf(entry.getKey());
+            if (!storable(key) || entry.getValue() instanceof Map<?, ?> held && open.contains(held)) {
+                charge(copies, 1, 0);
+                continue;
+            }
+            int parts = 1;
+            int levels = 0;
+            int path = pathLength;
+            long paths = 0;
+            for (int start = 0; ; ) {
+                int end = key.indexOf('.', start);
+                int stop = end < 0 ? key.length() : end;
+                if (stop > start) {
+                    levels++;
+                    path = (path == 0 ? 0 : path + 1) + stop - start;
+                    paths += path;
                 }
+                if (end < 0) {
+                    break;
+                }
+                parts++;
+                start = end + 1;
+            }
+            charge(copies, parts, paths);
+            if (depth + levels - 1 > MAX_ENTRY_DEPTH) {
+                throw new EntryTooLarge(TOO_DEEP, false);
+            }
+            if (entry.getValue() instanceof Map<?, ?> nested) {
+                fill(section.createSection(key), nested, open, copies, depth + levels, path);
             } else {
                 section.set(key, entry.getValue());
             }

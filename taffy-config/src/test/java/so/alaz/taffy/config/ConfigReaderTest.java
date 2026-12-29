@@ -885,6 +885,435 @@ final class ConfigReaderTest {
         assertThat(warnings).isEmpty();
     }
 
+    /** A group of keys that nests {@code levels} groups, itself the first, the innermost holding {@code type}. */
+    private static Map<String, Object> nested(int levels) {
+        Map<String, Object> innermost = new LinkedHashMap<>();
+        innermost.put("type", "money");
+        Map<String, Object> group = innermost;
+        for (int level = 1; level < levels; level++) {
+            Map<String, Object> outer = new LinkedHashMap<>();
+            outer.put("inner", group);
+            group = outer;
+        }
+        return group;
+    }
+
+    /** A group of {@code count} keys, {@code k0} to {@code k<count - 1>}, each holding its number. */
+    private static Map<String, Object> wide(int count) {
+        Map<String, Object> group = new LinkedHashMap<>();
+        for (int key = 0; key < count; key++) {
+            group.put("k" + key, key);
+        }
+        return group;
+    }
+
+    @Test
+    void sectionsReadsAnEntryThatNestsGroupsAHundredLevelsDeep() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(nested(100)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.text(String.join(".", Collections.nCopies(99, "inner")) + ".type",
+                "")).isEqualTo("money"));
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsSkipsAnEntryThatNestsGroupsMoreThanAHundredLevelsDeep() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(nested(101), Map.of("type", "item")));
+
+        List<ConfigReader> readers = new ConfigReader(config, warnings::add).sections("rewards");
+
+        assertThat(readers).singleElement().satisfies(reader -> assertThat(reader.text("type", "")).isEqualTo("item"));
+        assertThat(warnings).containsExactly(
+            "rewards[0] nests groups of keys more than 100 levels deep, so it is skipped.");
+    }
+
+    @Test
+    void sectionsSkipsAnEntryWhoseAliasesNestGroupsThousandsOfLevelsDeep() throws Exception {
+        StringBuilder text = new StringBuilder("chain:\n  - &l0 {type: money}\n");
+        for (int i = 1; i <= 5_000; i++) {
+            text.append("  - &l").append(i).append(" {inner: *l").append(i - 1).append("}\n");
+        }
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString(text.append("rewards: [ *l5000 ]\n").toString());
+
+        assertThat(new ConfigReader(yaml, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] nests groups of keys more than 100 levels deep, so it is skipped.");
+    }
+
+    @Test
+    void sectionsStopsAtTheEntryThatTakesTheCopiedKeysPastAHundredThousand() {
+        Map<String, Object> group = wide(30_000);
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(group, group, group, group, Map.of("type", "item")));
+        config.set("costs", List.of(Map.of("type", "money")));
+        ConfigReader reader = new ConfigReader(config, warnings::add);
+
+        List<ConfigReader> readers = reader.sections("rewards");
+
+        assertThat(readers).hasSize(3);
+        assertThat(reader.sections("costs")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[3] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.",
+            "costs[0] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsTheListsOneEntryReaderReadsTogether() {
+        Map<String, Object> outer = new LinkedHashMap<>();
+        outer.put("costs", List.of(wide(60_000)));
+        outer.put("bonus", List.of(wide(50_000)));
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(outer));
+
+        ConfigReader entry = new ConfigReader(config, warnings::add).sections("rewards").getFirst();
+
+        assertThat(entry.sections("costs")).hasSize(1);
+        assertThat(entry.sections("bonus")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0].bonus[0] takes the entries read from this configuration past 100000 keys, so it and the"
+                + " entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsRefusesTheHundredThousandAndFirstCopiedKey() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(wide(50_000), wide(50_001)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsTheKeysAChildReaderCopiesForTheWholeConfiguration() {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("costs", List.of(wide(60_000)));
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(entry, entry));
+        config.set("bonus", List.of(wide(50_000)));
+        ConfigReader reader = new ConfigReader(config, warnings::add);
+        List<ConfigReader> rewards = reader.sections("rewards");
+
+        assertThat(rewards.getFirst().sections("costs")).hasSize(1);
+        assertThat(rewards.get(1).sections("costs")).isEmpty();
+        assertThat(reader.sections("bonus")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[1].costs[0] takes the entries read from this configuration past 100000 keys, so it and the"
+                + " entries after it are skipped.",
+            "bonus[0] takes the entries read from this configuration past 100000 keys, so it and the entries after"
+                + " it are skipped.");
+    }
+
+    @Test
+    void sectionsGivesAnEmptyListWithTheWarningAtItsFirstEntryOnceTheKeysHaveRunOut() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(wide(100_001)));
+        config.set("costs", List.of("oops", Map.of(), Map.of("type", "money")));
+        config.set("empty", List.of());
+        ConfigReader reader = new ConfigReader(config, warnings::add);
+
+        assertThat(reader.sections("rewards")).isEmpty();
+        assertThat(reader.sections("costs")).isEmpty();
+        assertThat(reader.sections("empty")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.",
+            "costs[0] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsAKeyWithDotsOnceForEachPart() {
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(wide(99_998), Map.of("a.b", 1)));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(wide(99_998), Map.of("a.b.c", 1)));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).hasSize(2);
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsAKeyWithDotsOneLevelForEachPart() {
+        String hundred = String.join(".", Collections.nCopies(100, "a"));
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(Map.of(hundred, 1), Map.of(hundred + ".a", 1), Map.of("inner",
+            Map.of(String.join(".", Collections.nCopies(99, "a")), 1))));
+
+        List<ConfigReader> readers = new ConfigReader(config, warnings::add).sections("rewards");
+
+        assertThat(readers).hasSize(2);
+        assertThat(readers.getFirst().integer(hundred, 0)).isEqualTo(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] nests groups of keys more than 100 levels deep, so it is skipped.");
+    }
+
+    @Test
+    void sectionsCountsAKeyWithDotsThatHoldsAGroupOneLevelForEachPart() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(Map.of("a.b", nested(98)), Map.of("a.b", nested(99))));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] nests groups of keys more than 100 levels deep, so it is skipped.");
+    }
+
+    @Test
+    void sectionsTakesNoLevelForAnEmptyPartOfAKeyWithDots() {
+        String key = "a" + ".".repeat(150) + "b";
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(Map.of(key, 1)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.integer("a.b", 0)).isEqualTo(1));
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsKeepsTheKeysAnEntrySkippedForItsDepthCounted() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(wide(99_850), nested(101), wide(51)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] nests groups of keys more than 100 levels deep, so it is skipped.",
+            "rewards[2] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsStopsAtTheEntryWhoseGroupPathsPassTheCharacterLimit() {
+        String key = "x".repeat(1000);
+        Map<String, Object> chain = new LinkedHashMap<>();
+        chain.put(key, 1);
+        for (int level = 1; level < 99; level++) {
+            Map<String, Object> outer = new LinkedHashMap<>();
+            outer.put(key, chain);
+            chain = outer;
+        }
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(chain, chain, chain, chain));
+        config.set("costs", List.of(Map.of("type", "money")));
+        ConfigReader reader = new ConfigReader(config, warnings::add);
+
+        assertThat(reader.sections("rewards")).hasSize(3);
+        assertThat(reader.sections("costs")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[3] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.",
+            "costs[0] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    /** Entries whose keys have full paths of 16777216 characters in all, and {@code over} more. */
+    private static List<Object> pathsOfTheLimit(int over) {
+        List<Object> entries = new ArrayList<>(Collections.nCopies(1023, Map.of("k".repeat(16_384), 1)));
+        entries.add(Map.of("a", Map.of("x".repeat(16_381 + over), 1)));
+        return entries;
+    }
+
+    @Test
+    void sectionsReadsKeysWhosePathsHoldExactlyTheCharacterLimit() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", pathsOfTheLimit(0));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1024);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsRefusesTheEntryWhoseKeyPathsPassTheCharacterLimitByOne() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", pathsOfTheLimit(1));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1023);
+        assertThat(warnings).containsExactly(
+            "rewards[1023] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsSkipsAnEmptyGroupMoreThanAHundredLevelsDeep() {
+        Map<String, Object> group = new LinkedHashMap<>();
+        group.put("inner", new LinkedHashMap<>());
+        for (int level = 1; level < 100; level++) {
+            Map<String, Object> outer = new LinkedHashMap<>();
+            outer.put("inner", group);
+            group = outer;
+        }
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(group, Map.of("type", "item")));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[0] nests groups of keys more than 100 levels deep, so it is skipped.");
+    }
+
+    /** A list whose text holds 10 to the power {@code levels} entries, its lists shared at each level. */
+    private static List<Object> sharedLists(int levels) {
+        List<Object> list = Collections.nCopies(10, "x");
+        for (int level = 0; level < levels; level++) {
+            list = Collections.nCopies(10, list);
+        }
+        return list;
+    }
+
+    @Test
+    void sectionsCountsAKeyTooDeepBeforeItSkipsItsEntry() {
+        String deep = String.join(".", Collections.nCopies(101, "a"));
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(wide(99_800), Map.of(deep, 1), wide(100)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] nests groups of keys more than 100 levels deep, so it is skipped.",
+            "rewards[2] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsAKeyWithDotsDeepInsideAGroupFromItsLevel() {
+        String hundred = String.join(".", Collections.nCopies(100, "a"));
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(Map.of("inner", Map.of(hundred, 1))));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] nests groups of keys more than 100 levels deep, so it is skipped.");
+    }
+
+    @Test
+    void sectionsCountsAKeyLeftOutOnce() {
+        Map<String, Object> unstorable = new LinkedHashMap<>();
+        for (int key = 0; key <= 100_000; key++) {
+            unstorable.put("k" + key + ".", key);
+        }
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(unstorable));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsEveryPartOfAKeyWithDotsAsAKeyAndOnlyTheOthersAsALevel() {
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(wide(2), Map.of("a" + ".".repeat(99_997) + "b", 1)));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(wide(2), Map.of("a" + ".".repeat(99_998) + "b", 1)));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).hasSize(2);
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(warnings).containsExactly(
+            "rewards[1] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsThePathOfEachPartOfAKeyWithDots() {
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(Map.of("x".repeat(5_592_405) + "." + "y".repeat(5_592_405), 1)));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(Map.of("x".repeat(5_592_406) + "." + "y".repeat(5_592_406), 1)));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsLeavesOutAKeyThatIsAListWithoutWritingItOut() {
+        Map<Object, Object> entry = new LinkedHashMap<>();
+        entry.put("type", "money");
+        entry.put(sharedLists(9), 1);
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(entry));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.root().getKeys(true)).containsExactly("type"));
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsCountsAKeyLeftOutAsExactlyOne() {
+        Map<String, Object> unstorable = new LinkedHashMap<>();
+        for (int key = 0; key < 100_000; key++) {
+            unstorable.put("k" + key + ".", key);
+        }
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(unstorable));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.root().getKeys(true)).isEmpty());
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsLeavesOutAKeyThatIsAGroupOrAnArray() {
+        Map<Object, Object> entry = new LinkedHashMap<>();
+        entry.put("type", "money");
+        entry.put(Map.of("a", 1), 1);
+        entry.put(new String[] {"a", "b"}, 2);
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(entry));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.root().getKeys(true)).containsExactly("type"));
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsNeitherChecksNorCountsAnEntryThatIsAlreadyASection() {
+        MemoryConfiguration given = new MemoryConfiguration();
+        for (int key = 0; key <= 100_000; key++) {
+            given.set("k" + key, key);
+        }
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(given, wide(100_000)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(2);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsReadsAHundredThousandCopiedKeys() {
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(wide(50_000), wide(50_000)));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).hasSize(2);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsStopsAWideFanOutOfMapAliasesAtTheKeyLimit() throws Exception {
+        StringBuilder text = new StringBuilder("fan:\n  - &m0 {type: money}\n");
+        for (int i = 1; i <= 30; i++) {
+            text.append("  - &m").append(i).append(" {a: *m").append(i - 1).append(", b: *m").append(i - 1)
+                .append("}\n");
+        }
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString(text.append("rewards: [ *m30, {type: item} ]\n").toString());
+
+        assertThat(new ConfigReader(yaml, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the entries read from this configuration past 100000 keys, so it and the entries"
+                + " after it are skipped.");
+    }
+
     @Test
     void describeCutsATextLongerThanAHundredCharacters() throws Exception {
         String hundred = "a".repeat(100);

@@ -15,22 +15,24 @@ import java.util.logging.Logger;
  * this interface.
  *
  * <p>Reads come from the permission plugin's cache: a player whose data is not loaded, usually one who is offline,
- * gives {@code null} or an empty list. Writes load the player's data when it is not cached, then block until the
- * change is saved, so they run off the server thread: a write called on a server thread throws
- * {@link IllegalStateException}. A server thread is one {@link org.bukkit.Server#isPrimaryThread()} is {@code true}
- * on, which is the main thread on Paper and every region thread and the global region thread on Folia. The check
- * comes after the arguments are checked and before the permission plugin is asked, so nothing is loaded or changed,
- * and it is made whether or not the plugin is available. Reads are not checked. A write from {@code onDisable} is
- * refused the same way: {@code Scheduler.async} returns {@code false} there and never runs the task, and
- * {@code Scheduler.asyncOrRun} runs it on the calling server thread, where the write throws, so such a write is made
- * before the plugin disables. A write returns {@code true} only when the data changed and was saved, and
- * {@code false} when nothing changed, the plugin is not available, the permission key was refused as
- * {@link #setPermission} describes, or the write failed. Once a change is saved it is pushed through the permission
- * plugin's messaging service, when one is set up, so the other servers of a network apply it without waiting for
- * their next sync. A push that fails is logged and reported like any other failure and the write still returns
- * {@code true}, since the change is saved; with no messaging service nothing is pushed. A failure inside the
- * permission plugin is logged as a warning and reported, not thrown, except an {@link Error} other than a
- * {@link LinkageError}, which propagates. A {@code null} argument throws {@link NullPointerException}.
+ * gives {@code null} or an empty list. Writes load the player's data when it is not cached, then block until the change
+ * is saved, so they run off the server thread: a write called on a server thread throws {@link IllegalStateException}.
+ * A server thread is one {@link org.bukkit.Server#isPrimaryThread()} is {@code true} on, which is the main thread on
+ * Paper and every region thread and the global region thread on Folia. The check comes after the arguments are checked
+ * and before the permission plugin is asked, so nothing is loaded or changed, and it is made whether or not the plugin
+ * is available. Reads are not checked. A write from {@code onDisable} is refused the same way: {@code Scheduler.async}
+ * returns {@code false} there and never runs the task, and {@code Scheduler.asyncOrRun} runs it on the calling server
+ * thread, where the write throws, so such a write is made before the plugin disables. A group that must end without a
+ * write from {@code onDisable} is given with {@link #addTempGroup}: its membership ends when its duration runs out,
+ * whether the plugin still runs, has stopped or has crashed, so a plugin that keeps the group while it runs renews it
+ * before then. A write returns {@code true} only when the data changed and was saved, and {@code false} when nothing
+ * changed, the plugin is not available, the permission key was refused as {@link #setPermission} describes, or the
+ * write failed. Once a change is saved it is pushed through the permission plugin's messaging service, when one is set
+ * up, so the other servers of a network apply it without waiting for their next sync. A push that fails is logged and
+ * reported like any other failure and the write still returns {@code true}, since the change is saved; with no
+ * messaging service nothing is pushed. A failure inside the permission plugin is logged as a warning and reported, not
+ * thrown, except an {@link Error} other than a {@link LinkageError}, which propagates. A {@code null} argument throws
+ * {@link NullPointerException}.
  */
 public interface PermissionProvider {
 

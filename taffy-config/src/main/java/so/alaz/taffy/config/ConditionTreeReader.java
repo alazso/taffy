@@ -84,6 +84,16 @@ import java.util.Set;
  *       of.};</li>
  *   <li>an entry deeper than {@link ConditionTree#MAX_DEPTH}, the list counting as the first level:
  *       {@code <entry> is nested <depth> levels deep; at most 16 are allowed.}, and its keys are not read;</li>
+ *   <li>an entry that nests groups of keys more than 100 levels deep, as {@link ConfigReader#sections} counts
+ *       the levels: {@code <entry> nests groups of keys more than 100 levels deep.}, and its keys are not read;</li>
+ *   <li>an entry that takes the keys or the characters of their full paths copied for the reader past their limit,
+ *       as {@link ConfigReader#sections} counts them, each entry and each {@code not} once:
+ *       {@code <entry> takes the entries read from this configuration past 100000 keys.} or
+ *       {@code <entry> takes the paths of the keys read from this configuration past 16777216 characters.},
+ *       once, and the rest of the tree is not read. Once either limit is passed, the first entry of a list that
+ *       is not empty gives the same error;</li>
+ *   <li>a {@code not} whose value is a group of keys it sits inside, which only code can build:
+ *       {@code <entry>.not holds a group of keys it sits inside; expected one condition as a group of keys.};</li>
  *   <li>more than {@link ConditionTree#MAX_NODES} nodes:
  *       {@code <path> holds more than 1000 conditions; at most 1000 are allowed.}, once, and the rest of the
  *       tree is not read.</li>
@@ -182,6 +192,7 @@ public final class ConditionTreeReader {
         private int nodes;
         private boolean failed;
         private boolean full;
+        private boolean failedCopy;
 
         Walk(ConfigReader root, String rootPath, Leaves<T> leaves) {
             this.root = root;
@@ -192,13 +203,26 @@ public final class ConditionTreeReader {
         /** The children of the list {@code list} at {@code path} of {@code owner}, whose node is at {@code depth}. */
         List<ConditionTree<T>> list(ConfigReader owner, String path, List<?> list, int depth) {
             List<ConditionTree<T>> children = new ArrayList<>(list.size());
+            String spent = owner.copiesSpent();
+            if (spent != null && !list.isEmpty()) {
+                fail(owner, path + "[0]", spent);
+                full = true;
+                return children;
+            }
             int index = 0;
             for (Object element : list) {
                 if (full) {
                     break;
                 }
                 String entryPath = path + "[" + index++ + "]";
-                ConfigReader entry = owner.group(entryPath, element);
+                ConfigReader entry = group(owner, entryPath, element);
+                if (full) {
+                    break;
+                }
+                if (failedCopy) {
+                    failedCopy = false;
+                    continue;
+                }
                 if (entry == null) {
                     fail(owner, entryPath, "is " + (element == null ? "an empty entry" : ConfigReader.describe(element))
                         + ", which is not a group of keys");
@@ -282,9 +306,16 @@ public final class ConditionTreeReader {
                 case NOT -> {
                     entry.value(NOT);
                     Object value = written instanceof Map<?, ?> map ? map.get(NOT) : entry.root().get(NOT);
-                    ConfigReader child = entry.group(NOT, value);
+                    // The copy of an entry written as a map holds the group as a section, so its keys are not copied
+                    // and counted again; a map inside a given section is copied and counted here.
+                    ConfigReader child = group(entry, NOT, entry.root().get(NOT));
+                    if (full || failedCopy) {
+                        failedCopy = false;
+                        yield null;
+                    }
                     if (child == null) {
-                        fail(entry, NOT, "is " + written(value) + "; expected one condition as a group of keys");
+                        fail(entry, NOT, (value instanceof Map<?, ?> ? "holds a group of keys it sits inside"
+                            : "is " + written(value)) + "; expected one condition as a group of keys");
                         yield null;
                     }
                     ConditionTree<T> negated = entry(entry, NOT, child, Objects.requireNonNull(value), depth + 1);
@@ -342,6 +373,22 @@ public final class ConditionTreeReader {
             return list(entry, key, list, depth);
         }
 
+        /**
+         * The reader of the group {@code value} at {@code path} of {@code owner}, as {@link ConfigReader#group}
+         * gives it. A group too large to copy is reported, sets {@link #failedCopy} and gives {@code null}, and one
+         * that takes the keys or the path characters copied for the reader past their limit also sets {@link #full}.
+         */
+        private @Nullable ConfigReader group(ConfigReader owner, String path, @Nullable Object value) {
+            try {
+                return owner.group(path, value);
+            } catch (ConfigReader.EntryTooLarge tooLarge) {
+                fail(owner, path, tooLarge.getMessage());
+                failedCopy = true;
+                full |= tooLarge.budget;
+                return null;
+            }
+        }
+
         private void fail(ConfigReader owner, String path, String message) {
             failed = true;
             owner.error(path, message, null);
@@ -355,7 +402,7 @@ public final class ConditionTreeReader {
             Set<String> keys = new LinkedHashSet<>();
             if (group instanceof Map<?, ?> map) {
                 for (Object key : map.keySet()) {
-                    keys.add(String.valueOf(key));
+                    keys.add(ConfigReader.keyText(key));
                 }
             }
             return keys;
@@ -386,7 +433,7 @@ public final class ConditionTreeReader {
                 Object value = rest.next();
                 if (value instanceof Map<?, ?> map && seen.add(map)) {
                     for (Map.Entry<?, ?> entry : map.entrySet()) {
-                        String key = String.valueOf(entry.getKey());
+                        String key = ConfigReader.keyText(entry.getKey());
                         if (!readable(key)) {
                             found.add(key);
                         }

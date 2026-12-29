@@ -3,6 +3,35 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.5.8] - Unreleased
+
+### Changed
+- The Javadoc of `PermissionProvider` names `addTempGroup` for a group that must end without a write from
+  `onDisable`, which is refused: its membership ends when its duration runs out, whether the plugin still runs, has
+  stopped or has crashed, so a plugin that keeps the group renews it before then.
+
+### Fixed
+- `ConfigReader.sections` skips an entry that nests groups of keys more than 100 levels deep, a key with dots
+  counting one level for each part that is not empty, with the warning `<path>[<index>] nests groups of keys more
+  than 100 levels deep, so it is skipped.` The entries copied for a reader made by a constructor and every reader
+  under it hold at most 100000 keys in all, and those keys have full paths of at most 16777216 characters in all,
+  since Bukkit keeps the full path in each group and builds it for each key it lists. A key with dots counts once
+  for each part and adds the full path of each part that is not empty, a key left out counts once, and an alias
+  counts each time it repeats. The entry that passes either limit is skipped with the rest of its list and the
+  warning `<path>[<index>] takes the entries read from this configuration past 100000 keys, so it and the entries
+  after it are skipped.` or `<path>[<index>] takes the paths of the keys read from this configuration past 16777216
+  characters, so it and the entries after it are skipped.`, and from then on a list that is not empty gives an empty
+  list with that warning at its first entry. A key that is a list or a group of keys, which YAML writes as a complex
+  key, is left out of the entry as a key Bukkit cannot store is. `ConditionTreeReader.read` reports these as errors,
+  counts the keys of a `not` once, stops the read at the key or path limit while an entry nested too deep is skipped
+  and the read goes on, and reports a `not` whose value is a group of keys it sits inside as `<entry>.not holds a
+  group of keys it sits inside; expected one condition as a group of keys.` A YAML file reaches these limits only
+  through aliases, a key with many dots, long keys nested many levels deep or lists that large. Before, an entry
+  from a configuration loaded another way, such as `YamlConfiguration.loadFromString`, or built in code, that nested
+  maps through aliases thousands of levels deep made `sections` throw a `StackOverflowError`, and one that repeated
+  maps through aliases, held long keys deep down or held a complex key built from aliases took time and memory
+  without limit.
+
 ## [0.5.7] - 2026-12-28
 
 ### Fixed
