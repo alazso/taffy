@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.6.3] - Unreleased
+## [0.6.3] - 2026-12-29
 
 0.5.7 to 0.6.2 were tagged but never published: their changes reach plugins with this release, and a plugin moves
 from 0.5.6 straight to 0.6.3. Their sections below list those changes, and the actions of 0.6.0 and 0.6.1 apply.
