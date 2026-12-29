@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
@@ -27,6 +29,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
@@ -77,7 +80,7 @@ public final class AtomicWriter {
     /** The revision {@link #replace} takes for a file that does not exist. */
     public static final String ABSENT = "absent";
 
-    private static final int MOST_KEPT = 1000;
+    static final int MOST_KEPT = 1000;
     private static final int PATH_ID_LENGTH = 12;
     private static final DateTimeFormatter BACKUP_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
     private static final Pattern BACKUP_SUFFIX = Pattern.compile("(\\d{8}-\\d{6}-\\d{3})(?:-(\\d{1,9}))?\\.bak");
@@ -210,8 +213,22 @@ public final class AtomicWriter {
         return replace(file, text, baseRevision, backups, keep, Clock.systemUTC(), AtomicWriter::moveOver);
     }
 
+    /**
+     * {@link #replace(Path, String, String, Path, int)}, except that a failure to list, read or write a copy in
+     * {@code backups}, or to create that folder, throws a {@link CopyFailure} with that failure as its cause.
+     */
+    static Result replaceMarkingCopies(Path file, String text, String baseRevision, Path backups, int keep)
+        throws IOException {
+        return replace(file, text, baseRevision, backups, keep, Clock.systemUTC(), AtomicWriter::moveOver, true);
+    }
+
     static Result replace(Path file, String text, String baseRevision, Path backups, int keep, Clock clock,
                           Mover mover) throws IOException {
+        return replace(file, text, baseRevision, backups, keep, clock, mover, false);
+    }
+
+    private static Result replace(Path file, String text, String baseRevision, Path backups, int keep, Clock clock,
+                                  Mover mover, boolean marked) throws IOException {
         Objects.requireNonNull(baseRevision, "baseRevision");
         Objects.requireNonNull(backups, "backups");
         if (keep < 1 || keep > MOST_KEPT) {
@@ -227,24 +244,33 @@ public final class AtomicWriter {
             if (!baseRevision.equals(currentRevision)) {
                 return new Conflict(currentRevision);
             }
+            Set<PosixFilePermission> permissions = permissionsOf(target);
             Path backup = null;
             boolean copied = false;
             if (current != null) {
-                List<Copy> copies = copiesOf(target, backups);
-                if (!copies.isEmpty() && Arrays.equals(Files.readAllBytes(copies.getFirst().path()), current)) {
-                    backup = copies.getFirst().path();
-                } else {
-                    backup = newCopy(target, backups, copies, clock);
-                    copied = true;
+                try {
+                    List<Copy> copies = copiesOf(target, backups);
+                    if (!copies.isEmpty() && Arrays.equals(Files.readAllBytes(copies.getFirst().path()), current)) {
+                        backup = copies.getFirst().path();
+                    } else {
+                        backup = newCopy(target, backups, copies, clock);
+                        copied = true;
+                    }
+                } catch (IOException failure) {
+                    throw marked ? new CopyFailure(failure) : failure;
                 }
             }
             try {
                 if (copied) {
-                    Files.createDirectories(backups);
-                    put(backup, current, target, AtomicWriter::moveOver);
+                    try {
+                        Files.createDirectories(backups);
+                        putWith(backup, current, permissions, AtomicWriter::moveOver);
+                    } catch (IOException failure) {
+                        throw marked ? new CopyFailure(failure) : failure;
+                    }
                 }
                 Files.createDirectories(target.getParent());
-                put(target, content, target, mover);
+                putWith(target, content, permissions, mover);
             } catch (IOException | RuntimeException failure) {
                 if (copied) {
                     try {
@@ -268,6 +294,16 @@ public final class AtomicWriter {
             return new Written(revision(content), backup);
         } finally {
             lock.unlock();
+        }
+    }
+
+    /** A failure of the copy step of {@link #replaceMarkingCopies}, with the failure as its cause. */
+    static final class CopyFailure extends IOException {
+
+        private static final long serialVersionUID = 1L;
+
+        CopyFailure(IOException cause) {
+            super(cause.getMessage(), cause);
         }
     }
 
@@ -324,18 +360,31 @@ public final class AtomicWriter {
     }
 
     private static void put(Path target, byte[] content, Path permissionsOf, Mover mover) throws IOException {
+        putWith(target, content, permissionsOf(permissionsOf), mover);
+    }
+
+    /** {@link #put(Path, byte[], Path, Mover)} with the POSIX permissions to give the file, or {@code null}. */
+    private static void putWith(Path target, byte[] content, @Nullable Set<PosixFilePermission> permissions,
+                                Mover mover) throws IOException {
         Path temporary = temporary(target);
         Files.deleteIfExists(temporary);
         try {
             writeForced(temporary, content);
-            if (Files.exists(permissionsOf)
-                && Files.getFileStore(permissionsOf).supportsFileAttributeView(PosixFileAttributeView.class)) {
-                Files.setPosixFilePermissions(temporary, Files.getPosixFilePermissions(permissionsOf));
+            if (permissions != null) {
+                Files.setPosixFilePermissions(temporary, permissions);
             }
             mover.move(temporary, target);
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    /** The POSIX permissions of {@code file}, or {@code null} when it does not exist or its store has none. */
+    private static @Nullable Set<PosixFilePermission> permissionsOf(Path file) throws IOException {
+        if (Files.exists(file) && Files.getFileStore(file).supportsFileAttributeView(PosixFileAttributeView.class)) {
+            return Files.getPosixFilePermissions(file);
+        }
+        return null;
     }
 
     private static void writeForced(Path temporary, byte[] content) throws IOException {
@@ -419,6 +468,9 @@ public final class AtomicWriter {
                     found.add(new Copy(entry, suffix.group(1), attempt));
                 }
             }
+        } catch (DirectoryIteratorException failure) {
+            // A failure while iterating arrives unchecked, with the I/O error as its cause.
+            throw failure.getCause();
         }
         found.sort(Comparator.comparing(Copy::stamp).thenComparingInt(Copy::attempt).reversed());
         return found;

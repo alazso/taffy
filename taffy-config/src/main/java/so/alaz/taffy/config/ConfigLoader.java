@@ -168,7 +168,8 @@ public final class ConfigLoader {
         this.refuseNewer = refuseNewer;
     }
 
-    private static Map<String, Set<String>> copyOf(Map<String, Set<String>> ownerKeyed) {
+    /** Copies {@code ownerKeyed} as the constructor that takes it describes, checking its paths. */
+    static Map<String, Set<String>> copyOf(Map<String, Set<String>> ownerKeyed) {
         Map<String, Set<String>> copy = new HashMap<>();
         ownerKeyed.forEach((section, fixed) -> copy.put(section, Set.copyOf(fixed)));
         for (String section : copy.keySet()) {
@@ -292,7 +293,7 @@ public final class ConfigLoader {
                 throw new ConfigLoadException("the step that upgrades " + FILE_NAME + " from version "
                     + failure.version() + " failed: " + failure.reason(), failure.getCause());
             }
-            List<String> added = addMissing(current, defaults);
+            List<String> added = addMissing(current, defaults, ownerKeyed, VERSION_KEY);
             current.set(VERSION_KEY, shippedVersion);
             Path backup = file.resolveSibling(FILE_NAME + ".v" + currentVersion + ".bak");
             try {
@@ -354,7 +355,15 @@ public final class ConfigLoader {
         return text;
     }
 
-    private List<String> addMissing(YamlConfiguration current, YamlConfiguration defaults) {
+    /**
+     * Adds every key of {@code defaults} that {@code current} lacks, with its comments, as an upgrade of
+     * {@code config.yml} does, leaving the entries of {@code ownerKeyed} sections to the owner.
+     *
+     * @return the paths of the values added, in the order of {@code defaults}, sections and {@code versionKey} left
+     *     out
+     */
+    static List<String> addMissing(YamlConfiguration current, YamlConfiguration defaults,
+                                   Map<String, Set<String>> ownerKeyed, String versionKey) {
         Map<String, Set<String>> kept = new HashMap<>();
         ownerKeyed.forEach((section, fixed) -> {
             if (current.isConfigurationSection(section)
@@ -364,14 +373,14 @@ public final class ConfigLoader {
         });
         List<String> added = new ArrayList<>();
         for (String path : defaults.getKeys(true)) {
-            if (current.contains(path, true) || underScalar(current, path) || ownerLeftOut(kept, path)) {
+            if (current.contains(path, true) || underScalar(current, path) || ownerLeftOut(ownerKeyed, kept, path)) {
                 continue;
             }
             if (defaults.isConfigurationSection(path)) {
                 current.createSection(path);
             } else {
                 current.set(path, defaults.get(path));
-                if (!path.equals(VERSION_KEY)) {
+                if (!path.equals(versionKey)) {
                     added.add(path);
                 }
             }
@@ -391,7 +400,8 @@ public final class ConfigLoader {
         return baseline;
     }
 
-    private boolean ownerLeftOut(Map<String, Set<String>> kept, String path) {
+    private static boolean ownerLeftOut(Map<String, Set<String>> ownerKeyed, Map<String, Set<String>> kept,
+                                        String path) {
         for (Map.Entry<String, Set<String>> section : kept.entrySet()) {
             String prefix = section.getKey() + ".";
             if (path.startsWith(prefix)) {

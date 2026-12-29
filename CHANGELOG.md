@@ -3,6 +3,32 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.6.3] - Unreleased
+
+0.5.7 to 0.6.2 were tagged but never published: their changes reach plugins with this release, and a plugin moves
+from 0.5.6 straight to 0.6.3. Their sections below list those changes, and the actions of 0.6.0 and 0.6.1 apply.
+
+### Added
+- `YamlFolder.shipped(shipped)` and `YamlFolder.shipped(shipped, ownerKeyed)` give a reader of files with a version
+  the shipped copy of each entry, such as `id -> plugin.getResource("crates/" + id + ".yml")`. While a file is
+  upgraded, every key of its shipped copy it lacks is added with its comments, as `ConfigLoader` adds the keys of the
+  shipped `config.yml`, with the same owner-keyed sections, and the log line of the upgrade names the keys added. A
+  file of the current version is not changed. A shipped copy that cannot be read, is not UTF-8 or valid YAML, or
+  holds another version than the current one leaves the upgrade unsaved with a warning, and the entry still loads.
+- `YamlFolder.backups(backups, keep)` keeps the previous file of an upgrade in a backups folder, through
+  `AtomicWriter.replace`, with the newest `keep` copies of each file, in place of the `<file name>.v<N>.bak` copy
+  beside it. A file in a subfolder has its copies in the same subfolder of the backups folder, and no file of the
+  backups folder is read as an entry.
+
+### Fixed
+- `YamlFolder.loadOne` with an id in another letter case than the file's name, on a file system that ignores letter
+  case, renamed the file to that spelling when it upgraded it. The file keeps its name.
+- A `YamlFolder` that reads subfolders no longer enters a Windows junction that leads to another folder, as it does
+  not enter a symbolic link.
+- `AtomicWriter.replace` threw an unchecked `DirectoryIteratorException` when the backups folder failed while it was
+  listed. It throws the `IOException`, and a failure while it lists the copies to delete after the write no longer
+  fails the call.
+
 ## [0.6.2] - 2026-12-29
 
 ### Added

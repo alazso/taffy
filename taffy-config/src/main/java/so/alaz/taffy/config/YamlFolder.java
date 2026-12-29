@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.Relocation;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -21,8 +23,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -47,7 +51,8 @@ import java.util.logging.Logger;
  *
  * <p>A reader built with {@link #YamlFolder(Path)} or {@link #YamlFolder(Path, BiConsumer)} never writes to the
  * folder. Nothing is kept between calls, so one instance may be used from any thread. The reads block the
- * calling thread, and the consumers given to the constructor and to {@link #lenient} are called on it.
+ * calling thread, and the consumers given to the constructor and to {@link #lenient}, and the function given to
+ * {@link #shipped(Function)}, are called on it.
  *
  * <h2>Files with a version</h2>
  *
@@ -56,20 +61,29 @@ import java.util.logging.Logger;
  * a number, or text holding a whole number of at most nine digits, and 0 for a file without a usable one.
  *
  * <ul>
- *   <li>A file of the current version is read as it is and never written.</li>
+ *   <li>A file of the current version is read as it is and never written, also when it lacks a key of its
+ *       shipped copy.</li>
  *   <li>An older file is upgraded before the parser sees it: the steps of the {@link ConfigUpgrade} registered
- *       under its version up to, not including, the current one run on the parsed file, and the version key is
- *       set to the current version, after the keys the file has when it had none. The previous file is then
- *       written, byte for byte, to {@code <file name>.v<N>.bak} beside it (N is the old version, and a copy of
- *       that name is replaced) and the upgraded file is saved, both as {@link AtomicWriter} writes a file. The
- *       save rewrites the file as {@link ConfigLoader} describes for {@code config.yml}. The logger receives
- *       {@code Upgraded <name> from version 1 to 2; the previous file is kept as <file name>.v1.bak.}</li>
+ *       under its version up to, not including, the current one run on the parsed file, the keys of its shipped
+ *       copy it lacks are added when the reader was given {@link #shipped(Function) shipped copies}, and the
+ *       version key is set to the current version, after the keys the file has when it had none. The previous
+ *       file is then written, byte for byte, to {@code <file name>.v<N>.bak} beside it (N is the old version,
+ *       and a copy of that name is replaced), or to the folder given to {@link #backups}, and the upgraded file
+ *       is saved, both as {@link AtomicWriter} writes a file. The save rewrites the file as {@link ConfigLoader}
+ *       describes for {@code config.yml}. The logger receives
+ *       {@code Upgraded <name> from version 1 to 2; the previous file is kept as <file name>.v1.bak.}, with
+ *       {@code and added <keys>} after the versions when keys of the shipped copy were added, as in
+ *       {@code Upgraded gold.yml from version 1 to 2 and added chance, sound; ...}.
+ *       {@link #shipped(Function, Map)} gives the line of an entry with no shipped copy, and {@link #backups} the
+ *       line of a copy kept in a backups folder.</li>
  *   <li>When that save fails, the file stays as it was, byte for byte, the parser still gets the upgraded file,
  *       and the next load tries again. The logger receives a warning that starts with
  *       {@code Could not save the upgraded <name>: } and states the reason. A file is not saved when its text
  *       would not be read back as it is, when it changed on the disk since it was read, when it holds bytes
- *       that are not UTF-8 and was read through {@link #lenient}, or when the version key is a dotted path
- *       beneath a key of the file that holds a value, which stays as the owner wrote it.</li>
+ *       that are not UTF-8 and was read through {@link #lenient}, when the version key is a dotted path
+ *       beneath a key of the file that holds a value, which stays as the owner wrote it, when its shipped copy
+ *       cannot be used, as {@link #shipped(Function, Map)} states, or when its copy cannot be written to the
+ *       folder given to {@link #backups}.</li>
  *   <li>When a step throws, the file is not changed, the parser does not see it and the file adds the line
  *       {@code <name>: the step that upgrades it from version 1 failed: }, then the simple class name of what
  *       the step threw and its message. The logger receives a warning with what the step threw, so its stack
@@ -80,14 +94,16 @@ import java.util.logging.Logger;
  *       </li>
  * </ul>
  *
- * <p>Such a reader writes to the folder only inside {@link #load}, {@link #loadReport}, {@link #reload} and
- * {@link #loadOne}, on the calling thread. Two loads of one folder that overlap both load every entry, and the one
- * that comes second to a file logs that it could not save it.
+ * <p>Such a reader writes to the folder, and to the folder given to {@link #backups}, only inside {@link #load},
+ * {@link #loadReport}, {@link #reload} and {@link #loadOne}, on the calling thread. Two loads of one folder that
+ * overlap both load every entry, and the one that comes second to a file logs that it could not save it.
  */
 public final class YamlFolder {
 
     private static final String SUFFIX = ".yml";
     private static final String LONG_SUFFIX = ".yaml";
+    private static final String RETRIED =
+        ". The upgraded entry is used and the save is tried again the next time the file is loaded.";
 
     /**
      * Turns one file into an entry.
@@ -232,8 +248,21 @@ public final class YamlFolder {
     private final @Nullable Versions versions;
     private final boolean recursive;
 
-    /** How a reader treats the layout version of a file. */
-    private record Versions(Logger logger, String key, int current, ConfigUpgrade upgrades) {
+    /**
+     * How a reader treats the layout version of a file: {@code shipped} gives the shipped copy of an entry, and
+     * {@code backups} is the folder of the copies an upgrade replaces, beside the file when {@code null}.
+     */
+    private record Versions(Logger logger, String key, int current, ConfigUpgrade upgrades,
+                            @Nullable Function<String, @Nullable InputStream> shipped,
+                            Map<String, Set<String>> ownerKeyed, @Nullable Path backups, int keep) {
+
+        Versions withShipped(Function<String, @Nullable InputStream> function, Map<String, Set<String>> owned) {
+            return new Versions(logger, key, current, upgrades, function, owned, backups, keep);
+        }
+
+        Versions withBackups(Path folder, int count) {
+            return new Versions(logger, key, current, upgrades, shipped, ownerKeyed, folder, count);
+        }
     }
 
     /**
@@ -266,8 +295,8 @@ public final class YamlFolder {
      * A reader of files that carry a layout version, which upgrades an older file and does not read a newer
      * one, as the class description states.
      *
-     * @param logger receives one line for each file that was upgraded, for each upgrade that could not be saved
-     *     and for each step that threw, on the thread that loads
+     * @param logger receives one line for each file that was upgraded, for each upgrade that could not be saved,
+     *     a shipped copy that cannot be used among them, and for each step that threw, on the thread that loads
      * @param versionKey the key that holds the version of a file, as a full dotted path, such as
      *     {@code crate-version}
      * @param currentVersion the version of the layout the plugin reads, 1 or more
@@ -277,8 +306,8 @@ public final class YamlFolder {
      *     for the parser, is its path from {@code folder} with {@code /} between the parts, such as
      *     {@code rare/gold.yml}, and its id is that name without the suffix, {@code rare/gold}. The files are
      *     read in the order of those names. A folder whose name starts with a dot is skipped with everything
-     *     in it, a folder reached through a symbolic link is not entered, and a folder whose name ends in
-     *     {@code .yml} is entered like any other. With {@code false} only the files directly inside
+     *     in it, a folder reached through a symbolic link or, on Windows, a junction is not entered, and a folder
+     *     whose name ends in {@code .yml} is entered like any other. With {@code false} only the files directly inside
      *     {@code folder} are read.
      * @throws IllegalArgumentException when {@code versionKey} is blank or {@code currentVersion} is below 1
      * @throws IllegalStateException when {@link Relocation#check()} fails, because the plugin's jar holds Taffy
@@ -312,7 +341,7 @@ public final class YamlFolder {
         if (currentVersion < 1) {
             throw new IllegalArgumentException("the current version is " + currentVersion + "; expected 1 or more");
         }
-        return new Versions(logger, versionKey, currentVersion, upgrades);
+        return new Versions(logger, versionKey, currentVersion, upgrades, null, Map.of(), null, 0);
     }
 
     /**
@@ -325,6 +354,129 @@ public final class YamlFolder {
      */
     public YamlFolder lenient(Consumer<String> warnings) {
         return new YamlFolder(folder, failures, Objects.requireNonNull(warnings, "warnings"), versions, recursive);
+    }
+
+    /**
+     * A copy of this reader that, during an upgrade, adds every key a file lacks from the shipped copy of its
+     * entry, as {@link ConfigLoader} adds the keys of the shipped {@code config.yml}, with no owner-keyed section.
+     * It is {@link #shipped(Function, Map)} with an empty map.
+     *
+     * @throws IllegalStateException when this reader does not read files with a version, since such a reader
+     *     never writes
+     * @since 0.6.3
+     */
+    public YamlFolder shipped(Function<String, @Nullable InputStream> shipped) {
+        return shipped(shipped, Map.of());
+    }
+
+    /**
+     * A copy of this reader that, during an upgrade, adds every key a file lacks from the shipped copy of its
+     * entry, as {@link ConfigLoader} adds the keys of the shipped {@code config.yml}. This reader is not changed,
+     * and a later call replaces the shipped copies and owner-keyed sections an earlier one named.
+     *
+     * <p>Keys are added only while a file is upgraded, after the steps run and before the version key is set:
+     * <ul>
+     *   <li>Each key of the shipped copy the file does not have is added with its comments, after the keys the
+     *       file has in that section. A key is not added beneath a path where the file holds a plain value, and
+     *       YAML drops a key whose value is empty or null while it parses the file, so such a key counts as
+     *       missing.</li>
+     *   <li>When a section of {@code ownerKeyed} holds at least one key in the file, a shipped entry of it that
+     *       the file does not have is not added, as for the owner-keyed sections of {@link ConfigLoader}.</li>
+     *   <li>A file of the current version is not changed, also when it lacks a shipped key, so the plugin raises
+     *       the current version, with no step when no key moves, whenever its shipped copies gain a key. A file
+     *       already at the current version when the plugin starts naming shipped copies gets their keys at the
+     *       next raise. A shipped entry with no file in the folder is not written.</li>
+     *   <li>The shipped copy holds the version key with the current version, as a shipped {@code config.yml}
+     *       holds {@code config-version}, so a copy of an older layout never writes old keys. A copy that holds
+     *       another version or none is not used.</li>
+     * </ul>
+     *
+     * <p>A shipped copy that cannot be used leaves the upgrade unsaved, as a failed save does: the file stays as it
+     * was, the parser gets the upgraded file with no key added, and the next load tries again. The
+     * reason of the warning is one of these, with the warning also carrying what the function or the stream threw:
+     * <ul>
+     *   <li>{@code the shipped copy of gold.yml cannot be read: IllegalStateException zip file closed}, when
+     *       {@code shipped} or the stream throws a {@link RuntimeException} (its simple class name and its
+     *       message), or {@code the shipped copy of gold.yml cannot be read: } and the simple class name of an
+     *       {@link IOException}, then a space and its reason when it states one</li>
+     *   <li>{@code the shipped copy of gold.yml is larger than 16 MiB}</li>
+     *   <li>{@code the shipped copy of gold.yml is not saved as UTF-8: the first byte that is not UTF-8 is on
+     *       line 3}</li>
+     *   <li>{@code the shipped copy of gold.yml is not valid YAML: } and the reason, as {@link StrictYaml#parse}
+     *       states it</li>
+     *   <li>{@code the shipped copy of gold.yml has crate-version 1, not the current version 2}, or
+     *       {@code the shipped copy of gold.yml has no crate-version} when the key holds no usable version</li>
+     * </ul>
+     *
+     * <p>When {@code shipped} gives {@code null}, the upgrade is saved with no key added and the logger receives
+     * {@code Upgraded gold.yml from version 1 to 2; it has no shipped copy, so no key was added; } and where the
+     * previous file is kept.
+     *
+     * @param shipped opens the shipped copy of the entry whose id it is given, such as
+     *     {@code id -> plugin.getResource("crates/" + id + ".yml")}, or gives {@code null} for an entry that has
+     *     none, such as one the owner created. The id is the one {@link #load} gives the file, in the letter case
+     *     of its name on the disk. It is called on the loading thread, only for a file that is upgraded and whose
+     *     steps ran, and two loads that overlap call it at once, so it opens a new stream on every call. The
+     *     stream is read as UTF-8 and closed by the reader.
+     * @param ownerKeyed the sections whose entries the owner names, each as a full dotted path, with the keys
+     *     under it that are not entries, as the constructor
+     *     {@link ConfigLoader#ConfigLoader(Path, java.util.function.Supplier, Logger, Map)} takes them. The map
+     *     and its sets are copied.
+     * @throws IllegalArgumentException when a path of {@code ownerKeyed} is blank, or when one of its sections
+     *     lies inside another
+     * @throws IllegalStateException when this reader does not read files with a version, since such a reader
+     *     never writes
+     * @since 0.6.3
+     */
+    public YamlFolder shipped(Function<String, @Nullable InputStream> shipped, Map<String, Set<String>> ownerKeyed) {
+        Objects.requireNonNull(shipped, "shipped");
+        Map<String, Set<String>> owned = ConfigLoader.copyOf(Objects.requireNonNull(ownerKeyed, "ownerKeyed"));
+        if (versions == null) {
+            throw new IllegalStateException("shipped copies need a reader of files with a version");
+        }
+        return new YamlFolder(folder, failures, lenientWarnings, versions.withShipped(shipped, owned), recursive);
+    }
+
+    /**
+     * A copy of this reader that keeps the previous file of an upgrade in {@code backups}, in place of the
+     * {@code <file name>.v<N>.bak} copy beside the file. This reader is not changed, and a later call replaces the
+     * folder and the count an earlier one gave.
+     *
+     * <p>The save goes through {@link AtomicWriter#replace}, which names the copy
+     * {@code <file name>.<path id>.<time>.bak}, keeps the newest {@code keep} copies of the file and deletes the
+     * older ones. A file in a subfolder of a reader that reads subfolders has its copies in the same subfolder of
+     * {@code backups}, such as {@code backups/crates/rare} for {@code rare/gold.yml}. The logger receives
+     * {@code Upgraded gold.yml from version 1 to 2; the previous file is kept as <copy> in backups/crates.}, with
+     * the folder named from the parent of the folder this reader reads, or by its full path when it lies elsewhere.
+     *
+     * <ul>
+     *   <li>{@code backups} is created when the first copy is written, and this call does no I/O.</li>
+     *   <li>No file of {@code backups} is read as an entry, also when it lies inside the folder this reader
+     *       reads.</li>
+     *   <li>When the copy cannot be written, or {@code backups} or a folder above it cannot be created or listed,
+     *       the upgrade is not saved, the copy taken in that call is removed, and the reason of the warning is
+     *       {@code cannot copy it to backups/crates: }, the simple class name of the failure, then a space and its
+     *       reason when it states one.</li>
+     *   <li>{@code keep} counts every copy of the file in that folder, the copies other calls of
+     *       {@link AtomicWriter#replace} wrote there included.</li>
+     * </ul>
+     *
+     * @param backups the folder that receives the copies, such as {@code getDataPath().resolve("backups/crates")}
+     * @param keep the number of copies kept for each file, 1 to 1000
+     * @throws IllegalArgumentException when {@code keep} is below 1 or above 1000
+     * @throws IllegalStateException when this reader does not read files with a version, since such a reader
+     *     never writes
+     * @since 0.6.3
+     */
+    public YamlFolder backups(Path backups, int keep) {
+        Objects.requireNonNull(backups, "backups");
+        if (keep < 1 || keep > AtomicWriter.MOST_KEPT) {
+            throw new IllegalArgumentException("keep is " + keep + "; expected 1 to " + AtomicWriter.MOST_KEPT);
+        }
+        if (versions == null) {
+            throw new IllegalStateException("backups need a reader of files with a version");
+        }
+        return new YamlFolder(folder, failures, lenientWarnings, versions.withBackups(backups, keep), recursive);
     }
 
     /**
@@ -457,7 +609,7 @@ public final class YamlFolder {
             }
             String id = name.substring(0, name.length() - SUFFIX.length());
             boolean loadedBefore = entries.containsKey(id);
-            read(listed.file(), name, id, parser, entries, errors, problems);
+            read(listed.file(), name, name, id, parser, entries, errors, problems);
             if (places != null) {
                 places.putIfAbsent(id, index);
                 if (!loadedBefore && entries.containsKey(id)) {
@@ -477,20 +629,23 @@ public final class YamlFolder {
      * differs from the id {@link #load} gives the same file.
      *
      * <p>A reader that reads subfolders takes the id {@link #load} gives a file there, such as {@code rare/gold}.
-     * A reader of files with a version upgrades the file as {@link #load} does.
+     * A reader of files with a version upgrades the file as {@link #load} does. The upgraded file keeps the name
+     * it has on the disk, the function given to {@link #shipped(Function)} gets the id {@link #load} gives that
+     * file, and its copies are those {@link #load} takes of it.
      *
      * @return the entry or the error line, or {@code null} when {@code id} is empty or starts with a dot, when
      *     it is not a plain file name (it names another folder, or holds a character the file system does not
      *     allow), or when the folder holds no regular file by that name. For a reader that reads subfolders,
      *     {@code null} also when a part of {@code id} between two {@code /} is empty, starts with a dot or is
-     *     not a plain name.
+     *     not a plain name, or names the folder given to {@link #backups}.
      */
     public <T> @Nullable Loaded<T> loadOne(String id, Parser<T> parser) {
         String name = id + SUFFIX;
+        Path backups = backupsFolder();
         Path file = folder;
         for (String part : recursive ? name.split("/", -1) : new String[] {name}) {
             if (part.isEmpty() || part.startsWith(".")
-                || (file != folder && !Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS))) {
+                || (file != folder && (!plainFolder(file) || isBackups(file, backups)))) {
                 return null;
             }
             try {
@@ -505,10 +660,96 @@ public final class YamlFolder {
         if (id.isEmpty() || !Files.isRegularFile(file)) {
             return null;
         }
+        Path onDisk = folder;
+        List<String> spelled = new ArrayList<>();
+        for (String part : recursive ? name.split("/", -1) : new String[] {name}) {
+            String onDiskPart = spelling(onDisk, part);
+            spelled.add(onDiskPart);
+            onDisk = onDisk.resolve(onDiskPart);
+        }
+        String diskName = String.join("/", spelled);
         Map<String, T> entries = new LinkedHashMap<>();
         List<String> errors = new ArrayList<>();
-        read(file, name, id, reporting(parser), entries, errors, new ArrayList<>());
+        read(onDisk, name, diskName, id, reporting(parser), entries, errors, new ArrayList<>());
         return new Loaded<>(entries, errors);
+    }
+
+    /**
+     * The name of the entry {@code part} finds in {@code parent}, spelled as on the disk, so that a file system
+     * that ignores letter case does not rename a file written through another spelling: the name the platform
+     * gives the real path when it differs, else the name in a listing of {@code parent} that is {@code part}, or
+     * that differs from it in letter case alone and is the same file, else {@code part}. A symbolic link stays a
+     * link.
+     */
+    private static String spelling(Path parent, String part) {
+        Path candidate = parent.resolve(part);
+        try {
+            String real = String.valueOf(candidate.toRealPath(LinkOption.NOFOLLOW_LINKS).getFileName());
+            if (!real.equals(part)) {
+                return real;
+            }
+        } catch (IOException | RuntimeException unresolved) {
+            // A real path needs every folder above to be listed; a listing of parent alone can still name the entry.
+        }
+        String match = part;
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(parent)) {
+            for (Path entry : entries) {
+                String listed = name(entry);
+                if (listed.equals(part)) {
+                    return part;
+                }
+                if (match.equals(part) && listed.equalsIgnoreCase(part) && Files.isSameFile(entry, candidate)) {
+                    match = listed;
+                }
+            }
+        } catch (IOException | DirectoryIteratorException unlisted) {
+            return part;
+        }
+        return match;
+    }
+
+    /**
+     * Whether {@code path} is a folder itself, and not a symbolic link or a Windows junction to another folder. A
+     * Windows folder with another kind of reparse point, such as one a file sync service keeps, is a folder
+     * itself when its real path is its own.
+     */
+    private static boolean plainFolder(Path path) {
+        try {
+            BasicFileAttributes attributes =
+                Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isDirectory()) {
+                return false;
+            }
+            if (!attributes.isOther()) {
+                return true;
+            }
+            Path parent = path.toAbsolutePath().getParent();
+            return parent != null && path.getFileName() != null
+                && path.toRealPath().equals(parent.toRealPath().resolve(path.getFileName().toString()));
+        } catch (IOException unreadable) {
+            return false;
+        }
+    }
+
+    /** The folder given to {@link #backups}, absolute and without {@code .} and {@code ..} parts, or null. */
+    private @Nullable Path backupsFolder() {
+        return versions == null || versions.backups() == null
+            ? null : versions.backups().toAbsolutePath().normalize();
+    }
+
+    /** Whether {@code folder} is {@code backups}, by its path or, through another spelling, as the same file. */
+    private static boolean isBackups(Path folder, @Nullable Path backups) {
+        if (backups == null) {
+            return false;
+        }
+        if (folder.toAbsolutePath().normalize().equals(backups)) {
+            return true;
+        }
+        try {
+            return Files.isSameFile(folder, backups);
+        } catch (IOException unreadable) {
+            return false;
+        }
     }
 
     private static <T> ReportingParser<T> reporting(Parser<T> parser) {
@@ -529,14 +770,17 @@ public final class YamlFolder {
 
     private void list(Path directory, String prefix, List<Listed> files) throws ConfigLoadException {
         List<Path> subfolders = new ArrayList<>();
+        Path backups = backupsFolder();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
             for (Path file : entries) {
                 String name = name(file);
                 if (name.startsWith(".")) {
                     continue;
                 }
-                if (recursive && Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) {
-                    subfolders.add(file);
+                if (recursive && plainFolder(file)) {
+                    if (!isBackups(file, backups)) {
+                        subfolders.add(file);
+                    }
                 } else if (hasSuffix(name, SUFFIX) || (hasSuffix(name, LONG_SUFFIX) && Files.isRegularFile(file))) {
                     files.add(new Listed(file, prefix + name));
                 }
@@ -557,8 +801,12 @@ public final class YamlFolder {
         return name.length() > suffix.length() && name.toLowerCase(Locale.ROOT).endsWith(suffix);
     }
 
-    private <T> void read(Path file, String name, String id, ReportingParser<T> parser, Map<String, T> entries,
-                          List<String> errors, List<ConfigProblem> problems) {
+    /**
+     * Reads one file. {@code diskName} is {@code name} spelled as the file is named on the disk, from which the
+     * shipped copy and the subfolder of the copies are found.
+     */
+    private <T> void read(Path file, String name, String diskName, String id, ReportingParser<T> parser,
+                          Map<String, T> entries, List<String> errors, List<ConfigProblem> problems) {
         try {
             YamlConfiguration yaml;
             try {
@@ -566,7 +814,7 @@ public final class YamlFolder {
                 yaml = lenientWarnings == null
                     ? StrictYaml.parse(StrictYaml.decode(content, name), name)
                     : StrictYaml.parseLenient(content, name, lenientWarnings);
-                if (versions != null && !upgraded(file, name, content, yaml, versions, errors, problems)) {
+                if (versions != null && !upgraded(file, name, diskName, content, yaml, versions, errors, problems)) {
                     return;
                 }
             } catch (ConfigLoadException unreadable) {
@@ -593,8 +841,8 @@ public final class YamlFolder {
      *
      * @return whether the parser gets {@code yaml}
      */
-    private boolean upgraded(Path file, String name, byte[] content, YamlConfiguration yaml, Versions versions,
-                             List<String> errors, List<ConfigProblem> problems) {
+    private boolean upgraded(Path file, String name, String diskName, byte[] content, YamlConfiguration yaml,
+                             Versions versions, List<String> errors, List<ConfigProblem> problems) {
         int version = ConfigLoader.version(yaml.get(versions.key()), 0);
         if (version > versions.current()) {
             fail(name, name + ": " + versions.key() + " is " + version + ", newer than the version "
@@ -613,31 +861,133 @@ public final class YamlFolder {
                 + failure.version() + " failed, so the file is not read.", failure.getCause());
             return false;
         }
-        Path backup = file.resolveSibling(file.getFileName() + ".v" + version + ".bak");
+        String additions = "";
+        ConfigLoadException unusable = null;
+        if (versions.shipped() != null) {
+            try {
+                YamlConfiguration copy = shippedCopy(name, diskName, versions);
+                if (copy == null) {
+                    additions = "; it has no shipped copy, so no key was added";
+                } else {
+                    List<String> added = ConfigLoader.addMissing(yaml, copy, versions.ownerKeyed(), versions.key());
+                    additions = added.isEmpty() ? "" : " and added " + String.join(", ", added);
+                }
+            } catch (ConfigLoadException failure) {
+                unusable = failure;
+            }
+        }
         try {
             if (ConfigLoader.underScalar(yaml, versions.key())) {
                 throw new ConfigLoadException(versions.key() + " lies beneath a key that holds a value, so the"
                     + " version cannot be written");
             }
             yaml.set(versions.key(), versions.current());
+            if (unusable != null) {
+                versions.logger().log(Level.WARNING, "Could not save the upgraded " + name + ": "
+                    + unusable.getMessage() + RETRIED, unusable.getCause());
+                return true;
+            }
             if (StrictYaml.malformedLine(content) != 0) {
                 throw new ConfigLoadException("it is not saved as UTF-8");
             }
-            byte[] text = ConfigLoader.upgradedText(yaml, name).getBytes(StandardCharsets.UTF_8);
-            try {
-                if (!AtomicWriter.replaceKeeping(file, content, backup, text)) {
-                    throw new ConfigLoadException("the file changed while it was read");
-                }
-            } catch (IOException failure) {
-                throw new ConfigLoadException("cannot write it: " + StrictYaml.describe(failure), failure);
-            }
+            String text = ConfigLoader.upgradedText(yaml, name);
+            String kept = versions.backups() == null
+                ? keptBeside(file, content, text, version)
+                : keptInBackups(file, diskName, content, text, versions);
             versions.logger().info("Upgraded " + name + " from version " + version + " to " + versions.current()
-                + "; the previous file is kept as " + backup.getFileName() + ".");
+                + additions + "; the previous file is kept as " + kept + ".");
         } catch (ConfigLoadException failure) {
-            versions.logger().warning("Could not save the upgraded " + name + ": " + failure.getMessage()
-                + ". The upgraded entry is used and the save is tried again the next time the file is loaded.");
+            versions.logger().warning("Could not save the upgraded " + name + ": " + failure.getMessage() + RETRIED);
         }
         return true;
+    }
+
+    /**
+     * The shipped copy of the file {@code diskName} names, or {@code null} when it has none.
+     *
+     * @throws ConfigLoadException when the copy cannot be used, with the reason {@link #shipped(Function, Map)}
+     *     gives; its cause is what the function or the stream threw
+     */
+    private static @Nullable YamlConfiguration shippedCopy(String name, String diskName, Versions versions)
+        throws ConfigLoadException {
+        String source = "the shipped copy of " + name;
+        byte[] content;
+        try (InputStream in = Objects.requireNonNull(versions.shipped())
+            .apply(diskName.substring(0, diskName.length() - SUFFIX.length()))) {
+            if (in == null) {
+                return null;
+            }
+            content = in.readNBytes(StrictYaml.MAX_FILE_BYTES + 1);
+        } catch (IOException | RuntimeException failure) {
+            throw new ConfigLoadException(source + " cannot be read: " + StrictYaml.describe(failure), failure);
+        }
+        if (content.length > StrictYaml.MAX_FILE_BYTES) {
+            throw new ConfigLoadException(source + " is larger than 16 MiB");
+        }
+        YamlConfiguration copy;
+        try {
+            copy = StrictYaml.parse(StrictYaml.decode(content, source), source);
+        } catch (ConfigLoadException unreadable) {
+            throw new ConfigLoadException(unreadable.getMessage());
+        }
+        int shippedVersion = ConfigLoader.version(copy.get(versions.key()), Integer.MIN_VALUE);
+        if (shippedVersion == Integer.MIN_VALUE) {
+            throw new ConfigLoadException(source + " has no " + versions.key());
+        }
+        if (shippedVersion != versions.current()) {
+            throw new ConfigLoadException(source + " has " + versions.key() + " " + shippedVersion
+                + ", not the current version " + versions.current());
+        }
+        return copy;
+    }
+
+    /** Saves {@code text} over {@code file} beside a {@code .v<version>.bak} copy, and gives the copy's name. */
+    private static String keptBeside(Path file, byte[] content, String text, int version)
+        throws ConfigLoadException {
+        Path backup = file.resolveSibling(file.getFileName() + ".v" + version + ".bak");
+        try {
+            if (!AtomicWriter.replaceKeeping(file, content, backup, text.getBytes(StandardCharsets.UTF_8))) {
+                throw new ConfigLoadException("the file changed while it was read");
+            }
+        } catch (IOException failure) {
+            throw new ConfigLoadException("cannot write it: " + StrictYaml.describe(failure), failure);
+        }
+        return String.valueOf(backup.getFileName());
+    }
+
+    /** Saves {@code text} over {@code file} with a copy in the backups folder, and names the copy and its folder. */
+    private String keptInBackups(Path file, String diskName, byte[] content, String text, Versions versions)
+        throws ConfigLoadException {
+        Path backups = Objects.requireNonNull(versions.backups()).toAbsolutePath().normalize();
+        int slash = diskName.lastIndexOf('/');
+        Path target = slash < 0 ? backups : backups.resolve(diskName.substring(0, slash)).normalize();
+        String shown = shown(target);
+        AtomicWriter.Result result;
+        try {
+            result = AtomicWriter.replaceMarkingCopies(file, text, AtomicWriter.revision(content), target,
+                versions.keep());
+        } catch (AtomicWriter.CopyFailure failure) {
+            throw new ConfigLoadException("cannot copy it to " + shown + ": "
+                + StrictYaml.describe(failure.getCause()), failure.getCause());
+        } catch (IOException failure) {
+            throw new ConfigLoadException("cannot write it: " + StrictYaml.describe(failure), failure);
+        }
+        if (!(result instanceof AtomicWriter.Written written) || written.backup() == null) {
+            throw new ConfigLoadException("the file changed while it was read");
+        }
+        return written.backup().getFileName() + " in " + shown;
+    }
+
+    /**
+     * {@code target} named from the parent of the folder this reader reads, with {@code /} between the parts, or
+     * by its full path when it lies elsewhere.
+     */
+    private String shown(Path target) {
+        Path parent = folder.toAbsolutePath().normalize().getParent();
+        if (parent != null && target.startsWith(parent) && !target.equals(parent)) {
+            return parent.relativize(target).toString().replace(target.getFileSystem().getSeparator(), "/");
+        }
+        return target.toString();
     }
 
     private static void fail(String name, String line, @Nullable String fix, List<String> errors,

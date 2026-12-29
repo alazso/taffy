@@ -2,9 +2,12 @@ package so.alaz.taffy.config;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import so.alaz.taffy.test.FakeFolders;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
@@ -17,6 +20,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -315,6 +319,76 @@ final class AtomicWriterTest {
             .isInstanceOf(IllegalArgumentException.class);
 
         assertThat(Files.readString(file)).isEqualTo("old: 1\n");
+    }
+
+    @Test
+    void aListingOfTheBackupsFolderThatFailsThrowsItsIOExceptionAndLeavesTheFile() throws Exception {
+        Path file = Files.writeString(folder.resolve("shop.yml"), "old: 1\n");
+        IOException failure = new IOException("device error");
+        Path backups = FakeFolders.unlistable(listing(List.of(), failure, 0));
+
+        assertThatThrownBy(() -> AtomicWriter.replace(file, "new: 2\n", revisionOf(file), backups, 5))
+            .isSameAs(failure);
+        assertThatThrownBy(() -> AtomicWriter.replaceMarkingCopies(file, "new: 2\n", revisionOf(file), backups, 5))
+            .isInstanceOf(AtomicWriter.CopyFailure.class).cause().isSameAs(failure);
+        assertThat(Files.readString(file)).isEqualTo("old: 1\n");
+    }
+
+    @Test
+    void aListingThatFailsAfterTheWriteDoesNotFailTheCall() throws Exception {
+        Path file = Files.writeString(folder.resolve("shop.yml"), "old: 1\n");
+        Path newest = Files.writeString(Files.createDirectories(folder.resolve("copies"))
+            .resolve("shop.yml." + pathId(file) + ".20200101-000000-000.bak"), "old: 1\n");
+        Path backups = FakeFolders.unlistable(listing(List.of(newest), new IOException("device error"), 1));
+
+        AtomicWriter.Result result = AtomicWriter.replace(file, "new: 2\n", revisionOf(file), backups, 5);
+
+        assertThat(result).isEqualTo(new AtomicWriter.Written(AtomicWriter.revision("new: 2\n".getBytes(
+            StandardCharsets.UTF_8)), newest));
+        assertThat(Files.readString(file)).isEqualTo("new: 2\n");
+    }
+
+    @Test
+    void aFailureOfTheCopyStepIsMarkedOnlyWhenAskedFor() throws Exception {
+        Path file = Files.writeString(folder.resolve("shop.yml"), "old: 1\n");
+        Path blocked = Files.writeString(folder.resolve("blocked"), "not a folder");
+
+        assertThatThrownBy(() -> AtomicWriter.replace(file, "new: 2\n", revisionOf(file), blocked, 5))
+            .isInstanceOf(IOException.class).isNotInstanceOf(AtomicWriter.CopyFailure.class);
+        assertThatThrownBy(() -> AtomicWriter.replaceMarkingCopies(file, "new: 2\n", revisionOf(file), blocked, 5))
+            .isInstanceOf(AtomicWriter.CopyFailure.class).cause().isInstanceOf(IOException.class);
+        assertThat(Files.readString(file)).isEqualTo("old: 1\n");
+    }
+
+    /**
+     * A directory stream that gives {@code files} the first {@code working} times it is listed, and fails with
+     * {@code failure} while it is iterated after that.
+     */
+    private static DirectoryStream<Path> listing(List<Path> files, IOException failure, int working) {
+        int[] listed = {0};
+        return new DirectoryStream<>() {
+            @Override
+            public Iterator<Path> iterator() {
+                if (listed[0]++ < working) {
+                    return files.iterator();
+                }
+                return new Iterator<>() {
+                    @Override
+                    public boolean hasNext() {
+                        throw new DirectoryIteratorException(failure);
+                    }
+
+                    @Override
+                    public Path next() {
+                        throw new DirectoryIteratorException(failure);
+                    }
+                };
+            }
+
+            @Override
+            public void close() {
+            }
+        };
     }
 
     private static void move(Path temporary, Path target) throws IOException {
