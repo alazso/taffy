@@ -40,14 +40,15 @@ public interface Menu<S> {
 
     /**
      * Gives the title of the inventory. By default it is the layout's own title, or the lang key
-     * {@code gui.<id>.title}. The title is read once, when the menu opens; a redraw keeps it, so a new title takes a
-     * new open, such as {@link Menus#openLater(Player, Route)} with {@link MenuSession#route()}.
+     * {@code gui.<id>.title}, rendered for the viewer through the form of {@link MenuText#title} that takes the
+     * viewer. The title is read once, when the menu opens; a redraw keeps it, so a new title takes a new open, such
+     * as {@link Menus#openLater(Player, Route)} with {@link MenuSession#route()}.
      *
      * @param frame the render the title is for
      * @return the title
      */
     default Component title(Frame<S> frame) {
-        return frame.text().title(frame.locale(), frame.layout(), "gui." + kind().id() + ".title");
+        return frame.text().title(frame.viewer(), frame.locale(), frame.layout(), "gui." + kind().id() + ".title");
     }
 
     /**

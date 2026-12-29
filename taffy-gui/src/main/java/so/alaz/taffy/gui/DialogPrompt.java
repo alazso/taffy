@@ -86,6 +86,19 @@ final class DialogPrompt {
      */
     boolean open(Player player, long token, Component title, @Nullable Component note, String initial,
                  Consumer<String> submit, Runnable cancel) {
+        return open(player, token, title, note, initial, submit, cancel, true);
+    }
+
+    /**
+     * Shows a dialog for {@code token} as {@link #open(Player, long, Component, Component, String, Consumer,
+     * Runnable)} does, with the text field only when {@code field} is set; without it the dialog is a confirmation
+     * with a yes and a no button, and yes gives {@code submit} the empty text.
+     *
+     * @param field whether the dialog has the text field
+     * @return {@code false} when the server's Dialog API failed to link, which is logged the first time
+     */
+    boolean open(Player player, long token, Component title, @Nullable Component note, String initial,
+                 Consumer<String> submit, Runnable cancel, boolean field) {
         UUID id = player.getUniqueId();
         Open entry = new Open(player, token, shows.incrementAndGet());
         open.put(id, entry);
@@ -98,7 +111,7 @@ final class DialogPrompt {
                 if (open.remove(id, entry)) {
                     cancel.run();
                 }
-            }));
+            }, field));
             return true;
         } catch (LinkageError changed) {
             open.remove(id, entry);

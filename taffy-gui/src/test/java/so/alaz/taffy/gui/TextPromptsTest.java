@@ -540,12 +540,21 @@ final class TextPromptsTest {
         PromptRequest menu = new PromptRequest(Component.text("Price?"), "10", new Route("main", 0, null),
             answer -> new Answer.Retry(TOO_SHORT), ends::add);
 
-        assertThat(new Ask(null, text).origin()).isNull();
-        assertThat(new Ask(menu, null).origin()).isSameAs(menu.origin());
-        assertThat(new Ask(menu, null).initial()).isEqualTo("10");
-        assertThat(new Ask(null, text).initial()).isEqualTo("crate");
-        assertThat(new Ask(null, text).ended()).isSameAs(text.ended());
-        assertThatIllegalArgumentException().isThrownBy(() -> new Ask(menu, text));
-        assertThatIllegalArgumentException().isThrownBy(() -> new Ask(null, null));
+        ConfirmRequest confirm = new ConfirmRequest(Component.text("Sell?"), () -> {
+        }, ends::add);
+
+        assertThat(Ask.of(text).origin()).isNull();
+        assertThat(Ask.of(menu).origin()).isSameAs(menu.origin());
+        assertThat(Ask.of(menu).initial()).isEqualTo("10");
+        assertThat(Ask.of(text).initial()).isEqualTo("crate");
+        assertThat(Ask.of(text).ended()).isSameAs(text.ended());
+        assertThat(Ask.of(confirm).origin()).isNull();
+        assertThat(Ask.of(confirm).initial()).isEmpty();
+        assertThat(Ask.of(confirm).question()).isSameAs(confirm.question());
+        assertThat(Ask.of(confirm).ended()).isSameAs(confirm.ended());
+        assertThatIllegalArgumentException().isThrownBy(() -> new Ask(menu, text, null));
+        assertThatIllegalArgumentException().isThrownBy(() -> new Ask(null, text, confirm));
+        assertThatIllegalArgumentException().isThrownBy(() -> new Ask(menu, null, confirm));
+        assertThatIllegalArgumentException().isThrownBy(() -> new Ask(null, null, null));
     }
 }

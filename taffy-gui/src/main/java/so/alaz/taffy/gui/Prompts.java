@@ -8,6 +8,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.InventoryView;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.EntityThread;
 import so.alaz.taffy.platform.EntityUnavailableException;
@@ -37,16 +38,15 @@ import java.util.logging.Logger;
  * Asks a player for one line of text in place of a menu, and opens a menu with the answer.
  *
  * <p>A player types the answer into chat, or, for {@link PromptMode#ANVIL}, into the name field of an anvil the
- * prompts build, or, for {@link PromptMode#DIALOG}, into the text field of a dialog. Bedrock players always type
- * into chat. Each ask has a token; the chat line, the anvil's submit, the dialog's buttons, the cancel link and the
- * timer each take the pending ask by its token in one atomic step, so only one of them acts on it. Typing the cancel
- * word cancels. An answer is
- * stripped of surrounding whitespace and cut to {@link #MAX_LENGTH} characters. A refused answer keeps the ask waiting
- * until its first deadline, {@link #TIMEOUT} after it was asked. Submit, cancel and timeout open a menu again unless
- * the player is dead or offline, has another plugin's inventory open, or the plugin is stopping; an ask ended by
- * another menu, another plugin's inventory, a newer ask or a quit opens nothing. An ask that ends with no menu opened
- * for it calls {@link PromptRequest#abandoned()} once with a {@link PromptEnd}, also when the menu it was to open
- * did not open because the server refused its inventory or opening it failed.
+ * prompts build, or, for {@link PromptMode#DIALOG}, into the text field of a dialog. Bedrock players always type into
+ * chat. Each ask has a token; the chat line, the anvil's submit, the dialog's buttons, the confirm and cancel links and
+ * the timer each take the pending ask by its token in one atomic step, so only one of them acts on it. Typing the
+ * cancel word cancels. An answer is stripped of surrounding whitespace and cut to {@link #MAX_LENGTH} characters. A
+ * refused answer keeps the ask waiting until its first deadline, {@link #TIMEOUT} after it was asked. Submit, cancel
+ * and timeout open a menu again unless the player is dead or offline, has another plugin's inventory open, or the
+ * plugin is stopping; an ask ended by another menu, another plugin's inventory, a newer ask or a quit opens nothing. An
+ * ask that ends with no menu opened for it calls {@link PromptRequest#abandoned()} once with a {@link PromptEnd}, also
+ * when the menu it was to open did not open because the server refused its inventory or opening it failed.
  *
  * <p>The plugin's lang files hold the text under these keys: {@link #QUESTION} (the question, with the
  * {@code <question>} value), {@link #HINT} (the chat hint, with the cancel word as {@code <word>}),
@@ -56,7 +56,8 @@ import java.util.logging.Logger;
  * {@code <answer>}) and {@link Menus#ERROR}; {@link #KEYS} lists them. No prefix is put in front of these messages:
  * a message carries the plugin's prefix only where its text writes {@code <prefix>}. A dialog ask sends no question
  * and no hint: the dialog's title is the question, the {@link #REFUSED} text shows above its field, and its two
- * buttons carry the client's own text for {@code gui.done} and {@code gui.cancel}.
+ * buttons carry the client's own text for {@code gui.done} and {@code gui.cancel}, or for {@code gui.yes} and
+ * {@code gui.no} in the confirmation dialog of a {@link ConfirmRequest}.
  *
  * <p>An answer function that throws a {@link RuntimeException} or returns {@code null} is logged, reported to
  * {@link ErrorReports} under {@code gui.prompt}, and the player is told {@link Menus#ERROR} and taken back to the
@@ -79,8 +80,17 @@ import java.util.logging.Logger;
  * <p>A {@link TextRequest} asks for text that opens no menu: {@link #ask(Player, TextRequest)} shows the question in
  * the same chat, anvil or dialog, with the same cancel word, cancel link, deadline and Bedrock rule, and ends in
  * {@link TextRequest#accepted()} or {@link TextRequest#ended()}. Prompts built with
- * {@link #Prompts(Menus.Parts, PromptMode, BedrockPlayers, BiConsumer)} need no {@link Menus}: they ask with a
- * {@code TextRequest} only, no menu ends their asks, and the plugin calls {@link #shutdown()} at disable.
+ * {@link #Prompts(Menus.Parts, PromptMode, BedrockPlayers, BiConsumer)} need no {@link Menus}: they ask with no
+ * {@link PromptRequest}, no menu ends their asks, and the plugin calls {@link #shutdown()} at disable.
+ *
+ * <p>From 0.6.1 a {@link ConfirmRequest} asks the player to confirm, through {@link #ask(Player, ConfirmRequest)}
+ * on prompts built over menus or over none: a confirmation dialog under {@link PromptMode#DIALOG}, and in chat
+ * otherwise, with the {@link #CONFIRM_HINT} and {@link #CONFIRM_BUTTON} text and the {@link #CONFIRM_WORD} word
+ * ({@link #DEFAULT_CONFIRM_WORD} when the key is absent or blank; the English word always works too), as
+ * {@link ConfirmRequest} describes. From 0.6.1 the prompts render each message for the player they ask, through the
+ * forms of the {@link TextSource} that take a {@link Player}, so a source from
+ * {@link TextSource#of(so.alaz.taffy.platform.Messages, so.alaz.taffy.platform.Text)} fills its placeholders for
+ * that player.
  *
  * <p>A plugin with more than one {@code Menus} may build a {@code Prompts} over each. The prompts of one
  * {@link Menus.Parts#plugin()} share the ask of a player, whether they are built over menus or over none: an ask
@@ -117,9 +127,44 @@ public final class Prompts {
     public static final String TIMED_OUT = "gui.prompt.timed-out";
     /** The lang key of the message sent when an answer is refused. */
     public static final String REFUSED = "gui.prompt.refused";
-    /** Every lang key prompts read, {@link Menus#ERROR} included. */
+    /**
+     * The lang key of the chat hint of a {@link ConfirmRequest}, with the confirm word as {@code <word>} and the
+     * cancel word as {@code <cancel>}.
+     *
+     * @since 0.6.1
+     */
+    public static final String CONFIRM_HINT = "gui.prompt.confirm-hint";
+    /**
+     * The lang key of the clickable confirm link of a {@link ConfirmRequest} asked in chat.
+     *
+     * @since 0.6.1
+     */
+    public static final String CONFIRM_BUTTON = "gui.prompt.confirm-button";
+    /**
+     * The lang key of the word that confirms a {@link ConfirmRequest} asked in chat.
+     *
+     * @since 0.6.1
+     */
+    public static final String CONFIRM_WORD = "gui.prompt.confirm-word";
+    /**
+     * The confirm word, used when the lang files give none, and accepted in every locale.
+     *
+     * @since 0.6.1
+     */
+    public static final String DEFAULT_CONFIRM_WORD = "confirm";
+    /**
+     * Every lang key prompts read for a {@link PromptRequest} and a {@link TextRequest}, {@link Menus#ERROR} included.
+     * A {@link ConfirmRequest} also reads {@link #CONFIRM_KEYS}.
+     */
     public static final List<String> KEYS = List.of(QUESTION, HINT, CANCEL_BUTTON, CANCEL_WORD, CANCELLED, TIMED_OUT,
         REFUSED, Menus.ERROR);
+    /**
+     * The lang keys prompts read for a {@link ConfirmRequest} besides {@link #KEYS}: {@link #CONFIRM_HINT},
+     * {@link #CONFIRM_BUTTON} and {@link #CONFIRM_WORD}.
+     *
+     * @since 0.6.1
+     */
+    public static final List<String> CONFIRM_KEYS = List.of(CONFIRM_HINT, CONFIRM_BUTTON, CONFIRM_WORD);
 
     private final @Nullable Menus menus;
     private final TextSource source;
@@ -168,7 +213,8 @@ public final class Prompts {
      * Creates prompts built over no menus, with no ask pending, for a plugin that asks from a command or from a
      * screen of its own, and registers their listener as a listener of {@link Menus.Parts#plugin()}. The listener
      * reads the chat answers, guards the prompt anvil and ends the ask of a player who quits. These prompts ask with
-     * a {@link TextRequest} only, and the plugin calls {@link #shutdown()} at disable. They share a player's ask with
+     * a {@link TextRequest} or, from 0.6.1, a {@link ConfirmRequest}, never with a {@link PromptRequest}, and the
+     * plugin calls {@link #shutdown()} at disable. They share a player's ask with
      * the other prompts of the plugin, as prompts built over menus do. Call while the plugin is enabled, such as in
      * {@code onEnable}.
      *
@@ -330,7 +376,7 @@ public final class Prompts {
         if (menus == null) {
             throw new IllegalStateException("these prompts are built over no menus; ask with a TextRequest");
         }
-        start(player, new Ask(request, null));
+        start(player, Ask.of(request));
     }
 
     /**
@@ -351,7 +397,30 @@ public final class Prompts {
      */
     public void ask(Player player, TextRequest request) {
         Objects.requireNonNull(request, "request");
-        start(player, new Ask(null, request));
+        start(player, Ask.of(request));
+    }
+
+    /**
+     * Asks the player to confirm, as {@link ConfirmRequest} describes, in a dialog under {@link PromptMode#DIALOG} and
+     * in chat otherwise. The inventory the player has open is closed first, and a menu of the menus these prompts
+     * are built over closes as left by its viewer. Replaces any ask still pending for the player, of these prompts or
+     * of other prompts of the same plugin, without a message, which tells that ask {@link PromptEnd#REPLACED}.
+     * Nothing happens once the prompts were shut down. Under {@link PromptMode#DIALOG} a {@link RuntimeException} of
+     * the server that fails to show the dialog is thrown on, and no ask is left behind. Call on the player's entity
+     * thread, outside an inventory event; a click handler calls {@link #askLater(Player, ConfirmRequest)} instead.
+     *
+     * @param player the player to ask
+     * @param request the question
+     * @throws NullPointerException if {@code request} is {@code null}; nothing is closed or replaced then
+     * @throws IllegalStateException if the calling thread does not own the player and the prompts were not shut
+     *     down; nothing is closed or replaced then, and {@link #askLater(Player, ConfirmRequest)} asks from any
+     *     thread
+     * @since 0.6.1
+     */
+    @ApiStatus.Experimental
+    public void ask(Player player, ConfirmRequest request) {
+        Objects.requireNonNull(request, "request");
+        start(player, Ask.of(request));
     }
 
     private void start(Player player, Ask ask) {
@@ -365,7 +434,7 @@ public final class Prompts {
         UUID id = player.getUniqueId();
         boolean onBedrock = bedrock.bedrock(id);
         replace(id);
-        Pending entry = new Pending(tokens.incrementAndGet(), shown(onBedrock), ask,
+        Pending entry = new Pending(tokens.incrementAndGet(), shown(onBedrock, ask), ask,
             nanos.getAsLong() + TIMEOUT.toNanos(), player, this);
         pending.put(id, entry);
         Pending[] presented = new Pending[1];
@@ -379,18 +448,37 @@ public final class Prompts {
             return;
         }
         Locale locale = locales.apply(player);
-        player.sendMessage(source.render(locale, QUESTION, Placeholder.component("question", ask.question())));
-        Component hint = source.render(locale, HINT, Placeholder.unparsed("word", cancelWord(locale)));
+        player.sendMessage(source.render(player, locale, QUESTION, Placeholder.component("question", ask.question())));
+        if (ask.confirm() != null) {
+            Component hint = confirmHint(player, locale);
+            if (!onBedrock) {
+                hint = hint.append(Component.space()).append(source.render(player, locale, CONFIRM_BUTTON)
+                    .clickEvent(cancelLink.link(() -> confirm(id, asked.token()))));
+                hint = hint.append(Component.space()).append(source.render(player, locale, CANCEL_BUTTON)
+                    .clickEvent(cancelLink.link(() -> cancel(id, asked.token()))));
+            }
+            player.sendMessage(hint);
+            return;
+        }
+        Component hint = source.render(player, locale, HINT, Placeholder.unparsed("word", cancelWord(locale)));
         if (!onBedrock) {
-            hint = hint.append(Component.space()).append(source.render(locale, CANCEL_BUTTON)
+            hint = hint.append(Component.space()).append(source.render(player, locale, CANCEL_BUTTON)
                 .clickEvent(cancelLink.link(() -> cancel(id, asked.token()))));
         }
         player.sendMessage(hint);
     }
 
-    /** Where a player answers: in chat on Bedrock, without the anvil or dialog of the mode, or with an unusable one. */
-    private PromptMode shown(boolean onBedrock) {
-        if (!onBedrock && mode == PromptMode.ANVIL && anvil != null) {
+    private Component confirmHint(Player player, Locale locale) {
+        return source.render(player, locale, CONFIRM_HINT, Placeholder.unparsed("word", confirmWord(locale)),
+            Placeholder.unparsed("cancel", cancelWord(locale)));
+    }
+
+    /**
+     * Where a player answers: in chat on Bedrock, without the anvil or dialog of the mode, or with an unusable one,
+     * and in chat for a question to confirm under {@link PromptMode#ANVIL}.
+     */
+    private PromptMode shown(boolean onBedrock, Ask ask) {
+        if (!onBedrock && mode == PromptMode.ANVIL && anvil != null && ask.confirm() == null) {
             return PromptMode.ANVIL;
         }
         if (!onBedrock && mode == PromptMode.DIALOG && dialog != null && dialog.usable()) {
@@ -455,6 +543,22 @@ public final class Prompts {
         tasks.accept(player, () -> ask(player, request));
     }
 
+    /**
+     * Asks the player to confirm as {@link #ask(Player, ConfirmRequest)} does, on the next tick on the player's
+     * entity thread. This is how a click handler asks from inside an inventory event. Nothing happens when the
+     * prompts were shut down by then.
+     *
+     * @param player the player to ask
+     * @param request the question
+     * @throws NullPointerException if {@code request} is {@code null}
+     * @since 0.6.1
+     */
+    @ApiStatus.Experimental
+    public void askLater(Player player, ConfirmRequest request) {
+        Objects.requireNonNull(request, "request");
+        tasks.accept(player, () -> ask(player, request));
+    }
+
     /** The ask of these prompts that waits for the player's answer. */
     @Nullable Pending pending(UUID player) {
         Pending entry = pending.get(player);
@@ -499,6 +603,26 @@ public final class Prompts {
             return;
         }
         cancel(player, token);
+    }
+
+    /** Any thread: confirms the question of the ask while it waits for an answer. */
+    void confirm(UUID player, long token) {
+        Pending taken = take(player, token);
+        if (taken != null) {
+            hop(player, taken, live -> confirmed(live, taken));
+        }
+    }
+
+    /** Ends a confirmed ask the caller took: closes its dialog and runs its confirmed step. */
+    private void confirmed(Player player, Pending taken) {
+        closeSurface(player, taken);
+        try {
+            Objects.requireNonNull(taken.ask().confirm()).confirmed().run();
+        } catch (RuntimeException thrown) {
+            logger.log(Level.WARNING, "gui: the confirmed step of a prompt for " + player.getName() + " failed: "
+                + thrown, thrown);
+            errors.report("gui.prompt", thrown);
+        }
     }
 
     /** Any thread: ends the ask with the cancelled message and opens its menu again. */
@@ -737,6 +861,10 @@ public final class Prompts {
                 return anvilSurface().open(player, ask.question(), initial, token);
             case DIALOG:
                 player.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+                if (ask.confirm() != null) {
+                    return dialogSurface().open(player, token, ask.question(), null, "", text -> confirm(id, token),
+                        () -> cancel(id, token), false);
+                }
                 return dialogSurface().open(player, token, ask.question(), note, initial,
                     text -> submit(id, token, text), () -> cancel(id, token));
             default:
@@ -749,6 +877,14 @@ public final class Prompts {
         Locale locale = locales.apply(player);
         if (text.equalsIgnoreCase(cancelWord(locale)) || text.equalsIgnoreCase(DEFAULT_CANCEL_WORD)) {
             finish(player, taken, CANCELLED, taken.ask().origin(), PromptEnd.CANCELLED);
+            return;
+        }
+        if (taken.ask().confirm() != null) {
+            if (text.equalsIgnoreCase(confirmWord(locale)) || text.equalsIgnoreCase(DEFAULT_CONFIRM_WORD)) {
+                confirmed(player, taken);
+            } else {
+                refuse(player, taken, text, confirmHint(player, locale));
+            }
             return;
         }
         PromptRequest request = taken.ask().menu();
@@ -843,7 +979,7 @@ public final class Prompts {
      * other, and keeps the ask waiting.
      */
     private void refuse(Player player, Pending taken, String text, Component reason) {
-        Component told = source.render(locales.apply(player), REFUSED, Placeholder.component("reason", reason),
+        Component told = source.render(player, locales.apply(player), REFUSED, Placeholder.component("reason", reason),
             Placeholder.unparsed("answer", text));
         if (taken.mode() != PromptMode.DIALOG) {
             player.sendMessage(told);
@@ -883,7 +1019,7 @@ public final class Prompts {
     private void failed(Player player, Pending taken, Throwable failure) {
         logger.log(Level.WARNING, "gui: a prompt answer failed for " + player.getName() + ": " + failure, failure);
         errors.report("gui.prompt", failure);
-        player.sendMessage(source.render(locales.apply(player), Menus.ERROR));
+        player.sendMessage(source.render(player, locales.apply(player), Menus.ERROR));
         finish(player, taken, null, taken.ask().origin(), null);
     }
 
@@ -941,7 +1077,7 @@ public final class Prompts {
                         @Nullable PromptEnd cause) {
         closeSurface(player, entry);
         if (key != null) {
-            player.sendMessage(source.render(locales.apply(player), key));
+            player.sendMessage(source.render(player, locales.apply(player), key));
         }
         if (menus == null || next == null) {
             abandon(entry, cause != null ? cause : PromptEnd.CANCELLED);
@@ -998,11 +1134,19 @@ public final class Prompts {
     }
 
     private String cancelWord(Locale locale) {
-        if (!source.has(locale, CANCEL_WORD)) {
-            return DEFAULT_CANCEL_WORD;
+        return word(locale, CANCEL_WORD, DEFAULT_CANCEL_WORD);
+    }
+
+    private String confirmWord(Locale locale) {
+        return word(locale, CONFIRM_WORD, DEFAULT_CONFIRM_WORD);
+    }
+
+    private String word(Locale locale, String key, String fallback) {
+        if (!source.has(locale, key)) {
+            return fallback;
         }
-        String word = PlainTextComponentSerializer.plainText().serialize(source.render(locale, CANCEL_WORD)).strip();
-        return word.isEmpty() ? DEFAULT_CANCEL_WORD : word;
+        String word = PlainTextComponentSerializer.plainText().serialize(source.render(locale, key)).strip();
+        return word.isEmpty() ? fallback : word;
     }
 
     /**

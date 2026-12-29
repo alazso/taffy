@@ -96,6 +96,8 @@ final class MenuHarness {
         gui.prompt.cancelled: "<gray>Stopped. Nothing changed."
         gui.prompt.timed-out: "<yellow>No answer within 30 seconds, so nothing changed."
         gui.prompt.refused: ["<reason>", "<gray>You typed: <white><answer>"]
+        gui.prompt.confirm-hint: "<gray>Type <white><word></white> to go ahead, or <white><cancel></white> to stop."
+        gui.prompt.confirm-button: "<green>[Confirm]"
         """;
 
     static final Map<Cue, Sound> SOUNDS = Map.of(

@@ -139,10 +139,10 @@ public final class Frame<S> {
             if (icon == null) {
                 TagResolver[] placeholders = spec.placeholders().toArray(TagResolver[]::new);
                 List<String> bases = kind().textBases(action);
-                List<Component> lore = new ArrayList<>(text().lore(locale, item, bases, placeholders));
+                List<Component> lore = new ArrayList<>(text().lore(viewer(), locale, item, bases, placeholders));
                 lore.addAll(spec.extraLore());
                 icon = icon(item, new Icon.Button(item.material(), spec.amount(),
-                    text().name(locale, item, bases, placeholders), lore, spec.glint()), bases);
+                    text().name(viewer(), locale, item, bases, placeholders), lore, spec.glint()), bases);
             }
             for (int slot : item.slots()) {
                 place(slot, icon, spec.handler() == null ? null
@@ -213,8 +213,8 @@ public final class Frame<S> {
      */
     public void loading() {
         PagerLayout pager = pager();
-        Icon icon = new Icon.Button(menus.settings().loadingItem(), 1, text().label(locale, LOADING), List.of(),
-            false);
+        Icon icon = new Icon.Button(menus.settings().loadingItem(), 1, text().label(viewer(), locale, LOADING),
+            List.of(), false);
         for (int slot : pager.slots().subList(0, capacity(pager))) {
             place(slot, icon, null);
         }
@@ -233,8 +233,9 @@ public final class Frame<S> {
             return;
         }
         String base = "gui." + kind().id() + ".empty";
-        Component name = text().has(locale, base + ".name") ? text().label(locale, base + ".name") : null;
-        List<Component> lore = text().has(locale, base + ".lore") ? text().lines(locale, base + ".lore") : List.of();
+        Component name = text().has(locale, base + ".name") ? text().label(viewer(), locale, base + ".name") : null;
+        List<Component> lore = text().has(locale, base + ".lore")
+            ? text().lines(viewer(), locale, base + ".lore") : List.of();
         Material material = pager.emptyMaterial() == null ? Material.PAPER : pager.emptyMaterial();
         place(slot, new Icon.Button(material, 1, name, lore, false), null);
     }
@@ -264,8 +265,8 @@ public final class Frame<S> {
             if (item.action() != null || !shown(item)) {
                 continue;
             }
-            Icon icon = icon(item, new Icon.Button(item.material(), 1, text().name(locale, item, List.of()),
-                text().lore(locale, item, List.of()), false), List.of());
+            Icon icon = icon(item, new Icon.Button(item.material(), 1, text().name(viewer(), locale, item, List.of()),
+                text().lore(viewer(), locale, item, List.of()), false), List.of());
             for (int slot : item.slots()) {
                 place(slot, icon, null);
             }

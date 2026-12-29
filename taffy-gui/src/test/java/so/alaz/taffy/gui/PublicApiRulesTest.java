@@ -36,7 +36,7 @@ class PublicApiRulesTest {
             .filter(type -> type.getEnclosingClass() == null && Modifier.isPublic(type.getModifiers()))
             .map(Class::getSimpleName))
             .containsExactlyInAnyOrder("Answer", "BedrockPlayers", "Click", "ClickGuard", "ClickHandler",
-                "Cue", "Frame", "Icon", "ItemLayout", "Menu", "MenuKind", "MenuLayout", "MenuSession",
+                "ConfirmRequest", "Cue", "Frame", "Icon", "ItemLayout", "Menu", "MenuKind", "MenuLayout", "MenuSession",
                 "MenuSettings", "MenuTesting", "MenuText", "Menus", "Pager", "PagerLayout", "PromptEnd", "PromptMode",
                 "PromptRequest", "Prompts", "Route", "SlotPattern", "TextRequest", "TextSource", "ViewMemory");
     }

@@ -1229,6 +1229,42 @@ public final class Messages {
     }
 
     /**
+     * Renders the message for {@code key} as {@link #render(Text, Player, String, TagResolver...)} does, with the
+     * key looked up for {@code locale} in place of the viewer's own locale, as a plugin that keeps each player's
+     * language itself passes it.
+     *
+     * @param viewer the player the message is for, or {@code null} for the console and other output without a viewer
+     * @param locale the locale the key is looked up for, or {@code null} as for the console
+     * @since 0.6.1
+     */
+    public Component render(Text text, @Nullable Player viewer, @Nullable Locale locale, String key,
+                            TagResolver... values) {
+        List<Map<String, List<String>>> chain = resolutionChain(locale);
+        return render(text, viewer, chain, template(chain, key), values);
+    }
+
+    /**
+     * Renders the message for {@code key} as {@link #render(Text, Player, Locale, String, TagResolver...)} does, one
+     * component per line, as {@link #lines(Locale, String, TagResolver...)} splits it: a list gives one component per
+     * entry and any other value gives one component. Each line is rendered on its own, so a tag opened on one line
+     * does not carry into the next, and PlaceholderAPI runs on each line and, for each line, on the prefix.
+     *
+     * @param viewer the player the message is for, or {@code null} for the console and other output without a viewer
+     * @param locale the locale the key is looked up for, or {@code null} as for the console
+     * @return the lines in order, or the single line {@code <red>missing:key} when no file has the key; unmodifiable
+     * @since 0.6.1
+     */
+    public List<Component> lines(Text text, @Nullable Player viewer, @Nullable Locale locale, String key,
+                                 TagResolver... values) {
+        List<Map<String, List<String>>> chain = resolutionChain(locale);
+        List<String> lines = lookup(chain, key);
+        if (lines == null) {
+            return List.of(render(text, viewer, chain, missing(key), values));
+        }
+        return lines.stream().map(line -> render(text, viewer, chain, line, values)).toList();
+    }
+
+    /**
      * Renders {@code template}, a MiniMessage template that is not a key, the way
      * {@link #render(Text, Player, String, TagResolver...)} renders the template of a key: with the prefix of the
      * viewer's language supplied under the name {@code prefix} next to {@code values}. What

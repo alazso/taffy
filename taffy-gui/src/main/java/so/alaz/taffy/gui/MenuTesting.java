@@ -101,11 +101,12 @@ public final class MenuTesting {
     }
 
     /**
-     * Builds chat prompts over {@link #menus()}, as {@code new Prompts(menus, PromptMode.CHAT, BedrockPlayers.NONE,
-     * timer)} does, with these differences. Their deadlines read the time source {@link #advance(Duration)} moves.
-     * Their listener is registered here. The cancel link of a question is a click event that runs nothing, so a test
-     * cancels with the cancel word. A player is on their own screen, where an answer may open a menu, when
-     * {@link Player#getOpenInventory()} is {@code null} or shows a top inventory whose
+     * Builds chat prompts over {@link #menus()}, as
+     * {@code new Prompts(menus, PromptMode.CHAT, BedrockPlayers.NONE, timer)} does, with these differences. Their
+     * deadlines read the time source {@link #advance(Duration)} moves. Their listener is registered here. The cancel
+     * and confirm links of a question are click events that run nothing, so a test cancels with the cancel word and
+     * confirms a {@link ConfirmRequest} with the confirm word. A player is on their own screen, where an answer may
+     * open a menu, when {@link Player#getOpenInventory()} is {@code null} or shows a top inventory whose
      * {@link Inventory#getHolder(boolean) getHolder(false)} is the player. The anvil and the dialog need a running
      * server.
      *

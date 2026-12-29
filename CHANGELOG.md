@@ -3,6 +3,43 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.6.1] - Unreleased
+
+### Added
+- `Text.withPlaceholdersInEvents()` gives a `Text` that also fills a PlaceholderAPI placeholder written in the value of
+  an `<insert>` tag or of a `<click>` tag whose action is `run_command`, `suggest_command`, `open_url`,
+  `copy_to_clipboard` or `open_file`, as in `<click:run_command:'/tpa %player_name%'>` or
+  `<click:open_url:https://example.com/u/%player_name%>`, with the plain text the placeholder returns. That text is
+  never read as MiniMessage, so it cannot add a tag, but it goes into a command or a link as it is: use it for
+  placeholders whose values the server controls. In what a placeholder returns into an `open_url` value, characters an
+  address cannot hold, such as a space, are percent-encoded, and a link whose address is still refused is left out with
+  a warning. Every other placeholder, one in a `<click:change_page>` value included, is filled as before. The characters
+  U+E000 and U+E001 are reserved for the render of such a `Text`.
+- `TextSource` has forms of `render`, `lines` and the new `layoutText` that take the viewer, and
+  `TextSource.of(messages, text)` gives a source whose `Text` fills the PlaceholderAPI and MiniPlaceholders
+  placeholders of each viewer, in lang text and in text written in a layout, in the viewer's locale. A source written
+  as a function renders as before.
+- `Messages.render(text, viewer, locale, key, values...)` and `Messages.lines(text, viewer, locale, key, values...)`
+  render a key through a `Text` for a viewer in the locale given, such as one a plugin's menus choose.
+- `MenuText` has forms of `title`, `name`, `lore`, `label`, `line` and `lines` that take the viewer.
+- `ConfirmRequest`, which is experimental, asks a player to confirm or cancel through `Prompts.ask` and
+  `Prompts.askLater`: in a confirmation dialog with no field and yes and no buttons under `PromptMode.DIALOG`, and in
+  chat otherwise, with a confirm and a cancel link for a Java player. Typing the confirm word confirms, the cancel word
+  cancels, and any other line is answered with the hint. It reads the new lang keys `gui.prompt.confirm-hint` (with
+  `<word>` and `<cancel>`), `gui.prompt.confirm-button` and the optional `gui.prompt.confirm-word`, listed in
+  `Prompts.CONFIRM_KEYS`; the English word `confirm` always works.
+
+### Changed
+- Menus render their titles, item names and lore, layout text, the loading item, the empty state and their error
+  message for the viewer through the viewer forms of their `TextSource`, and prompts render their messages for the
+  player they ask. A source built with `TextSource.of(messages)` or written as a function shows the same text as
+  before.
+
+### Fixed
+- A PlaceholderAPI placeholder in a click or insertion value inside the argument of a `<lang>` tag is handled as one
+  elsewhere is (left as written, or filled with plain text by a `Text` from `withPlaceholdersInEvents()`), and one in
+  the fallback of a `<lang_or>` tag stays as written, where 0.6.0 left Taffy's internal `<taffy_papi_N>` tag there.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

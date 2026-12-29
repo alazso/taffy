@@ -57,6 +57,18 @@ final class DialogPromptTest {
     }
 
     @Test
+    void theFormOfADialogOpenedWithNoFieldHasNoField() {
+        assertThat(open(player, 1, "10")).isTrue();
+        assertThat(dialogs.last().field()).isTrue();
+
+        assertThat(prompt.open(player, 2, TITLE, null, "", submitted::add, cancels::incrementAndGet, false)).isTrue();
+
+        assertThat(dialogs.last().field()).isFalse();
+        dialogs.submit(1, "");
+        assertThat(submitted).containsExactly("");
+    }
+
+    @Test
     void aButtonOfADialogThatIsNoLongerTheOneShownLastDoesNothing() {
         open(player, 1, "10");
         open(player, 1, "nope");

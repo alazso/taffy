@@ -1,6 +1,7 @@
 package so.alaz.taffy.platform;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TranslatableComponent;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
@@ -286,6 +287,184 @@ class TextTest {
         assertThat(MINI.serialize(text.render(
             "<hover:show_text:\"<click:run_command:'/pay %x%'>%x%</click>\">p</hover>", viewer)))
             .isEqualTo("<hover:show_text:\"<click:run_command:'/pay %x%'>1\">p");
+    }
+
+    @Test
+    void placeholdersInEventsFillClickValuesAndInsertionsWithPlainText() {
+        Text text = new Text(log.logger, expansions(Map.of("%player_name%", "Ann", "%rank%", "\u00a7aVIP")), null)
+            .withPlaceholdersInEvents();
+
+        assertThat(MINI.serialize(text.render("<click:run_command:'/tpa %player_name%'>x</click>", viewer)))
+            .isEqualTo("<click:run_command:'/tpa Ann'>x");
+        assertThat(MINI.serialize(text.render("<click:suggest_command:\"/msg %player_name% \">x", viewer)))
+            .isEqualTo("<click:suggest_command:'/msg Ann '>x");
+        assertThat(MINI.serialize(text.render("<insert:'%rank% %player_name%'>x</insert>", viewer)))
+            .isEqualTo("<insert:'VIP Ann'>x");
+        assertThat(MINI.serialize(text.render("<CLICK:copy_to_clipboard:'%rank%'>x", viewer)))
+            .isEqualTo("<click:copy_to_clipboard:'VIP'>x");
+    }
+
+    @Test
+    void placeholdersInEventsFillAnUnquotedOrQuotedUrl() {
+        Text text = new Text(log.logger, expansions(Map.of("%player_name%", "Ann")), null).withPlaceholdersInEvents();
+
+        Component unquoted = text.render("<click:open_url:https://example.com/u/%player_name%>x</click>", viewer);
+        Component quoted = text.render("<click:open_url:'https://example.com/u/%player_name%'>x</click>", viewer);
+
+        assertThat(MINI.serialize(unquoted)).isEqualTo("<click:open_url:'https://example.com/u/Ann'>x");
+        assertThat(MINI.serialize(quoted)).isEqualTo("<click:open_url:'https://example.com/u/Ann'>x");
+    }
+
+    @Test
+    void placeholdersInEventsCannotAddATagThroughAClickValue() {
+        Text text = new Text(log.logger, expansions(Map.of("%nick%", "Ann'><red>/op Mallory")), null)
+            .withPlaceholdersInEvents();
+
+        Component rendered = text.render("<click:run_command:'/tpa %nick%'>go</click>", viewer);
+
+        assertThat(MINI.serialize(rendered)).isEqualTo("<click:run_command:\"/tpa Ann'><red>/op Mallory\">go");
+        assertThat(runs(rendered)).extracting(Map.Entry::getKey).containsExactly("go");
+    }
+
+    @Test
+    void placeholdersInEventsLeaveEveryOtherPlaceholderAsTheSourceFillsIt() {
+        Text text = new Text(log.logger, pass, null).withPlaceholdersInEvents();
+
+        assertThat(MINI.serialize(text.render("%x% <hover:show_text:'%rank%'>h</hover> \\%x%", viewer)))
+            .isEqualTo("1 <hover:show_text:'\\\\<green>VIP'>h</hover> %x%");
+        assertThat(MINI.serialize(text.render(
+            "<hover:show_text:\"<click:run_command:'/pay %x%'>%x%</click>\">p</hover>", viewer)))
+            .isEqualTo("<hover:show_text:\"<click:run_command:'/pay 1'>1\">p");
+        assertThat(plain(text.render("<color:%x%>p", viewer))).doesNotContain("taffy_papi").doesNotContain("\uE000");
+        assertThat(plain(text.render("<click:run_command:'/a %x%'", viewer)))
+            .isEqualTo(plain(new Text(log.logger, pass, null).render("<click:run_command:'/a %x%'", viewer)))
+            .isEqualTo("<click:run_command:'/a 1'");
+    }
+
+    @Test
+    void placeholdersInEventsFillTheClickValueOfThePrefixAndKeepTheOtherSettings() {
+        Text inert = new Text(log.logger, pass, null);
+        Text text = inert.withPlaceholderFormatting().withBracedNamesIgnoringCase().withPlaceholdersInEvents();
+
+        Component rendered = text.renderWithPrefix("<prefix> {Who}", "<click:run_command:'/a %x%'>[%rank%]</click>",
+            viewer, Placeholder.unparsed("who", "Ann"));
+
+        assertThat(MINI.serialize(rendered)).isEqualTo("<click:run_command:'/a 1'>[<green>VIP</green>]</click> Ann");
+        assertThat(text.withPlaceholdersInEvents()).isSameAs(text);
+        assertThat(MINI.serialize(inert.render("<click:run_command:'/a %x%'>p", viewer)))
+            .isEqualTo("<click:run_command:'/a %x%'>p");
+        assertThat(MINI.serialize(text.withPlaceholderFormatting().render("<insert:%x%>p", viewer)))
+            .isEqualTo("<insert:1>p");
+    }
+
+    @Test
+    void eventSpansFindInsertTagsAndTextClickTagsOutsideQuotesAndNotEscaped() {
+        assertThat(Text.eventSpans("a <click:run_command:'/x >y'>b</click> <insert:z> \\<click:q> <hover:x>"))
+            .containsExactly(2, 28, 39, 48);
+        assertThat(Text.eventSpans("<click:open_url:https://x/it's>")).containsExactly(0, 30);
+        assertThat(Text.eventSpans("<click:run_command:'/x")).isEmpty();
+        assertThat(Text.eventSpans("<click:change_page:%p%> <click:'Change_Page':'%p%'> <click:custom:%p%>")).isEmpty();
+        assertThat(Text.eventSpans("<click:'open_url':'%p%'><click:OPEN_FILE:x>")).containsExactly(0, 23, 24, 42);
+        assertThat(Text.eventSpans("\\\\<click:run_command:x> \\\\\\<insert:x>")).containsExactly(2, 22);
+    }
+
+    @Test
+    void placeholdersInEventsLeaveAPageClickToTheSourceAndFillAClickAfterAnEscapedBackslash() {
+        Text text = new Text(log.logger, expansions(Map.of("%page%", "2", "%player_name%", "Ann")), null)
+            .withPlaceholdersInEvents();
+
+        assertThat(MINI.serialize(text.render("<click:change_page:'%page%'>Next", viewer)))
+            .isEqualTo(MINI.serialize(new Text(log.logger, expansions(Map.of("%page%", "2")), null)
+                .render("<click:change_page:'%page%'>Next", viewer)));
+        assertThat(plain(text.render("<click:change_page:%page%>Next", viewer))).doesNotContain("\uE000");
+        assertThat(MINI.serialize(text.render("C:\\\\<click:run_command:'/tpa %player_name%'>go", viewer)))
+            .isEqualTo("C:\\\\<click:run_command:'/tpa Ann'>go");
+    }
+
+    @Test
+    void placeholdersInEventsFillAClickInsideATranslationArgument() {
+        Text text = new Text(log.logger, expansions(Map.of("%x%", "1")), null).withPlaceholdersInEvents();
+
+        Component rendered = text.render("<lang:my.key:'<click:run_command:/warp %x%>go'>", viewer);
+
+        assertThat(MINI.serialize(rendered)).isEqualTo("<lang:my.key:\"<click:run_command:'/warp 1'>go\">");
+    }
+
+    @Test
+    void eventSpansFollowTheQuotesAndEscapesOfMiniMessageAndLookInsideQuotedArguments() {
+        assertThat(Text.eventSpans("\\<click:run_command:x> <click:run_command:/say it's x>go</click> isn't"))
+            .isEmpty();
+        assertThat(Text.eventSpans("<hover:show_text:'<click:run_command:x>h'>")).containsExactly(18, 38);
+        assertThat(Text.eventSpans("<hover:show_text:'\\\\<click:run_command:x>'>")).isEmpty();
+        assertThat(Text.eventSpans("<hover:show_text:'it\\'s <insert:x>'>")).containsExactly(24, 33);
+        assertThat(Text.eventSpans("<click:run_command:/a <insert:x>")).containsExactly(22, 31);
+    }
+
+    @Test
+    void placeholdersInEventsFillAsTheSourceWhereMiniMessageReadsNoEventTag() {
+        Map<String, String> values = Map.of("%x%", "1");
+        Text inert = new Text(log.logger, expansions(values), null);
+        Text text = inert.withPlaceholdersInEvents();
+
+        for (String input : List.of("<click:run_command:/say it's %x%>go</click> isn't it",
+            "<hover:show_text:'\\\\<click:run_command:%x%>'>h", "\\<click:run_command:%x%>go")) {
+            assertThat(MINI.serialize(text.render(input, viewer)))
+                .isEqualTo(MINI.serialize(inert.render(input, viewer)));
+        }
+    }
+
+    @Test
+    void aPlaceholderInAClickOrTheFallbackOfATranslationStaysAsWrittenAndNotAsTheInternalTag() {
+        Text inert = new Text(log.logger, expansions(Map.of("%x%", "1")), null);
+
+        Component click = inert.render("<lang:my.key:'<click:run_command:\"/warp %x%\">go'>", viewer);
+        Component fallback = inert.render("<lang_or:k:'fb %x%':a>", viewer);
+        Component events = inert.withPlaceholdersInEvents().render("<lang_or:k:'fb %x%':'<insert:%x%>a'>", viewer);
+
+        assertThat(MINI.serialize(click)).isEqualTo("<lang:my.key:\"<click:run_command:'/warp %x%'>go\">");
+        assertThat(((TranslatableComponent) fallback).fallback()).isEqualTo("fb %x%");
+        assertThat(((TranslatableComponent) events).fallback()).isEqualTo("fb %x%");
+        assertThat(MINI.serialize(events)).doesNotContain("\uE000").doesNotContain("taffy_papi");
+    }
+
+    @Test
+    void placeholdersInEventsEncodeWhatAnAddressCannotHoldInALinkOnly() {
+        Text text = new Text(log.logger, expansions(Map.of("%name%", "Ann Smith", "%off%", "50% {x}", "%ok%", "a%20b")),
+            null).withPlaceholdersInEvents();
+
+        assertThat(MINI.serialize(text.render("<click:open_url:'https://x.com/u/%name%/%off%/%ok%'>p", viewer)))
+            .isEqualTo("<click:open_url:'https://x.com/u/Ann%20Smith/50%25%20%7Bx%7D/a%20b'>p");
+        assertThat(MINI.serialize(text.render("<click:suggest_command:'/msg %name% '>p", viewer)))
+            .isEqualTo("<click:suggest_command:'/msg Ann Smith '>p");
+        assertThat(Text.urlSafe("caf\u00e9\u00a0|")).isEqualTo("caf\u00e9%C2%A0%7C");
+        assertThat(Text.urlSafe("plain")).isSameAs("plain");
+        assertThat(Text.urlSafe("50%\uFF11\uFF12 %4")).isEqualTo("50%25\uFF11\uFF12%20%254");
+    }
+
+    @Test
+    void aLinkWhoseFilledAddressIsStillRefusedIsLeftOutWithAWarning() {
+        Text text = new Text(log.logger, expansions(Map.of("%host%", "a#b")), null).withPlaceholdersInEvents();
+
+        Component rendered = text.render("<click:open_url:'https://x.com/#%host%'>p", viewer);
+
+        assertThat(plain(rendered)).isEqualTo("p");
+        assertThat(rendered.clickEvent()).isNull();
+        assertThat(log.lines()).anyMatch(line -> line.contains("not a valid address"));
+    }
+
+    @Test
+    void eventSpansLeaveOutATagWhoseNameOrActionIsFollowedByAUrlSeparator() {
+        assertThat(Text.eventSpans("<click:suggest_command://set x>a <insert://a>b <click://x>")).isEmpty();
+        assertThat(Text.eventSpans("<click:'open_url'://x> <click:open_url:https://x>")).containsExactly(23, 48);
+    }
+
+    @Test
+    void theEventMarkersAreTextForATextThatDoesNotFillEvents() {
+        Text text = new Text(log.logger, expansions(Map.of("%player_name%", "Ann")), null);
+
+        Component rendered = text.render("%player_name%: {msg}", viewer, Placeholder.unparsed("msg", "\uE0000\uE001"));
+
+        assertThat(plain(rendered)).isEqualTo("Ann: \uE0000\uE001");
     }
 
     @Test

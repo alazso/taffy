@@ -46,6 +46,8 @@ final class PaperDialogsTest {
     private static final Component TITLE = Component.text("Price?");
     private static final Component SUBMIT = Component.translatable("gui.done");
     private static final Component CANCEL = Component.translatable("gui.cancel");
+    private static final Component YES = Component.translatable("gui.yes");
+    private static final Component NO = Component.translatable("gui.no");
 
     private final Player player = mock(Player.class);
     private final DialogLike made = mock(DialogLike.class);
@@ -69,15 +71,19 @@ final class PaperDialogsTest {
 
     // Shows a dialog for the form through mocked factories and captures the callbacks of its two buttons, submit
     // first.
-    @SuppressWarnings("unchecked")
     private void show(@Nullable Component note) {
+        show(note, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void show(@Nullable Component note, boolean field) {
         when(baseBuilder.build()).thenReturn(base);
         when(inputBuilder.build()).thenReturn(input);
         when(submitBuilder.build()).thenReturn(submit);
         when(cancelBuilder.build()).thenReturn(cancel);
         RegistryBuilderFactory<Dialog, DialogRegistryEntry.Builder> factory = mock(RegistryBuilderFactory.class);
         when(factory.empty()).thenReturn(entry);
-        Dialogs.Form form = new Dialogs.Form(TITLE, note, "10", submitted::add, cancels::incrementAndGet);
+        Dialogs.Form form = new Dialogs.Form(TITLE, note, "10", submitted::add, cancels::incrementAndGet, field);
         try (MockedStatic<DialogBase> bases = mockStatic(DialogBase.class);
              MockedStatic<DialogInput> inputs = mockStatic(DialogInput.class);
              MockedStatic<DialogBody> bodies = mockStatic(DialogBody.class);
@@ -89,8 +95,8 @@ final class PaperDialogsTest {
             if (note != null) {
                 bodies.when(() -> DialogBody.plainMessage(note)).thenReturn(body);
             }
-            buttons.when(() -> ActionButton.builder(SUBMIT)).thenReturn(submitBuilder);
-            buttons.when(() -> ActionButton.builder(CANCEL)).thenReturn(cancelBuilder);
+            buttons.when(() -> ActionButton.builder(field ? SUBMIT : YES)).thenReturn(submitBuilder);
+            buttons.when(() -> ActionButton.builder(field ? CANCEL : NO)).thenReturn(cancelBuilder);
             actions.when(() -> DialogAction.customClick(any(DialogActionCallback.class),
                 any(ClickCallback.Options.class))).thenReturn(submitAction, cancelAction);
             types.when(() -> DialogType.confirmation(submit, cancel)).thenReturn(type);
@@ -102,6 +108,7 @@ final class PaperDialogsTest {
 
             actions.verify(() -> DialogAction.customClick(callbacks.capture(), options.capture()), times(2));
             bodies.verify(() -> DialogBody.plainMessage(any(Component.class)), note == null ? never() : times(1));
+            inputs.verify(() -> DialogInput.text(PaperDialogs.FIELD, TITLE), field ? times(1) : never());
         }
     }
 
@@ -122,6 +129,19 @@ final class PaperDialogsTest {
         verify(inputBuilder).maxLength(Prompts.MAX_LENGTH);
         verify(submitBuilder).action(submitAction);
         verify(cancelBuilder).action(cancelAction);
+    }
+
+    @Test
+    void aFormWithNoFieldHasNoInputAndYesAndNoButtons() {
+        show(null, false);
+
+        verify(player).showDialog(made);
+        verify(entry).type(type);
+        verify(baseBuilder).inputs(List.of());
+        callbacks.getAllValues().getFirst().accept(mock(DialogResponseView.class), mock(Audience.class));
+        callbacks.getAllValues().getLast().accept(mock(DialogResponseView.class), mock(Audience.class));
+        assertThat(submitted).containsExactly("");
+        assertThat(cancels).hasValue(1);
     }
 
     @Test

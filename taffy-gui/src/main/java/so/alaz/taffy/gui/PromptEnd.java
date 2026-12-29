@@ -3,8 +3,9 @@ package so.alaz.taffy.gui;
 /**
  * How an ask ended when the prompts opened no menu after it, as {@link PromptRequest#abandoned()} is told, and how
  * the ask of a {@link TextRequest} ended when no answer was taken, as {@link TextRequest#ended()} is told and as
- * {@link TextRequest} states for each end. A later release may add constants, so a {@code switch} over the ends has a
- * {@code default} branch.
+ * {@link TextRequest} states for each end, and how the ask of a {@link ConfirmRequest} ended when the player did not
+ * confirm, as {@link ConfirmRequest#ended()} is told. A later release may add constants, so a {@code switch} over the
+ * ends has a {@code default} branch.
  */
 public enum PromptEnd {
     /**

@@ -2,7 +2,7 @@ package so.alaz.taffy.gui;
 
 import net.kyori.adventure.text.event.ClickEvent;
 
-/** Makes the click event of the cancel link a chat prompt shows. */
+/** Makes the click event of the cancel and confirm links a chat prompt shows. */
 @FunctionalInterface
 interface CancelLink {
 

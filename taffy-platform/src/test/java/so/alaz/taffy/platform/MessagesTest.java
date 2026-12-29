@@ -260,6 +260,34 @@ final class MessagesTest {
     }
 
     @Test
+    void aRenderThroughATextForAViewerLooksTheKeyUpForTheLocaleGiven() throws IOException {
+        write("de.yml", "prefix: \"[D] \"\nparcel.held: \"<prefix>Gehalten %rank%: <count>.\"\n");
+        Messages messages = Messages.load(folder, supplier("""
+            prefix: "[P] "
+            parcel.held: "<prefix>Held %rank%: <count>."
+            lore: ["<prefix><red>%rank% <count>", "{count} %tag%"]
+            """), log.logger);
+        Text text = new Text(log.logger, pass, null);
+        Player english = viewer(Locale.ENGLISH);
+        TagResolver count = Placeholder.unparsed("count", "%tag%");
+
+        assertThat(plain(messages.render(text, english, Locale.GERMAN, "parcel.held", count)))
+            .isEqualTo("[D] Gehalten VIP: %tag%.");
+        assertThat(plain(messages.render(text, english, null, "parcel.held", count)))
+            .isEqualTo("[P] Held VIP: %tag%.");
+        assertThat(messages.lines(text, english, Locale.ENGLISH, "lore", count)).extracting(MessagesTest::plain)
+            .containsExactly("[P] VIP %tag%", "%tag% DE");
+        assertThat(messages.lines(text, english, Locale.GERMAN, "lore", count)).extracting(MessagesTest::plain)
+            .containsExactly("[D] VIP %tag%", "%tag% DE");
+        assertThat(messages.lines(text, english, Locale.ENGLISH, "absent")).extracting(MessagesTest::plain)
+            .containsExactly("missing:absent");
+        assertThat(messages.lines(text, null, Locale.ENGLISH, "lore", count)).extracting(MessagesTest::plain)
+            .containsExactly("[P] %rank% %tag%", "%tag% %tag%");
+        assertThat(messages.withBracedNamesIgnoringCase().lines(text, english, Locale.ENGLISH, "lore",
+            Placeholder.unparsed("count", "3"))).extracting(MessagesTest::plain).containsExactly("[P] VIP 3", "3 DE");
+    }
+
+    @Test
     void withPerPlayerOffEveryLocaleGetsTheDefaultLanguage() throws IOException {
         write("de.yml", "parcel.held: \"Gehalten: <count>.\"\n");
         write("fr.yml", "parcel.held: \"Retenu: <count>.\"\n");

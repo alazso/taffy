@@ -4,7 +4,7 @@ import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.event.ClickEvent;
 
 /**
- * The cancel link of a chat prompt as a Paper chat click callback. Each link works for one click, and for
+ * The cancel or confirm link of a chat prompt as a Paper chat click callback. Each link works for one click, and for
  * {@link Prompts#TIMEOUT} after it was made, as long as an ask waits.
  */
 final class PaperCancelLink implements CancelLink {

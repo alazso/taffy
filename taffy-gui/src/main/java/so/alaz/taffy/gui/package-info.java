@@ -38,10 +38,12 @@
  * home menu and no item source. The server, the logger and the preview key default to the plugin's own, the key being
  * {@code new NamespacedKey(plugin, "preview")}. The text is a {@link so.alaz.taffy.gui.TextSource}, a function from a
  * locale, a lang key and its values to a component; {@code Menus.Parts.of} also takes Taffy's {@code Messages} in
- * its place. It then registers each {@link so.alaz.taffy.gui.Menu}; a menu with no layout, or with a layout that does
- * not fit its kind, is refused. {@link so.alaz.taffy.gui.Menus#unregister(String)} takes a menu out again from any
- * thread, closes each of its open sessions on the next tick on the viewer's entity thread, and frees its id for a
- * later register.
+ * its place. From 0.6.1 the menus and prompts render for the viewer through the forms of the source that take a
+ * player, and {@code TextSource.of(messages, text)} gives a source whose text fills the PlaceholderAPI and
+ * MiniPlaceholders placeholders of each viewer, in lang text and in text written in a layout. The plugin then
+ * registers each {@link so.alaz.taffy.gui.Menu}; a menu with no layout, or with a layout that does not fit its kind,
+ * is refused. {@link so.alaz.taffy.gui.Menus#unregister(String)} takes a menu out again from any thread, closes each
+ * of its open sessions on the next tick on the viewer's entity thread, and frees its id for a later register.
  *
  * <p>A menu opens on the viewer's entity thread: {@link so.alaz.taffy.gui.Menus#open(org.bukkit.entity.Player,
  * so.alaz.taffy.gui.Route)} opens it now, and {@code openLater} on the next tick, which is how a
@@ -81,8 +83,11 @@
  * <p>A {@link so.alaz.taffy.gui.TextRequest} asks for text that opens no menu: it holds the question, a check that
  * refuses an answer or lets it through, and the steps that get the accepted answer or how the ask ended. A plugin
  * without menus builds the prompts with {@code new Prompts(parts, mode, bedrock, scheduler::delayedAsync)} over a
- * {@link so.alaz.taffy.gui.Menus.Parts}, asks with a {@code TextRequest} only and calls
- * {@link so.alaz.taffy.gui.Prompts#shutdown()} at disable.
+ * {@link so.alaz.taffy.gui.Menus.Parts}, asks with no {@code PromptRequest} and calls
+ * {@link so.alaz.taffy.gui.Prompts#shutdown()} at disable. From 0.6.1 a {@link so.alaz.taffy.gui.ConfirmRequest},
+ * which is experimental, asks the player to confirm, in a confirmation dialog under {@code PromptMode.DIALOG} and in
+ * chat otherwise, with a confirm and a cancel link for a Java player; it reads the keys of
+ * {@link so.alaz.taffy.gui.Prompts#CONFIRM_KEYS} as well.
  *
  * <p>No lang file ships with the library. {@link so.alaz.taffy.gui.Menus#keys(java.util.Collection)} lists the lang
  * keys the plugin's menus read with no other text to fall back to, and {@link so.alaz.taffy.gui.Prompts#KEYS} the

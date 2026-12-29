@@ -940,7 +940,7 @@ public final class Menus {
                 boolean latest = session.loadToken() == token;
                 session.loadEnded(token);
                 if (latest && failed && !session.closed() && !session.retired()) {
-                    player.sendMessage(parts.text().render(parts.locales().apply(player), ERROR));
+                    player.sendMessage(parts.text().render(player, parts.locales().apply(player), ERROR));
                     feedback.play(player, Cue.FAIL);
                 }
                 return null;
