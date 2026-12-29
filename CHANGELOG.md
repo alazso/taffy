@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.8] - Unreleased
+## [0.5.8] - 2026-12-28
 
 ### Changed
 - The Javadoc of `PermissionProvider` names `addTempGroup` for a group that must end without a write from
