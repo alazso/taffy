@@ -1,14 +1,17 @@
 package so.alaz.taffy.platform;
 
+import io.papermc.paper.entity.TeleportFlag;
 import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.Test;
@@ -46,8 +49,10 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -1494,5 +1499,614 @@ final class SchedulerTest {
 
         assertThat(retiredRuns).hasValue(1);
         assertThat(taskRuns).hasValue(0);
+    }
+
+    private CompletableFuture<Chunk> chunkLoad(Chunk chunk) {
+        CompletableFuture<Chunk> load = new CompletableFuture<>();
+        when(world.getChunkAtAsync(3, -2)).thenReturn(load);
+        when(regionScheduler.run(eq(plugin), eq(world), anyInt(), anyInt(), any())).thenAnswer(this::enqueueRegion);
+        when(chunk.isLoaded()).thenReturn(true);
+        return load;
+    }
+
+    private static Location crate(World world) {
+        return new Location(world, 50.5, 64, -20);
+    }
+
+    @Test
+    void withChunkLoadsTheChunkHoldingTheBlockThenRunsTheTaskOnItsRegion() {
+        Chunk chunk = mock(Chunk.class);
+        CompletableFuture<Chunk> load = chunkLoad(chunk);
+        AtomicReference<Chunk> given = new AtomicReference<>();
+
+        CompletableFuture<String> result = scheduler.withChunk(crate(world), loaded -> {
+            given.set(loaded);
+            return "placed";
+        });
+
+        verifyNoInteractions(regionScheduler);
+        load.complete(chunk);
+        verify(regionScheduler).run(eq(plugin), eq(world), eq(3), eq(-2), any());
+        assertThat(result).isNotDone();
+        runQueued();
+
+        assertThat(result).isCompletedWithValue("placed");
+        assertThat(given).hasValue(chunk);
+    }
+
+    @Test
+    void withChunkQueuesTheTaskWhenTheChunkIsAlreadyLoaded() {
+        Chunk chunk = mock(Chunk.class);
+        chunkLoad(chunk).complete(chunk);
+
+        CompletableFuture<Integer> result = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+
+        assertThat(result).isNotDone();
+        assertThat(taskRuns).hasValue(0);
+        runQueued();
+        assertThat(result).isCompletedWithValue(1);
+    }
+
+    @Test
+    void withChunkTakesTheChunkFromTheLocationAtTheCall() {
+        Chunk unloaded = mock(Chunk.class);
+        Chunk loaded = mock(Chunk.class);
+        CompletableFuture<Chunk> first = new CompletableFuture<>();
+        when(world.getChunkAtAsync(3, -2)).thenReturn(first).thenReturn(CompletableFuture.completedFuture(loaded));
+        when(regionScheduler.run(eq(plugin), eq(world), anyInt(), anyInt(), any())).thenAnswer(this::enqueueRegion);
+        when(loaded.isLoaded()).thenReturn(true);
+        Location location = crate(world);
+
+        CompletableFuture<Integer> result = scheduler.withChunk(location, chunk -> taskRuns.incrementAndGet());
+        location.setX(500);
+        location.setZ(500);
+        first.complete(unloaded);
+        runQueued();
+        runQueued();
+
+        assertThat(result).isCompletedWithValue(1);
+        verify(world, times(2)).getChunkAtAsync(3, -2);
+        verify(world, never()).getChunkAtAsync(31, 31);
+        verify(regionScheduler, times(2)).run(eq(plugin), eq(world), eq(3), eq(-2), any());
+        verify(regionScheduler, never()).run(eq(plugin), eq(world), eq(31), eq(31), any());
+    }
+
+    @Test
+    void withChunkLoadsAgainWhenTheChunkUnloadedBeforeTheTaskRan() {
+        Chunk unloaded = mock(Chunk.class);
+        Chunk loaded = mock(Chunk.class);
+        when(world.getChunkAtAsync(3, -2))
+            .thenReturn(CompletableFuture.completedFuture(unloaded))
+            .thenReturn(CompletableFuture.completedFuture(loaded));
+        when(regionScheduler.run(eq(plugin), eq(world), anyInt(), anyInt(), any())).thenAnswer(this::enqueueRegion);
+        when(unloaded.isLoaded()).thenReturn(false);
+        when(loaded.isLoaded()).thenReturn(true);
+        List<Chunk> given = new ArrayList<>();
+
+        CompletableFuture<Chunk> result = scheduler.withChunk(crate(world), chunk -> {
+            given.add(chunk);
+            return chunk;
+        });
+        runQueued();
+        assertThat(result).isNotDone();
+        runQueued();
+
+        assertThat(result).isCompletedWithValue(loaded);
+        assertThat(given).containsExactly(loaded);
+        verify(world, times(2)).getChunkAtAsync(3, -2);
+    }
+
+    @Test
+    void withChunkCarriesATaskFailureInTheFutureWithoutAReport() throws Exception {
+        Chunk chunk = mock(Chunk.class);
+        chunkLoad(chunk).complete(chunk);
+        for (Throwable failure : List.of(new IllegalStateException("broken"), new AssertionError("broken"),
+            new IOException("unreadable"))) {
+            CompletableFuture<Object> result = scheduler.withChunk(crate(world), loaded -> {
+                sneakyThrow(failure);
+                return null;
+            });
+            runQueued();
+
+            assertThat(result.exceptionNow()).isSameAs(failure);
+        }
+        assertThat(reports).isEmpty();
+        assertThat(handledReports).isEmpty();
+    }
+
+    @Test
+    void withChunkCompletesWithNullWhenTheTaskReturnsNull() {
+        Chunk chunk = mock(Chunk.class);
+        chunkLoad(chunk).complete(chunk);
+
+        CompletableFuture<Object> result = scheduler.withChunk(crate(world), loaded -> null);
+        runQueued();
+
+        assertThat(result).isCompletedWithValue(null);
+    }
+
+    @Test
+    void withChunkFailsWhenPaperGivesNoChunkOrTheLoadFailsOrThrows() {
+        Chunk chunk = mock(Chunk.class);
+        CompletableFuture<Chunk> load = chunkLoad(chunk);
+        CompletableFuture<Object> none = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+        load.complete(null);
+
+        assertThat(none.exceptionNow()).isInstanceOf(IllegalStateException.class)
+            .hasMessage("The chunk 3, -2 did not load");
+
+        IllegalStateException failure = new IllegalStateException("the region file is broken");
+        when(world.getChunkAtAsync(3, -2)).thenReturn(CompletableFuture.failedFuture(failure));
+        CompletableFuture<Object> failed = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+        assertThat(failed.exceptionNow()).isSameAs(failure);
+
+        IllegalArgumentException thrown = new IllegalArgumentException("out of the world border");
+        when(world.getChunkAtAsync(3, -2)).thenThrow(thrown);
+        CompletableFuture<Object> refused = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+        assertThat(refused.exceptionNow()).isSameAs(thrown);
+
+        assertThat(queued).isEmpty();
+        assertThat(taskRuns).hasValue(0);
+    }
+
+    @Test
+    void aDisabledPluginRefusesWithChunkWithoutLoading() {
+        when(plugin.isEnabled()).thenReturn(false);
+
+        CompletableFuture<Object> result = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+
+        assertThat(result.exceptionNow()).isInstanceOf(RejectedExecutionException.class)
+            .hasMessage("Host is disabling, so the region of chunk 3, -2 accepts no work");
+        verify(world, never()).getChunkAtAsync(anyInt(), anyInt());
+    }
+
+    @Test
+    void withChunkIsRefusedWhenThePluginDisablesBeforeTheLoadCompletes() {
+        Chunk chunk = mock(Chunk.class);
+        CompletableFuture<Chunk> load = chunkLoad(chunk);
+        CompletableFuture<Object> result = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+
+        when(plugin.isEnabled()).thenReturn(false);
+        load.complete(chunk);
+
+        assertThat(result.exceptionNow()).isInstanceOf(RejectedExecutionException.class);
+        verifyNoInteractions(regionScheduler);
+    }
+
+    @Test
+    void withChunkIsRefusedWhenRegionSchedulingThrowsAndCarriesAnyOtherThrow() {
+        Chunk chunk = mock(Chunk.class);
+        when(chunk.isLoaded()).thenReturn(true);
+        when(world.getChunkAtAsync(3, -2)).thenReturn(CompletableFuture.completedFuture(chunk));
+        when(regionScheduler.run(eq(plugin), eq(world), anyInt(), anyInt(), any()))
+            .thenThrow(new IllegalPluginAccessException("disabled"));
+        CompletableFuture<Object> refused = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+
+        IllegalStateException failure = new IllegalStateException("no region");
+        when(regionScheduler.run(eq(plugin), eq(world), anyInt(), anyInt(), any())).thenThrow(failure);
+        CompletableFuture<Object> failed = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+
+        assertThat(refused.exceptionNow()).isInstanceOf(RejectedExecutionException.class);
+        assertThat(failed.exceptionNow()).isSameAs(failure);
+        assertThat(taskRuns).hasValue(0);
+    }
+
+    @Test
+    void withChunkIsRefusedWhenThePluginIsDisablingAtTheTasksTurn() {
+        Chunk chunk = mock(Chunk.class);
+        chunkLoad(chunk).complete(chunk);
+        CompletableFuture<Object> result = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+
+        when(plugin.isEnabled()).thenReturn(false);
+        runQueued();
+
+        assertThat(result.exceptionNow()).isInstanceOf(RejectedExecutionException.class);
+        assertThat(taskRuns).hasValue(0);
+    }
+
+    @Test
+    void closeRefusesAWithChunkWaitingForItsLoadOrForItsRegionTask() {
+        Chunk chunk = mock(Chunk.class);
+        CompletableFuture<Chunk> load = chunkLoad(chunk);
+        CompletableFuture<Object> loading = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+        scheduler.close();
+        load.complete(chunk);
+
+        CompletableFuture<Object> queuedTask = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+        scheduler.close();
+        runQueued();
+
+        assertThat(loading.exceptionNow()).isInstanceOf(RejectedExecutionException.class);
+        assertThat(queuedTask.exceptionNow()).isInstanceOf(RejectedExecutionException.class);
+        assertThat(taskRuns).hasValue(0);
+        verify(regionScheduler).run(eq(plugin), eq(world), eq(3), eq(-2), any());
+    }
+
+    @Test
+    void closeLeavesAWithChunkTaskThatHasStartedToCompleteWithItsResult() {
+        Chunk chunk = mock(Chunk.class);
+        chunkLoad(chunk).complete(chunk);
+        CompletableFuture<String> result = scheduler.withChunk(crate(world), loaded -> {
+            scheduler.close();
+            return "written";
+        });
+        runQueued();
+        scheduler.close();
+
+        assertThat(result).isCompletedWithValue("written");
+    }
+
+    @Test
+    void aWithChunkCallAcceptedAsThePluginStopsBeingEnabledIsRefused() {
+        Chunk chunk = mock(Chunk.class);
+        CompletableFuture<Chunk> load = chunkLoad(chunk);
+        when(plugin.isEnabled()).thenReturn(true, false);
+
+        CompletableFuture<Object> result = scheduler.withChunk(crate(world), loaded -> taskRuns.incrementAndGet());
+        load.complete(chunk);
+        runQueued();
+
+        assertThat(result.exceptionNow()).isInstanceOf(RejectedExecutionException.class);
+        assertThat(taskRuns).hasValue(0);
+    }
+
+    @Test
+    void withChunkRunsAndCompletesOnTheThreadThatRunsTheRegionTask() throws Exception {
+        Chunk chunk = mock(Chunk.class);
+        chunkLoad(chunk).complete(chunk);
+        AtomicReference<String> taskThread = new AtomicReference<>();
+        AtomicReference<String> completionThread = new AtomicReference<>();
+        CompletableFuture<Void> observed = scheduler.withChunk(crate(world), loaded -> {
+            taskThread.set(Thread.currentThread().getName());
+            return null;
+        }).thenRun(() -> completionThread.set(Thread.currentThread().getName()));
+
+        Thread region = new Thread(this::runQueued, "simulated-region");
+        region.start();
+        region.join();
+
+        assertThat(observed).isCompleted();
+        assertThat(taskThread).hasValue("simulated-region");
+        assertThat(completionThread).hasValue("simulated-region");
+    }
+
+    @Test
+    void withChunkRefusesANullTaskOrAWorldlessLocationBeforeAnything() {
+        assertThatNullPointerException().isThrownBy(() -> scheduler.withChunk(crate(world), null))
+            .withMessage("task");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.withChunk(null, loaded -> null))
+            .withMessage("location");
+        assertThatNullPointerException()
+            .isThrownBy(() -> scheduler.withChunk(new Location(null, 0, 0, 0), loaded -> null))
+            .withMessage("location world");
+        verifyNoInteractions(world, regionScheduler);
+    }
+
+    private CompletableFuture<Boolean> paperTeleport() {
+        CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        when(player.getUniqueId()).thenReturn(playerId);
+        when(player.teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class)))
+            .thenReturn(answer);
+        return answer;
+    }
+
+    @Test
+    void teleportAsyncStartsOnTheEntitysThreadAndCompletesWithPapersAnswer() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+        runQueued();
+        verify(player).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+        assertThat(result).isNotDone();
+        answer.complete(true);
+
+        assertThat(result).isCompletedWithValue(true);
+        verify(entityScheduler).run(eq(plugin), any(), any());
+    }
+
+    @Test
+    void teleportAsyncWithoutACausePassesPluginAndNoFlags() {
+        paperTeleport();
+        Location target = crate(world);
+        ArgumentCaptor<TeleportFlag[]> flags = ArgumentCaptor.forClass(TeleportFlag[].class);
+
+        scheduler.teleportAsync(player, target);
+        runQueued();
+
+        verify(player).teleportAsync(eq(target), eq(TeleportCause.PLUGIN), flags.capture());
+        assertThat(flags.getAllValues()).allSatisfy(value -> assertThat(value).isEmpty());
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class));
+        verify(player, never()).teleportAsync(any(Location.class));
+    }
+
+    @Test
+    void teleportAsyncPassesTheCauseAndCopiesTheTargetAndFlagsAtTheCall() {
+        paperTeleport();
+        Location target = crate(world);
+        TeleportFlag[] flags = {TeleportFlag.Relative.VELOCITY_X};
+        ArgumentCaptor<Location> moved = ArgumentCaptor.forClass(Location.class);
+        ArgumentCaptor<TeleportFlag> passed = ArgumentCaptor.forClass(TeleportFlag.class);
+
+        scheduler.teleportAsync(player, target, TeleportCause.COMMAND, flags);
+        target.setX(1_000);
+        flags[0] = TeleportFlag.Relative.VELOCITY_Y;
+        runQueued();
+
+        verify(player).teleportAsync(moved.capture(), eq(TeleportCause.COMMAND), passed.capture());
+        assertThat(moved.getValue()).isNotSameAs(target);
+        assertThat(moved.getValue().getX()).isEqualTo(50.5);
+        assertThat(passed.getAllValues()).containsExactly(TeleportFlag.Relative.VELOCITY_X);
+    }
+
+    @Test
+    void teleportAsyncCompletesWithFalseWhenPaperRefuses() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        answer.complete(false);
+
+        assertThat(result).isCompletedWithValue(false);
+    }
+
+    @Test
+    void teleportAsyncHopsToTheEntitysThreadWhenPaperAnswersElsewhere() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        answer.complete(true);
+
+        assertThat(result).isNotDone();
+        verify(entityScheduler, times(2)).run(eq(plugin), any(), any());
+        runQueued();
+        assertThat(result).isCompletedWithValue(true);
+    }
+
+    @Test
+    void teleportAsyncFailsAsUnavailableWhenTheEntityRetiresBeforeTheAnswerArrives() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        List<Runnable> retired = new ArrayList<>();
+        when(entityScheduler.run(eq(plugin), any(), any())).thenAnswer(call -> {
+            retired.add(call.getArgument(2));
+            return enqueue(call);
+        });
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        answer.complete(true);
+        retired.getLast().run();
+
+        CompletableFuture<Boolean> secondAnswer = new CompletableFuture<>();
+        when(player.teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class)))
+            .thenReturn(secondAnswer);
+        CompletableFuture<Boolean> removed = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        when(entityScheduler.run(eq(plugin), any(), any())).thenReturn(null);
+        secondAnswer.complete(true);
+
+        assertThat(result.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        assertThat(((EntityUnavailableException) result.exceptionNow()).id()).isEqualTo(playerId);
+        assertThat(removed.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+    }
+
+    @Test
+    void teleportAsyncCarriesPapersFailureWithoutAReport() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+        IllegalStateException failure = new IllegalStateException("the world is generating");
+        CompletableFuture<Boolean> failed = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        answer.completeExceptionally(failure);
+
+        IllegalArgumentException thrown = new IllegalArgumentException("the location is not finite");
+        when(player.teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class)))
+            .thenThrow(thrown);
+        CompletableFuture<Boolean> refused = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+
+        IllegalStateException scheduling = new IllegalStateException("no scheduler");
+        when(entityScheduler.run(eq(plugin), any(), any())).thenThrow(scheduling);
+        CompletableFuture<Boolean> unscheduled = scheduler.teleportAsync(player, crate(world));
+
+        assertThat(failed.exceptionNow()).isSameAs(failure);
+        assertThat(refused.exceptionNow()).isSameAs(thrown);
+        assertThat(unscheduled.exceptionNow()).isSameAs(scheduling);
+        assertThat(reports).isEmpty();
+        assertThat(handledReports).isEmpty();
+    }
+
+    @Test
+    void teleportAsyncFailsAsUnavailableForARemovedOrRetiringEntity() {
+        paperTeleport();
+        when(entityScheduler.run(eq(plugin), any(), any())).thenReturn(null);
+        CompletableFuture<Boolean> removed = scheduler.teleportAsync(player, crate(world));
+
+        AtomicReference<Runnable> retired = new AtomicReference<>();
+        when(entityScheduler.run(eq(plugin), any(), any())).thenAnswer(call -> {
+            retired.set(call.getArgument(2));
+            return enqueue(call);
+        });
+        CompletableFuture<Boolean> retiring = scheduler.teleportAsync(player, crate(world));
+        retired.get().run();
+        runQueued();
+
+        assertThat(removed.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        assertThat(retiring.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+    }
+
+    @Test
+    void aDisabledPluginRefusesTeleportAsyncAsUnavailable() {
+        paperTeleport();
+        when(plugin.isEnabled()).thenReturn(false);
+        CompletableFuture<Boolean> disabled = scheduler.teleportAsync(player, crate(world));
+
+        when(plugin.isEnabled()).thenReturn(true);
+        when(entityScheduler.run(eq(plugin), any(), any())).thenThrow(new IllegalPluginAccessException("disabled"));
+        CompletableFuture<Boolean> disabling = scheduler.teleportAsync(player, crate(world));
+
+        assertThat(disabled.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        assertThat(disabling.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+    }
+
+    @Test
+    void teleportAsyncIsUnavailableWhenThePluginIsDisablingAsTheEntitysThreadTakesIt() {
+        paperTeleport();
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+
+        when(plugin.isEnabled()).thenReturn(false);
+        runQueued();
+
+        assertThat(result.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+    }
+
+    @Test
+    void closeRefusesATeleportThatHasNotStartedAndItNeverStarts() {
+        paperTeleport();
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+
+        scheduler.close();
+        runQueued();
+
+        assertThat(result.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+    }
+
+    @Test
+    void closeLeavesATeleportPaperHasBegunToCompleteWithPapersAnswer() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+
+        scheduler.close();
+        assertThat(result).isNotDone();
+        answer.complete(true);
+
+        assertThat(result).isCompletedWithValue(true);
+    }
+
+    @Test
+    void closeCompletesATeleportWhoseAnswerWaitsForTheEntitysThreadAsUnavailable() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        answer.complete(true);
+
+        when(plugin.isEnabled()).thenReturn(false);
+        scheduler.close();
+
+        assertThat(result.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        assertThat(((EntityUnavailableException) result.exceptionNow()).id()).isEqualTo(playerId);
+        when(plugin.isEnabled()).thenReturn(true);
+        runQueued();
+        assertThat(result.isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void closeLeavesATeleportWaitingForPapersAnswerAndALaterAnswerCompletesIt() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+
+        scheduler.close();
+        answer.complete(false);
+        assertThat(result).isNotDone();
+        runQueued();
+
+        assertThat(result).isCompletedWithValue(false);
+    }
+
+    @Test
+    void aTeleportAnswerHandedBackWhileThePluginIsDisablingIsUnavailable() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        answer.complete(true);
+
+        when(plugin.isEnabled()).thenReturn(false);
+        runQueued();
+
+        assertThat(result.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+    }
+
+    @Test
+    void aTeleportAnswerWhoseHandBackCannotBeScheduledCarriesTheFailureOrIsUnavailable() {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        CompletableFuture<Boolean> failed = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        IllegalStateException scheduling = new IllegalStateException("no scheduler");
+        doThrow(scheduling).when(entityScheduler).run(eq(plugin), any(), any());
+        answer.complete(true);
+
+        CompletableFuture<Boolean> secondAnswer = new CompletableFuture<>();
+        doAnswer(this::enqueue).when(entityScheduler).run(eq(plugin), any(), any());
+        when(player.teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class)))
+            .thenReturn(secondAnswer);
+        CompletableFuture<Boolean> refused = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+        doThrow(new IllegalPluginAccessException("disabled")).when(entityScheduler).run(eq(plugin), any(), any());
+        secondAnswer.complete(true);
+
+        assertThat(failed.exceptionNow()).isSameAs(scheduling);
+        assertThat(refused.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        assertThat(reports).isEmpty();
+        assertThat(handledReports).isEmpty();
+    }
+
+    @Test
+    void aTeleportAcceptedAsThePluginStopsBeingEnabledIsUnavailable() {
+        paperTeleport();
+        when(plugin.isEnabled()).thenReturn(true, false);
+
+        CompletableFuture<Boolean> result = scheduler.teleportAsync(player, crate(world));
+        runQueued();
+
+        assertThat(result.exceptionNow()).isInstanceOf(EntityUnavailableException.class);
+        verify(player, never()).teleportAsync(any(Location.class), any(TeleportCause.class), any(TeleportFlag[].class));
+    }
+
+    @Test
+    void teleportAsyncCompletesOnTheThreadThatOwnsTheEntity() throws Exception {
+        CompletableFuture<Boolean> answer = paperTeleport();
+        AtomicReference<String> completionThread = new AtomicReference<>();
+        CompletableFuture<Void> observed = scheduler.teleportAsync(player, crate(world))
+            .thenRun(() -> completionThread.set(Thread.currentThread().getName()));
+        runQueued();
+        answer.complete(true);
+
+        Thread region = new Thread(this::runQueued, "simulated-region");
+        region.start();
+        region.join();
+
+        assertThat(observed).isCompleted();
+        assertThat(completionThread).hasValue("simulated-region");
+    }
+
+    @Test
+    void teleportAsyncRefusesNullsBeforeSchedulingAnything() {
+        Location target = crate(world);
+
+        assertThatNullPointerException().isThrownBy(() -> scheduler.teleportAsync(null, target))
+            .withMessage("entity");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.teleportAsync(player, null))
+            .withMessage("target");
+        assertThatNullPointerException()
+            .isThrownBy(() -> scheduler.teleportAsync(player, new Location(null, 0, 0, 0)))
+            .withMessage("target world");
+        assertThatNullPointerException().isThrownBy(() -> scheduler.teleportAsync(player, target, null))
+            .withMessage("cause");
+        assertThatNullPointerException()
+            .isThrownBy(() -> scheduler.teleportAsync(player, target, TeleportCause.PLUGIN, (TeleportFlag[]) null));
+        assertThatNullPointerException()
+            .isThrownBy(() -> scheduler.teleportAsync(player, target, TeleportCause.PLUGIN, (TeleportFlag) null))
+            .withMessage("flag");
+        verifyNoInteractions(entityScheduler);
     }
 }

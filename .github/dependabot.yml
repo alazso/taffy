@@ -104,6 +104,7 @@ updates:
           - "org.assertj:*"
           - "org.mockito:*"
           - "org.testcontainers:*"
+          - "org.openjdk.jmh:*"
 
   - package-ecosystem: gradle
     directory: /tooling

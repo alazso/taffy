@@ -3,6 +3,37 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.6.2] - Unreleased
+
+### Added
+- `Scheduler.withChunk(location, task)` loads the chunk holding the block of a `Location`, generating it if it does
+  not exist, then runs `task` with that `Chunk` on the region thread that owns it and returns a `CompletableFuture`
+  completed there with what the task returns or throws. A chunk that unloaded before the task's turn is loaded again
+  first, and no plugin chunk ticket is added. The future completes with `RejectedExecutionException` when the plugin
+  is disabling or `close()` runs before the task starts.
+- `Scheduler.teleportAsync(entity, target)` and `Scheduler.teleportAsync(entity, target, cause, flags...)` start
+  Paper's `Entity.teleportAsync` on the entity's thread and complete a `CompletableFuture<Boolean>` with Paper's
+  answer on a thread that owns the entity. The future completes with `EntityUnavailableException`, and the teleport
+  never starts, when the entity is removed or retires, the plugin is disabling, or `close()` runs before the entity's
+  thread takes the teleport. When Paper answers on a thread that does not own the entity, the same events before the
+  answer reaches the entity's thread also complete the future with `EntityUnavailableException`, though the entity
+  may already have moved. Paper handles vehicles and passengers as its own `teleportAsync` does.
+- `ExpiringCache<K, V>` keeps at most a set number of values by key in memory, each for a set time after it is
+  stored, and needs only the JDK. `get(key, loader)` returns the value the key holds, or runs the loader on the
+  calling thread without the cache's lock and stores what it gives; a load that ends while the key holds a value
+  returns that value instead. A loader that throws stores nothing and is not remembered, and one that returns `null`
+  throws `NullPointerException`. Reading a value does not extend its time, a new key at the maximum drops the key
+  used longest ago, and `getIfPresent`, `put`, `forget`, `clear` and `size` complete it. A load running when
+  `forget` or `clear` is called stores nothing. The cache owns no thread and may be used from any thread.
+- `Sounds.play(player, spec, progress)` plays a sound spec with its pitch raised by a new fourth token, the rise,
+  times a progress from 0 to 1 the caller gives, as in `"minecraft:block.note_block.hat 1 0.8 0.8"`, for a tick
+  sound that climbs over the frames of an animation. The pitch played is clamped to 0.5 to 2.0, the range a client
+  plays. A progress outside 0 to 1 is clamped and `NaN` is 0, and a rise that is absent or not a finite number is 0.
+  `Sounds.play(player, spec)` reads no rise and plays as before.
+- The `alaz` catalog has `alaz.jmh.core` and `alaz.jmh.generator.annprocess` (`org.openjdk.jmh:jmh-core` and
+  `org.openjdk.jmh:jmh-generator-annprocess` 1.37) for a plugin's own JMH benchmarks. Taffy measures
+  `Formula.compile` and `Formula.evaluate` with them.
+
 ## [0.6.1] - 2026-12-29
 
 ### Added

@@ -1,11 +1,14 @@
 package so.alaz.taffy.platform;
 
+import io.papermc.paper.entity.TeleportFlag;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.CheckReturnValue;
@@ -24,6 +27,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -31,17 +35,18 @@ import java.util.function.Supplier;
  * bound to the owning plugin, and Paper cancels them when it disables. {@code Bukkit.getScheduler()} is
  * unsupported on Folia and is never called.
  *
- * <p>The scheduler never waits for work and never runs leftover work on its own. When the plugin is not
- * enabled (before {@code onEnable} or once it is disabling), {@link #global}, {@link #async},
- * {@link #delayedAsync} and {@link #repeatingAsync} return {@code false} and run nothing,
- * {@link #entity(Entity, Runnable, Runnable)} runs {@code retired} on the calling thread, {@link #dispatch}
- * completes exceptionally, {@link #asyncExecutor} rejects, and {@link #asyncOrRun} runs the task on the calling
- * thread. The methods that return a {@link ScheduledTask} ({@link #repeatingAsyncTask}, {@link #delayedGlobal},
- * {@link #repeatingGlobal}, {@link #delayedEntity}, {@link #repeatingEntity}, {@link #region},
- * {@link #delayedRegion}, {@link #repeatingRegion} and the four {@code repeating...WithHandle} methods) return
- * {@code null} and run nothing, and the entity ones first run {@code retired} on the calling thread. A
- * {@code null} from them always means the task was refused: besides a plugin that is not enabled, only an entity
- * that is already removed gives one.
+ * <p>The scheduler never waits for work and never runs leftover work on its own. When the plugin is not enabled (before
+ * {@code onEnable} or once it is disabling), {@link #global}, {@link #async}, {@link #delayedAsync} and
+ * {@link #repeatingAsync} return {@code false} and run nothing, {@link #entity(Entity, Runnable, Runnable)} runs
+ * {@code retired} on the calling thread, {@link #dispatch} completes exceptionally, {@link #withChunk} completes
+ * exceptionally with {@link RejectedExecutionException} and
+ * {@link #teleportAsync(Entity, Location, TeleportCause, TeleportFlag...)} with {@link EntityUnavailableException},
+ * {@link #asyncExecutor} rejects, and {@link #asyncOrRun} runs the task on the calling thread. The methods that return
+ * a {@link ScheduledTask} ({@link #repeatingAsyncTask}, {@link #delayedGlobal}, {@link #repeatingGlobal},
+ * {@link #delayedEntity}, {@link #repeatingEntity}, {@link #region}, {@link #delayedRegion}, {@link #repeatingRegion}
+ * and the four {@code repeating...WithHandle} methods) return {@code null} and run nothing, and the entity ones first
+ * run {@code retired} on the calling thread. A {@code null} from them always means the task was refused: besides a
+ * plugin that is not enabled, only an entity that is already removed gives one.
  *
  * <p>A returned {@link ScheduledTask} is Paper's own handle, and its {@code cancel()} stops that one task. The
  * global, entity and region schedulers count in server ticks of 50 ms, so a {@link Duration} given to
@@ -61,7 +66,9 @@ import java.util.function.Supplier;
  *
  * <p>A task Paper accepted but has not run by the time the owning plugin disables may never run: an entity
  * task then runs neither its task nor its retired callback, and a delayed task is cancelled. {@link #close}
- * completes the future of a {@link #dispatch} whose task has not started, as a refused call does. Work that must
+ * completes the future of a {@link #dispatch} or {@link #withChunk} whose task has not started, and of a
+ * {@link #teleportAsync(Entity, Location, TeleportCause, TeleportFlag...)} whose teleport has not started or whose
+ * answer waits for the entity's thread, as a refused call does. Work that must
  * settle is tracked by its caller in {@link PendingSettlements} before it is scheduled, and settled while
  * the plugin disables. {@link PendingSettlements#settleAll} does not see an entry tracked after it began, so a
  * caller whose scheduling call is refused starts the entry itself.
@@ -80,7 +87,8 @@ import java.util.function.Supplier;
  * {@link ErrorReports#reportUnhandled}, since nothing handles the error.
  * Each throw is reported once: a repeating task that throws on several runs is reported for each of them. A task
  * or {@code retired} callback run on the calling thread is not reported, and what it throws reaches the caller.
- * {@link #dispatch} reports nothing: its future carries what the task threw.
+ * {@link #dispatch}, {@link #withChunk} and {@link #teleportAsync(Entity, Location, TeleportCause, TeleportFlag...)}
+ * report nothing: their futures carry what failed.
  *
  * <p>Every method may be called from any thread. {@link #dispatch} with an entity tag looks the player up on
  * the server from the calling thread.
@@ -111,7 +119,7 @@ public final class Scheduler implements Dispatcher {
     private final Server server;
     private final Mode mode;
     private final List<ScheduledTask> repeating = new CopyOnWriteArrayList<>();
-    private final Set<Dispatch<?>> dispatches = ConcurrentHashMap.newKeySet();
+    private final Set<Pending> pending = ConcurrentHashMap.newKeySet();
 
     /**
      * A scheduler whose tasks are owned by {@code plugin} and run on that plugin's server. A task Paper runs that
@@ -355,17 +363,65 @@ public final class Scheduler implements Dispatcher {
     }
 
     /**
+     * Loads the chunk holding the block of {@code location}, generating it when it does not exist yet, then runs
+     * {@code task} with that chunk on the region thread that owns it and completes the returned future on that
+     * thread with what {@code task} returns, or with what it threw. On Paper that thread is the main thread. The
+     * chunk is loaded when {@code task} starts: a chunk that unloaded between the load and the task's turn is loaded
+     * again first. Nothing keeps the chunk loaded once {@code task} returns, and no plugin chunk ticket is added. The
+     * chunk is taken from the world and the block coordinates {@code location} has when the call is made, as
+     * {@link #region} takes it. The task is queued, also when the chunk is loaded and the caller is on its region
+     * thread, so it never runs before this method returns.
+     *
+     * <p>The future completes with {@link RejectedExecutionException}, and {@code task} never runs, when the plugin
+     * is not enabled (before {@code onEnable} or once it is disabling) at the call, when the load completes or when
+     * the task's turn comes, and when {@link #close} runs before the task starts. It completes with what the load
+     * failed with, or with {@link IllegalStateException} when Paper's load gives no chunk, and {@code task} then
+     * never runs. A world that unloads while the chunk loads may never answer, and the future then completes only
+     * when {@link #close} runs.
+     *
+     * <p>A stage added to the future without an executor runs on the region thread only when it is added before the
+     * future completes, and otherwise on the thread that adds it, so work that needs the chunk's thread goes in
+     * {@code task}. Waiting for the future on a server thread can block that thread for good. What {@code task}
+     * throws is not reported to the {@link ErrorReports}: the future carries it.
+     *
+     * @throws NullPointerException when {@code location} or {@code task} is {@code null}, or {@code location} has no
+     *     world, before anything is scheduled
+     * @throws IllegalArgumentException when the world of {@code location} is unloaded, as
+     *     {@link Location#getWorld()} throws it, before anything is scheduled
+     * @since 0.6.2
+     */
+    public <T> CompletableFuture<T> withChunk(Location location, Function<Chunk, T> task) {
+        Objects.requireNonNull(location, "location");
+        Objects.requireNonNull(task, "task");
+        World world = Objects.requireNonNull(location.getWorld(), "location world");
+        ChunkRun<T> run = new ChunkRun<>(world, location.getBlockX() >> 4, location.getBlockZ() >> 4, task);
+        track(run, run.result);
+        if (plugin.isEnabled()) {
+            run.load();
+        }
+        // close() may have finished its pass before the call was tracked, so the call is refused directly.
+        if (!plugin.isEnabled()) {
+            run.refuse();
+        }
+        return run.result;
+    }
+
+    /**
      * Cancels every task {@link #repeatingAsync}, {@link #repeatingAsyncTask}, {@link #repeatingGlobal},
-     * {@link #repeatingEntity}, {@link #repeatingRegion} and the {@code repeating...WithHandle} methods started
-     * through this instance, whichever class
-     * started it, and completes every future {@link #dispatch} returned whose task has not started, as a refused
-     * call does: with {@link RejectedExecutionException} for {@link ThreadTag#GLOBAL} and {@link ThreadTag#ASYNC},
-     * and with {@link EntityUnavailableException} for an entity tag. A task whose future is completed here never runs,
-     * also when Paper still runs what it accepted. A run already in progress finishes, and the future of a
-     * dispatched task that has started completes with what the task returns or throws. Other one-shot tasks are
-     * left to Paper. The owning plugin calls this while it disables, at the place the order in the package
-     * description gives it. The instance stays usable: a repeating task started, or a dispatch made, after the
-     * call or while it runs is handled by the next call.
+     * {@link #repeatingEntity}, {@link #repeatingRegion} and the {@code repeating...WithHandle} methods started through
+     * this instance, whichever class started it, and completes every future {@link #dispatch} returned whose task has
+     * not started, as a refused call does: with {@link RejectedExecutionException} for {@link ThreadTag#GLOBAL} and
+     * {@link ThreadTag#ASYNC}, and with {@link EntityUnavailableException} for an entity tag. It also completes the
+     * future of every {@link #withChunk} whose task has not started with {@link RejectedExecutionException}, and of
+     * every {@link #teleportAsync(Entity, Location, TeleportCause, TeleportFlag...)} whose teleport has not started
+     * with {@link EntityUnavailableException}. A task or teleport that has not started when its future is completed
+     * here never runs, also when Paper still runs what it accepted. A run already in progress finishes: the future of a
+     * dispatched or {@link #withChunk} task that has started completes with what the task returns or throws, and a
+     * teleport Paper has begun is left to Paper's answer, unless that answer is waiting for the entity's thread, in
+     * which case the future completes with {@link EntityUnavailableException}. Other one-shot tasks are left to Paper.
+     * The owning plugin calls this while it disables, at the place the order in the package description gives it. The
+     * instance stays usable: a repeating task started, or a dispatch made, after the call or while it runs is handled
+     * by the next call.
      */
     public void close() {
         // A task tracked during this pass is not in the snapshot being iterated and stays tracked.
@@ -373,7 +429,7 @@ public final class Scheduler implements Dispatcher {
             task.cancel();
             repeating.remove(task);
         }
-        dispatches.forEach(Dispatch::refuse);
+        pending.forEach(Pending::refuse);
     }
 
     /**
@@ -494,6 +550,84 @@ public final class Scheduler implements Dispatcher {
     }
 
     /**
+     * {@link #teleportAsync(Entity, Location, TeleportCause, TeleportFlag...)} with {@link TeleportCause#PLUGIN},
+     * the cause Paper's {@link Entity#teleportAsync(Location)} passes, and no flags.
+     *
+     * @throws NullPointerException when {@code entity} or {@code target} is {@code null}, or {@code target} has no
+     *     world, before anything is scheduled
+     * @throws IllegalArgumentException when the world of {@code target} is unloaded, as
+     *     {@link Location#getWorld()} throws it, before anything is scheduled
+     * @since 0.6.2
+     */
+    public CompletableFuture<Boolean> teleportAsync(Entity entity, Location target) {
+        return teleportAsync(entity, target, TeleportCause.PLUGIN);
+    }
+
+    /**
+     * Teleports {@code entity} to {@code target} with Paper's
+     * {@link Entity#teleportAsync(Location, TeleportCause, TeleportFlag...)}, started on the region thread that owns
+     * the entity, and completes the returned future on a thread that owns the entity once Paper has answered: with
+     * {@code true} when the entity moved, with {@code false} when Paper refused the teleport or a listener cancelled
+     * it, and with what Paper's teleport threw or failed with otherwise. On Paper that thread is the main thread. On
+     * Folia it is the thread of the region the entity is in when Paper answers, which after a move to another region
+     * is that region's. The teleport is queued, also when the caller is on the entity's thread, so it never starts
+     * before this method returns. {@code target} and {@code flags} are copied at the call, so a later change to them
+     * does not change the teleport.
+     *
+     * <p>The scheduler only moves the work between threads: Paper handles vehicles, passengers and the rest of the
+     * teleport as {@link Entity#teleportAsync(Location, TeleportCause, TeleportFlag...)} describes, and a teleport it
+     * refuses, such as a player with passengers going to another world, completes with {@code false}.
+     *
+     * <p>The future completes with {@link EntityUnavailableException} for the entity's id, as {@link #dispatch} does
+     * for an entity, and the teleport never starts, when the entity is already removed, retires before its thread takes
+     * the teleport, or the plugin is not enabled (before {@code onEnable} or once it is disabling) at the call or when
+     * the entity's thread takes the teleport, and when {@link #close} runs before the teleport starts. It also
+     * completes so, after Paper's teleport has run, when Paper answers on a thread that does not own the entity and the
+     * entity retires, the plugin is no longer enabled, or {@link #close} runs, before the answer reaches the entity's
+     * thread: the entity may then already be at {@code target}. On Folia an entity that retires while Paper teleports
+     * it completes the future with {@code false} or with {@link EntityUnavailableException}. A teleport Paper never
+     * answers, such as one into a world that unloads while Paper loads its chunks, leaves the future incomplete, also
+     * after {@link #close} runs.
+     *
+     * <p>A stage added to the future without an executor runs on the entity's thread only when it is added before the
+     * future completes, and otherwise on the thread that adds it, so a stage that touches the entity checks
+     * {@link Server#isOwnedByCurrentRegion(Entity)} or hands its work to {@link #entity(Entity, Runnable, Runnable)}.
+     * Waiting for the future on a server thread can block that thread for good. Nothing is reported to the
+     * {@link ErrorReports}: the future carries a failure.
+     *
+     * @throws NullPointerException when {@code entity}, {@code target}, {@code cause}, {@code flags} or one of the
+     *     flags is {@code null}, or {@code target} has no world, before anything is scheduled
+     * @throws IllegalArgumentException when the world of {@code target} is unloaded, as
+     *     {@link Location#getWorld()} throws it, before anything is scheduled
+     * @since 0.6.2
+     */
+    public CompletableFuture<Boolean> teleportAsync(
+        Entity entity, Location target, TeleportCause cause, TeleportFlag... flags) {
+        Objects.requireNonNull(entity, "entity");
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(target.getWorld(), "target world");
+        Objects.requireNonNull(cause, "cause");
+        TeleportFlag[] copied = flags.clone();
+        for (TeleportFlag flag : copied) {
+            Objects.requireNonNull(flag, "flag");
+        }
+        Teleport move = new Teleport(entity, target.clone(), cause, copied);
+        track(move, move.result);
+        try {
+            if (scheduled(() -> entity.getScheduler().run(plugin, ignored -> move.start(), move::refuse)) == null) {
+                move.refuse();
+            }
+        } catch (RuntimeException failure) {
+            move.fail(failure);
+        }
+        // close() may have finished its pass before the call was tracked, so the call is refused directly.
+        if (!plugin.isEnabled()) {
+            move.refuse();
+        }
+        return move.result;
+    }
+
+    /**
      * {@inheritDoc}
      *
      * <p>{@link ThreadTag#GLOBAL} and {@link ThreadTag#ASYNC} complete with
@@ -508,8 +642,7 @@ public final class Scheduler implements Dispatcher {
     public <T> CompletableFuture<T> dispatch(ThreadTag tag, Supplier<T> task) {
         Dispatch<T> dispatch = new Dispatch<>(tag, task);
         CompletableFuture<T> result = dispatch.result;
-        dispatches.add(dispatch);
-        result.whenComplete((value, failure) -> dispatches.remove(dispatch));
+        track(dispatch, result);
         switch (tag) {
             case ThreadTag.Global _ -> {
                 if (!global(dispatch)) {
@@ -537,8 +670,20 @@ public final class Scheduler implements Dispatcher {
         return result;
     }
 
+    /** Work whose future {@link #close} completes as a refusal. */
+    private interface Pending {
+
+        void refuse();
+    }
+
+    /** Tracks {@code work} for {@link #close} until {@code result} completes. */
+    private void track(Pending work, CompletableFuture<?> result) {
+        pending.add(work);
+        result.whenComplete((value, failure) -> pending.remove(work));
+    }
+
     /** A dispatched task and its future. The task runs or the future is refused, never both. */
-    private final class Dispatch<T> implements Runnable {
+    private final class Dispatch<T> implements Runnable, Pending {
 
         private final ThreadTag tag;
         private final Supplier<T> task;
@@ -562,11 +707,191 @@ public final class Scheduler implements Dispatcher {
             }
         }
 
-        void refuse() {
+        @Override
+        public void refuse() {
             if (claimed.compareAndSet(false, true)) {
                 result.completeExceptionally(tag instanceof ThreadTag.Entity(UUID id)
                     ? new EntityUnavailableException(id)
                     : disabling(tag));
+            }
+        }
+    }
+
+    /**
+     * A {@link #withChunk} call: loads the chunk, then runs the task on the chunk's region thread. The task runs or
+     * the future fails, never both.
+     */
+    private final class ChunkRun<T> implements Pending {
+
+        private final World world;
+        private final int chunkX;
+        private final int chunkZ;
+        private final Function<Chunk, T> task;
+        private final CompletableFuture<T> result = new CompletableFuture<>();
+        private final AtomicBoolean claimed = new AtomicBoolean();
+
+        ChunkRun(World world, int chunkX, int chunkZ, Function<Chunk, T> task) {
+            this.world = world;
+            this.chunkX = chunkX;
+            this.chunkZ = chunkZ;
+            this.task = task;
+        }
+
+        void load() {
+            try {
+                world.getChunkAtAsync(chunkX, chunkZ).whenComplete(this::loaded);
+            } catch (RuntimeException failure) {
+                fail(failure);
+            }
+        }
+
+        private void loaded(@Nullable Chunk chunk, @Nullable Throwable failure) {
+            if (result.isDone()) {
+                return;
+            }
+            if (failure != null) {
+                fail(failure);
+                return;
+            }
+            if (chunk == null) {
+                fail(new IllegalStateException("The chunk " + chunkX + ", " + chunkZ + " did not load"));
+                return;
+            }
+            try {
+                if (scheduled(() -> server.getRegionScheduler().run(
+                    plugin, world, chunkX, chunkZ, ignored -> run(chunk))) == null) {
+                    refuse();
+                }
+            } catch (RuntimeException scheduling) {
+                fail(scheduling);
+            }
+        }
+
+        private void run(Chunk chunk) {
+            if (result.isDone()) {
+                return;
+            }
+            if (!plugin.isEnabled()) {
+                refuse();
+                return;
+            }
+            if (!chunk.isLoaded()) {
+                load();
+                return;
+            }
+            if (!claimed.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                result.complete(task.apply(chunk));
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        }
+
+        private void fail(Throwable failure) {
+            if (claimed.compareAndSet(false, true)) {
+                result.completeExceptionally(failure);
+            }
+        }
+
+        @Override
+        public void refuse() {
+            if (claimed.compareAndSet(false, true)) {
+                result.completeExceptionally(disabling("the region of chunk " + chunkX + ", " + chunkZ));
+            }
+        }
+    }
+
+    /**
+     * A {@link #teleportAsync(Entity, Location, TeleportCause, TeleportFlag...)} call: starts Paper's teleport on
+     * the entity's thread and completes the future on a thread that owns the entity. The teleport starts or the
+     * future is refused, never both. Once Paper has answered on a thread that does not own the entity, the answer
+     * waits for the entity's thread, and a refusal then completes the future instead.
+     */
+    private final class Teleport implements Pending {
+
+        private final Entity entity;
+        private final UUID id;
+        private final Location target;
+        private final TeleportCause cause;
+        private final TeleportFlag[] flags;
+        private final CompletableFuture<Boolean> result = new CompletableFuture<>();
+        private final AtomicBoolean started = new AtomicBoolean();
+        private volatile boolean handingBack;
+
+        Teleport(Entity entity, Location target, TeleportCause cause, TeleportFlag[] flags) {
+            this.entity = entity;
+            this.id = entity.getUniqueId();
+            this.target = target;
+            this.cause = cause;
+            this.flags = flags;
+        }
+
+        void start() {
+            if (!started.compareAndSet(false, true)) {
+                return;
+            }
+            if (!plugin.isEnabled()) {
+                unavailable();
+                return;
+            }
+            try {
+                entity.teleportAsync(target, cause, flags).whenComplete(this::answered);
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        }
+
+        private void answered(@Nullable Boolean moved, @Nullable Throwable failure) {
+            if (result.isDone()) {
+                return;
+            }
+            if (server.isOwnedByCurrentRegion(entity)) {
+                deliver(moved, failure);
+                return;
+            }
+            handingBack = true;
+            try {
+                if (scheduled(() -> entity.getScheduler().run(
+                    plugin, ignored -> handBack(moved, failure), this::unavailable)) == null) {
+                    unavailable();
+                }
+            } catch (RuntimeException scheduling) {
+                result.completeExceptionally(scheduling);
+            }
+        }
+
+        private void handBack(@Nullable Boolean moved, @Nullable Throwable failure) {
+            if (plugin.isEnabled()) {
+                deliver(moved, failure);
+            } else {
+                unavailable();
+            }
+        }
+
+        private void deliver(@Nullable Boolean moved, @Nullable Throwable failure) {
+            if (failure != null) {
+                result.completeExceptionally(failure);
+            } else {
+                result.complete(Boolean.TRUE.equals(moved));
+            }
+        }
+
+        private void unavailable() {
+            result.completeExceptionally(new EntityUnavailableException(id));
+        }
+
+        void fail(Throwable failure) {
+            if (started.compareAndSet(false, true)) {
+                result.completeExceptionally(failure);
+            }
+        }
+
+        @Override
+        public void refuse() {
+            if (started.compareAndSet(false, true) || handingBack) {
+                unavailable();
             }
         }
     }
@@ -676,7 +1001,7 @@ public final class Scheduler implements Dispatcher {
         return Math.max(1, seconds * TICKS_PER_SECOND + Math.ceilDiv(duration.getNano(), NANOS_PER_TICK));
     }
 
-    private RejectedExecutionException disabling(ThreadTag tag) {
-        return new RejectedExecutionException(plugin.getName() + " is disabling, so " + tag + " accepts no work");
+    private RejectedExecutionException disabling(Object target) {
+        return new RejectedExecutionException(plugin.getName() + " is disabling, so " + target + " accepts no work");
     }
 }

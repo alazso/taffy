@@ -40,6 +40,7 @@ junit            = "6.1.3"
 assertj          = "3.27.7"
 mockito          = "5.25.0"
 testcontainers   = "1.21.4"
+jmh              = "1.37"
 
 [libraries]
 paper-api                 = { module = "io.papermc.paper:paper-api",                       version.ref = "paper" }
@@ -90,3 +91,5 @@ testcontainers-junit      = { module = "org.testcontainers:junit-jupiter",      
 testcontainers-mysql      = { module = "org.testcontainers:mysql",                         version.ref = "testcontainers" }
 testcontainers-mariadb    = { module = "org.testcontainers:mariadb",                       version.ref = "testcontainers" }
 testcontainers-postgresql = { module = "org.testcontainers:postgresql",                    version.ref = "testcontainers" }
+jmh-core                  = { module = "org.openjdk.jmh:jmh-core",                         version.ref = "jmh" }
+jmh-generator-annprocess  = { module = "org.openjdk.jmh:jmh-generator-annprocess",         version.ref = "jmh" }
