@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.5.9] - Unreleased
+## [0.5.9] - 2026-12-28
 
 ### Added
 - `paperPlugin.basePackage` names the Java package of a plugin's code when it is not the project group.
