@@ -57,3 +57,6 @@ local.properties
 
 # Agent tooling
 .claude/
+
+# Local planning notes
+/ROADMAP.md

@@ -120,9 +120,6 @@ dependencyResolutionManagement {
 `tooling` is an included build, so the modules of this repository apply the same plugins they publish.
 `./gradlew clean` does not reach it; `./gradlew -p tooling clean` does.
 
-[`ROADMAP.md`](ROADMAP.md) lists what each module holds, the design defaults, and the modules still to
-come.
-
 | Plugin | Applied in | What it does |
 |---|---|---|
 | `so.alaz.taffy.settings` | `settings.gradle.kts` | `so.alaz.taffy.repositories` plus the `alaz` catalog at the same version as the plugin. |
