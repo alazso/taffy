@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-29
 
 ### Added
 - Formulas have the functions `pow(base, exponent)`, `sqrt(x)`, `lerp(from, to, fraction)`, `remap(value, fromLow,
