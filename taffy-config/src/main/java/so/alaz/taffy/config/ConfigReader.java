@@ -5,6 +5,7 @@ import org.bukkit.configuration.MemoryConfiguration;
 import org.jetbrains.annotations.Nullable;
 import so.alaz.taffy.platform.Durations;
 
+import java.lang.reflect.Array;
 import java.math.BigInteger;
 import java.time.DateTimeException;
 import java.time.Duration;
@@ -12,6 +13,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.AbstractList;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -28,6 +30,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * Reads typed values out of a configuration and reports every value it cannot use.
@@ -79,9 +82,10 @@ public final class ConfigReader {
      */
     static final int MAX_COPIED_KEYS = StrictYaml.MAX_REPEATED_NODES;
     /**
-     * The most characters the full paths of the keys that the copies of list entries hold may have in all, for a
-     * reader made by a constructor and every reader under it, since Bukkit keeps the full path in each group and
-     * builds it for each key it lists. It is the size of the largest file {@link StrictYaml} reads.
+     * The most characters the full paths of the keys that the copies of list entries hold or leave out may have in
+     * all, for a reader made by a constructor and every reader under it, since Bukkit keeps the full path in each
+     * group and builds it for each key it lists, and a reader lists each key left out at its full path. It is the
+     * size of the largest file {@link StrictYaml} reads.
      */
     static final long MAX_COPIED_PATH_CHARACTERS = StrictYaml.MAX_FILE_BYTES;
     /**
@@ -102,6 +106,7 @@ public final class ConfigReader {
     private final List<String> errors;
     private final List<ConfigProblem> problems;
     private final Copies copied;
+    private final LeftOut leftOut;
 
     /**
      * A reader whose {@link #problems()} name no file.
@@ -110,7 +115,8 @@ public final class ConfigReader {
      * @param warnings receives each warning line as it is found, on the calling thread
      */
     public ConfigReader(ConfigurationSection root, Consumer<String> warnings) {
-        this(root, null, "", warnings, new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new Copies());
+        this(root, null, "", warnings, new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new Copies(),
+            LeftOut.NONE);
     }
 
     /**
@@ -124,7 +130,7 @@ public final class ConfigReader {
      */
     public ConfigReader(ConfigurationSection root, String source, Consumer<String> warnings) {
         this(root, Objects.requireNonNull(source, "source"), "", warnings, new LinkedHashSet<>(),
-            new ArrayList<>(), new ArrayList<>(), new Copies());
+            new ArrayList<>(), new ArrayList<>(), new Copies(), LeftOut.NONE);
     }
 
     private ConfigReader(
@@ -135,7 +141,8 @@ public final class ConfigReader {
         Set<String> read,
         List<String> errors,
         List<ConfigProblem> problems,
-        Copies copied) {
+        Copies copied,
+        LeftOut leftOut) {
         this.root = root;
         this.source = source;
         this.prefix = prefix;
@@ -144,6 +151,7 @@ public final class ConfigReader {
         this.errors = errors;
         this.problems = problems;
         this.copied = copied;
+        this.leftOut = leftOut;
     }
 
     /**
@@ -609,9 +617,12 @@ public final class ConfigReader {
      * in the file counted from 0, as in {@code rewards[1].type}. The reader of an entry gives the readers of a
      * list inside that entry the same way, as in {@code rewards[1].costs[0].amount}. Its {@link #root()} holds
      * the keys of the entry, and its {@link #unreadKeys()} lists the unread keys of the entry in that form. A
-     * key inside an entry written {@code ""} or ending with a dot cannot be read, because Bukkit cannot store it: it
-     * is left out of the entry without a warning and is not among its unread keys, and so is a key whose value is a
-     * map the key sits inside, which only code can build.
+     * key inside an entry written {@code ""} or ending with a dot cannot be read, because Bukkit cannot store it,
+     * and neither can a key that is a list or a group of keys, which YAML writes as a complex key, an array, which
+     * YAML builds from a {@code !!binary} key, or a key whose value is a map the key sits inside, which only code
+     * can build. Each is left out of the entry without a warning, and the reader of the entry lists it among its
+     * unread keys, as {@link #unreadKeys()} writes it, so a plugin that reports the keys it does not know reports it
+     * too.
      *
      * <p>An absent key and an empty list give an empty list. An entry that is not a group of keys is skipped
      * with the warning {@code <path>[<index>] is <entry>, which is not a group of keys, so it is skipped.},
@@ -624,11 +635,12 @@ public final class ConfigReader {
      * keys in all, and those keys have full paths of at most 16777216 characters in all, since Bukkit keeps the full
      * path in each group and builds it for each key it lists. Each copy counts the keys of the entry and of the
      * groups inside it, a key with dots once for each part and with the full path of each part that is not empty,
-     * and a key left out once, so an alias counts each time it repeats and a list read twice counts twice, and an
-     * entry skipped for its depth keeps what it counted. A key that is a list or a group of keys, which YAML writes
-     * as a complex key, is left out of the entry as an unstorable key is. An entry that is already a
-     * {@link ConfigurationSection}, which only code can put in a list, is used as it is, neither checked nor
-     * counted. The entry that passes either limit is skipped with the rest of its list and the warning
+     * and a key left out once and with its full path, the path in the entry {@link #unreadKeys()} lists it at after
+     * the path of the entry, such as {@code costs.""} for {@code rewards[0].costs.""}, so an alias counts each time
+     * it repeats and a list read twice counts twice, and an entry skipped for its depth keeps what it counted. An
+     * entry that is already a {@link ConfigurationSection}, which only code can put in a list, is used as it is,
+     * neither checked nor counted, and its reader lists no key left out. The entry that passes either limit is
+     * skipped with the rest of its list and the warning
      * {@code <path>[<index>] takes the entries read from this configuration past 100000 keys, so it and the entries
      * after it are skipped.} or {@code <path>[<index>] takes the paths of the keys read from this configuration past
      * 16777216 characters, so it and the entries after it are skipped.}, and from then on a list that is not empty
@@ -659,10 +671,9 @@ public final class ConfigReader {
         int index = 0;
         for (Object entry : list) {
             String entryPath = path + "[" + index++ + "]";
-            ConfigurationSection section;
+            ConfigReader reader;
             try {
-                section = entry instanceof Map<?, ?> map ? section(map)
-                    : entry instanceof ConfigurationSection given ? given : null;
+                reader = group(entryPath, entry);
             } catch (EntryTooLarge tooLarge) {
                 if (tooLarge.budget) {
                     warnAt(entryPath, at(entryPath) + " " + tooLarge.getMessage()
@@ -672,13 +683,12 @@ public final class ConfigReader {
                 warnAt(entryPath, at(entryPath) + " " + tooLarge.getMessage() + ", so it is skipped.");
                 continue;
             }
-            if (section == null) {
+            if (reader == null) {
                 warnAt(entryPath, at(entryPath) + " is " + (entry == null ? "an empty entry" : describe(entry))
                     + ", which is not a group of keys, so it is skipped.");
                 continue;
             }
-            readers.add(new ConfigReader(section, source, at(entryPath) + ".", warnings, read, errors, problems,
-                copied));
+            readers.add(reader);
         }
         return List.copyOf(readers);
     }
@@ -686,17 +696,52 @@ public final class ConfigReader {
     /**
      * The reader of {@code value}, found at {@code path}, when it is a group of keys, as an entry of a list or the
      * value of a key: it takes its paths relative to the group, writes them as {@code <path>.<key>} and shares this
-     * reader's warning consumer, errors, problems and read paths, as a reader of {@link #sections} does. {@code null}
+     * reader's warning consumer, errors, problems and read paths, as a reader of {@link #sections} does, and lists
+     * the keys its copy left out among its {@link #unreadKeys()}. A group that is already a
+     * {@link ConfigurationSection} is used as it is: when it is the group at {@code path} of this reader's root, the
+     * reader lists the keys this reader lists as left out beneath {@code path}, and otherwise none. {@code null}
      * when {@code value} is not a group of keys. Nothing is recorded as read.
      *
+     * @param path the key of the group, or the path of a list entry; a key whose parts include an empty one is
+     *     not the path of a group of this reader's root
      * @throws EntryTooLarge when the group nests deeper than an entry of {@link #sections} may, or its copy takes
      *     the keys or the path characters copied for this reader past their limit
      */
     @Nullable ConfigReader group(String path, @Nullable Object value) {
-        ConfigurationSection section = value instanceof Map<?, ?> map ? section(map)
-            : value instanceof ConfigurationSection given ? given : null;
-        return section == null ? null : new ConfigReader(section, source, at(path) + ".", warnings, read, errors,
-            problems, copied);
+        if (value instanceof ConfigurationSection given) {
+            LeftOut beneath = given == root.get(path) ? leftOut.beneath(path) : LeftOut.NONE;
+            return new ConfigReader(given, source, at(path) + ".", warnings, read, errors, problems, copied,
+                beneath);
+        }
+        if (!(value instanceof Map<?, ?> map)) {
+            return null;
+        }
+        MemoryConfiguration section = new MemoryConfiguration();
+        List<String> keys = new ArrayList<>();
+        fill(section, map, Collections.newSetFromMap(new IdentityHashMap<>()), copied, keys, 1, "");
+        return new ConfigReader(section, source, at(path) + ".", warnings, read, errors, problems, copied,
+            keys.isEmpty() ? LeftOut.NONE : new LeftOut(Collections.unmodifiableList(keys), ""));
+    }
+
+    /**
+     * The keys the copy of an entry left out, each at its path in the entry, and the path in the entry of the
+     * group a reader reads, followed by a dot, or {@code ""} for the entry itself. The reader lists the keys that
+     * start with that path, without it.
+     */
+    private record LeftOut(List<String> keys, String start) {
+
+        static final LeftOut NONE = new LeftOut(List.of(), "");
+
+        /** The keys left out beneath the group at {@code path} of the group these keys are listed for. */
+        LeftOut beneath(String path) {
+            return keys.isEmpty() ? NONE : new LeftOut(keys, start + path + ".");
+        }
+
+        /** The keys to list, each at its path in the group, in the order the copy met them. */
+        Stream<String> listed() {
+            return start.isEmpty() ? keys.stream()
+                : keys.stream().filter(key -> key.startsWith(start)).map(key -> key.substring(start.length()));
+        }
     }
 
     /**
@@ -708,7 +753,10 @@ public final class ConfigReader {
         return copied.spent();
     }
 
-    /** The keys, and the characters of their full paths, the copies of list entries hold for one family of readers. */
+    /**
+     * The keys, and the characters of their full paths, the copies of list entries hold or leave out for one family
+     * of readers.
+     */
     private static final class Copies {
 
         int keys;
@@ -724,12 +772,6 @@ public final class ConfigReader {
             }
             return null;
         }
-    }
-
-    private ConfigurationSection section(Map<?, ?> map) {
-        MemoryConfiguration section = new MemoryConfiguration();
-        fill(section, map, Collections.newSetFromMap(new IdentityHashMap<>()), copied, 1, 0);
-        return section;
     }
 
     /**
@@ -778,6 +820,22 @@ public final class ConfigReader {
         return scalar(key) ? String.valueOf(key) : describe(key);
     }
 
+    /** The elements of {@code array}, an array of any component type, as a list that reads them from the array. */
+    private static List<Object> elements(Object array) {
+        return new AbstractList<>() {
+
+            @Override
+            public Object get(int index) {
+                return Array.get(array, index);
+            }
+
+            @Override
+            public int size() {
+                return Array.getLength(array);
+            }
+        };
+    }
+
     /**
      * Whether Bukkit can store {@code key} of a group of keys: it refuses a path whose last part is empty, so a key
      * written {@code ""} and one that ends with a dot can be neither stored nor read.
@@ -787,44 +845,44 @@ public final class ConfigReader {
     }
 
     /**
-     * Copies {@code map}, at nesting level {@code depth} and into {@code section}, whose full path is
-     * {@code pathLength} characters long, a map inside it as a group of keys. A map that {@code open} holds, one that
-     * is being copied, is met again inside itself and is left out at that key, as an unstorable key is. Bukkit
-     * stores a key with dots as one group for each part before the last, an empty part making none, so such a key
-     * counts once for each part in {@code copies}, takes one level for each part that is not empty and adds the full
-     * path of each such part to the path characters, as a key without dots adds its own. A key left out, one Bukkit
-     * cannot store, one that is not {@link #scalar} or one whose map {@code open} holds, counts once. Every key is
-     * counted before its depth is checked.
+     * Copies {@code map}, at nesting level {@code depth} and into {@code section}, whose full path in the entry is
+     * {@code path}, a map inside it as a group of keys. A map that {@code open} holds, one that is being copied, is
+     * met again inside itself and is left out at that key, as an unstorable key is. Bukkit stores a key with dots as
+     * one group for each part before the last, an empty part making none, so such a key counts once for each part
+     * in {@code copies}, takes one level for each part that is not empty and adds the full path of each such part
+     * to the path characters, as a key without dots adds its own. A key left out, one Bukkit cannot store, one that
+     * is not {@link #scalar} or one whose map {@code open} holds, is added to {@code leftOut} as {@link #leaveOut}
+     * adds it. Every key is counted before its depth is checked.
      *
      * @throws EntryTooLarge when a level passes {@link #MAX_ENTRY_DEPTH}, or {@code copies} passes a limit
      */
     private static void fill(ConfigurationSection section, Map<?, ?> map, Set<Object> open, Copies copies,
-                             int depth, int pathLength) {
+                             List<String> leftOut, int depth, String path) {
         if (depth > MAX_ENTRY_DEPTH) {
             throw new EntryTooLarge(TOO_DEEP, false);
         }
         open.add(map);
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             if (!scalar(entry.getKey())) {
-                charge(copies, 1, 0);
+                leaveOut(path, keyText(entry.getKey()), copies, leftOut);
                 continue;
             }
             String key = String.valueOf(entry.getKey());
             if (!storable(key) || entry.getValue() instanceof Map<?, ?> held && open.contains(held)) {
-                charge(copies, 1, 0);
+                leaveOut(path, key.isEmpty() ? "\"\"" : key, copies, leftOut);
                 continue;
             }
             int parts = 1;
             int levels = 0;
-            int path = pathLength;
+            int length = path.length();
             long paths = 0;
             for (int start = 0; ; ) {
                 int end = key.indexOf('.', start);
                 int stop = end < 0 ? key.length() : end;
                 if (stop > start) {
                     levels++;
-                    path = (path == 0 ? 0 : path + 1) + stop - start;
-                    paths += path;
+                    length = (length == 0 ? 0 : length + 1) + stop - start;
+                    paths += length;
                 }
                 if (end < 0) {
                     break;
@@ -837,12 +895,49 @@ public final class ConfigReader {
                 throw new EntryTooLarge(TOO_DEEP, false);
             }
             if (entry.getValue() instanceof Map<?, ?> nested) {
-                fill(section.createSection(key), nested, open, copies, depth + levels, path);
+                fill(section.createSection(key), nested, open, copies, leftOut, depth + levels, pathOf(path, key));
             } else {
                 section.set(key, entry.getValue());
             }
         }
         open.remove(map);
+    }
+
+    /**
+     * The full path of {@code key} beneath the group whose full path is {@code path}, as Bukkit stores it: the parts
+     * of the key that are not empty, after {@code path}, joined with dots.
+     */
+    private static String pathOf(String path, String key) {
+        if (key.indexOf('.') < 0) {
+            return path.isEmpty() ? key : path + "." + key;
+        }
+        StringBuilder out = new StringBuilder(path);
+        for (int start = 0; ; ) {
+            int end = key.indexOf('.', start);
+            int stop = end < 0 ? key.length() : end;
+            if (stop > start) {
+                if (!out.isEmpty()) {
+                    out.append('.');
+                }
+                out.append(key, start, stop);
+            }
+            if (end < 0) {
+                return out.toString();
+            }
+            start = end + 1;
+        }
+    }
+
+    /**
+     * Adds {@code key}, written as {@link #unreadKeys()} lists a key left out, to {@code leftOut} at its full path in
+     * the entry: {@code <path>.<key>}, or the key alone when {@code path}, the full path of its group, is empty. It
+     * counts the key in {@code copies} once and with the characters of that full path.
+     *
+     * @throws EntryTooLarge when {@code copies} then passes a limit, before {@code key} is added
+     */
+    private static void leaveOut(String path, String key, Copies copies, List<String> leftOut) {
+        charge(copies, 1, (path.isEmpty() ? 0 : path.length() + 1L) + key.length());
+        leftOut.add(path.isEmpty() ? key : path + "." + key);
     }
 
     /**
@@ -1017,13 +1112,22 @@ public final class ConfigReader {
      * through {@link #value} or {@link #children} are listed as unread. A caller that reads a group that way
      * leaves its paths out itself. A configuration from {@link ConfigLoader} holds
      * {@link ConfigLoader#VERSION_KEY}, which is listed unless it was read.
+     *
+     * <p>The reader of an entry of {@link #sections}, and the reader {@link ConditionTreeReader} passes for an entry
+     * of a condition tree, lists after them, in file order, each key the copy of the entry left out because it
+     * cannot be read, at its path in the entry and whatever was read, since no read reaches it: a key ending with a
+     * dot as written, as in {@code rewards[0].chance.}, a key written {@code ""} as {@code ""}, as in
+     * {@code rewards[0].costs.""}, a key that is a list or a group of keys as {@link #describe} writes it, a key that
+     * is an array, such as the bytes YAML builds from a {@code !!binary} key, as {@link #describe} writes the list
+     * of its elements, such as {@code [104, 105]}, and a key whose value is a map the key sits inside as written.
+     * The reader {@link ConditionTreeReader} passes for the entry under a {@code not} lists those beneath it.
      */
     public List<String> unreadKeys() {
-        return root.getKeys(true).stream()
+        Stream<String> leaves = root.getKeys(true).stream()
             .filter(path -> !root.isConfigurationSection(path))
             .map(this::at)
-            .filter(path -> !read.contains(path))
-            .toList();
+            .filter(path -> !read.contains(path));
+        return Stream.concat(leaves, leftOut.listed().map(this::at)).toList();
     }
 
     /** The section given to the constructor. Nothing is recorded as read. */
@@ -1045,18 +1149,22 @@ public final class ConfigReader {
      * text inside double quotes, cut to its first 100 characters followed by {@code ...} when longer; a
      * {@link Date} in UTC as {@code 2026-12-31} when it falls on midnight and as {@code 2026-12-31T23:59:59Z}
      * otherwise; a {@link Collection} and a {@link Map} as {@code [a, b]} and {@code {k=v}}, in the form of
-     * {@link java.util.AbstractCollection#toString()} and {@link java.util.AbstractMap#toString()}, with each
-     * element, key and value that is a collection or map written in that form again and every other one as
-     * {@link String#valueOf(Object)} writes it, so a text inside is not quoted and a date inside is not written in
-     * UTC; and anything else as {@link String#valueOf(Object)} writes it. When that is longer than 100
-     * characters, a list is written as {@code a list of <n> entries} (or {@code a list of 1 entry}), a
-     * {@link Map}, such as a group of keys inside a list, as {@code a group of <n> keys} (or
-     * {@code a group of 1 key}), and any other value as its first 100 characters followed by {@code ...}. A
-     * collection or map is written only up to its 101st character, so a long or deeply nested one, and one that
-     * reaches itself again through the collections and maps it holds, as a YAML alias can build, takes that short
-     * form without being written out in full.
+     * {@link java.util.AbstractCollection#toString()} and {@link java.util.AbstractMap#toString()}, and an array,
+     * such as the bytes YAML builds from a {@code !!binary} value, as the list of its elements, such as
+     * {@code [104, 105]}, with each element, key and value that is a collection, map or array written in that form
+     * again and every other one as {@link String#valueOf(Object)} writes it, so a text inside is not quoted and a
+     * date inside is not written in UTC; and anything else as {@link String#valueOf(Object)} writes it. When that
+     * is longer than 100 characters, a list or array is written as {@code a list of <n> entries} (or
+     * {@code a list of 1 entry}), a {@link Map}, such as a group of keys inside a list, as
+     * {@code a group of <n> keys} (or {@code a group of 1 key}), and any other value as its first 100 characters
+     * followed by {@code ...}. A collection, map or array is written only up to its 101st character, so a long or
+     * deeply nested one, and one that reaches itself again through the collections, maps and arrays it holds, as a
+     * YAML alias can build, takes that short form without being written out in full.
      */
     public static String describe(@Nullable Object value) {
+        if (value != null && value.getClass().isArray()) {
+            return describe(elements(value));
+        }
         if (value instanceof ConfigurationSection) {
             return "a group of keys";
         }
@@ -1122,6 +1230,10 @@ public final class ConfigReader {
                 } else if (part.value instanceof Map<?, ?> map) {
                     out.append('{');
                     work.push(new Parts(map, map.entrySet().iterator(), "}"));
+                } else if (part.value != null && part.value.getClass().isArray()) {
+                    List<Object> elements = elements(part.value);
+                    out.append('[');
+                    work.push(new Parts(elements, elements.iterator(), "]"));
                 } else {
                     out.append(String.valueOf(part.value));
                 }

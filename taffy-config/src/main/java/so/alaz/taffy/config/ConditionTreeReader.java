@@ -104,9 +104,13 @@ import java.util.Set;
  * as {@code conditions[1].any[0].type}. The plugin reads and checks the keys of the entry there, or reports its own
  * error and gives {@code null}. The keys inside the entries are not keys of the reader passed to {@link #read}, so
  * its {@link ConfigReader#unreadKeys()} never lists them; a plugin that reports a key it does not know, such as a
- * misspelled one, checks {@link ConfigReader#unreadKeys()} of the entry once it has read it. A key of an entry
- * whose value is a map the key sits inside, which only code can build, is left out of the reader of the entry
- * without an error and is not among its unread keys.
+ * misspelled one, checks {@link ConfigReader#unreadKeys()} of the entry once it has read it. A key of a leaf's
+ * entry whose value is a map the key sits inside, which only code can build, and a key that is a list, a group of
+ * keys or an array, which YAML writes as a complex key or a {@code !!binary} key, are left out of the reader of the
+ * entry without an error and listed among its unread keys, as {@link ConfigReader#sections} lists them, in an entry
+ * under {@code not} too. A list, group or array key whose text, as {@link ConfigReader#describe} writes it, holds a
+ * dot is an error as a key with a dot is, so the leaves never see it, and beside a key of a group of conditions such
+ * a key is an error as any other key there is.
  *
  * <p>Reading runs on the calling thread and uses the reader given, which is not thread-safe. The tree it gives may
  * be evaluated from any thread, as {@link ConditionTree} states.

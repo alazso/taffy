@@ -800,6 +800,24 @@ final class ConfigReaderTest {
     }
 
     @Test
+    void describeWritesAnArrayAsTheListOfItsElementsAtTheTopAndInside() {
+        assertThat(ConfigReader.describe(new byte[] {104, 105})).isEqualTo("[104, 105]");
+        assertThat(ConfigReader.describe(new String[] {"a", "b"})).isEqualTo("[a, b]");
+        assertThat(ConfigReader.describe(new int[0])).isEqualTo("[]");
+        assertThat(ConfigReader.describe(List.of(new byte[] {1}, Map.of("k", new double[] {1.5}))))
+            .isEqualTo("[[1], {k=[1.5]}]");
+        assertThat(ConfigReader.describe(new byte[200])).isEqualTo("a list of 200 entries");
+    }
+
+    @Test
+    void describeWritesAnArrayThatHoldsItselfInShortForm() {
+        Object[] array = new Object[1];
+        array[0] = array;
+
+        assertThat(ConfigReader.describe(array)).isEqualTo("a list of 1 entry");
+    }
+
+    @Test
     void describeCutsAnotherCollectionLongerThanAHundredCharacters() {
         Set<String> set = new LinkedHashSet<>(List.of("a".repeat(60), "b".repeat(60)));
 
@@ -880,7 +898,7 @@ final class ConfigReaderTest {
 
         assertThat(readers).singleElement().satisfies(reader -> {
             assertThat(reader.root().getKeys(true)).containsExactly("type");
-            assertThat(reader.unreadKeys()).containsExactly("rewards[0].type");
+            assertThat(reader.unreadKeys()).containsExactly("rewards[0].type", "rewards[0].again");
         });
         assertThat(warnings).isEmpty();
     }
@@ -1239,12 +1257,18 @@ final class ConfigReaderTest {
     void sectionsLeavesOutAKeyThatIsAListWithoutWritingItOut() {
         Map<Object, Object> entry = new LinkedHashMap<>();
         entry.put("type", "money");
-        entry.put(sharedLists(9), 1);
+        Object key = sharedLists(9);
+        entry.put(key, 1);
         MemoryConfiguration config = new MemoryConfiguration();
         config.set("rewards", List.of(entry));
 
         assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
-            .satisfies(reader -> assertThat(reader.root().getKeys(true)).containsExactly("type"));
+            .satisfies(reader -> {
+                assertThat(reader.root().getKeys(true)).containsExactly("type");
+                assertThat(reader.unreadKeys())
+                    .containsExactly("rewards[0].type", "rewards[0]." + ConfigReader.describe(key));
+                assertThat(ConfigReader.describe(key)).hasSizeLessThan(30);
+            });
         assertThat(warnings).isEmpty();
     }
 
@@ -1258,7 +1282,11 @@ final class ConfigReaderTest {
         config.set("rewards", List.of(unstorable));
 
         assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
-            .satisfies(reader -> assertThat(reader.root().getKeys(true)).isEmpty());
+            .satisfies(reader -> {
+                assertThat(reader.root().getKeys(true)).isEmpty();
+                assertThat(reader.unreadKeys()).hasSize(100_000)
+                    .startsWith("rewards[0].k0.", "rewards[0].k1.").endsWith("rewards[0].k99999.");
+            });
         assertThat(warnings).isEmpty();
     }
 
@@ -1267,13 +1295,251 @@ final class ConfigReaderTest {
         Map<Object, Object> entry = new LinkedHashMap<>();
         entry.put("type", "money");
         entry.put(Map.of("a", 1), 1);
-        entry.put(new String[] {"a", "b"}, 2);
+        String[] array = {"a", "b"};
+        entry.put(array, 2);
         MemoryConfiguration config = new MemoryConfiguration();
         config.set("rewards", List.of(entry));
 
         assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
-            .satisfies(reader -> assertThat(reader.root().getKeys(true)).containsExactly("type"));
+            .satisfies(reader -> {
+                assertThat(reader.root().getKeys(true)).containsExactly("type");
+                assertThat(reader.unreadKeys())
+                    .containsExactly("rewards[0].type", "rewards[0].{a=1}", "rewards[0].[a, b]");
+            });
         assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsListsABinaryKeyAsTheListOfItsBytes() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - type: money
+                ? !!binary aGk=
+                : 1
+            """).sections("rewards").getFirst();
+
+        assertThat(reward.unreadKeys()).containsExactly("rewards[0].type", "rewards[0].[104, 105]");
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsListsAListKeyHoldingABinaryValueWithTheListOfItsBytes() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - type: money
+                ? [!!binary aGk=]
+                : 1
+                ? {k: !!binary aGk=}
+                : 2
+            """).sections("rewards").getFirst();
+
+        assertThat(reward.unreadKeys())
+            .containsExactly("rewards[0].type", "rewards[0].[[104, 105]]", "rewards[0].{k=[104, 105]}");
+    }
+
+    @Test
+    void sectionsListsAKeyEndingWithADotAmongTheUnreadKeysOfItsEntry() throws Exception {
+        ConfigReader reader = reader("""
+            triggers:
+              - type: hit
+                chance.: 20
+            """);
+
+        ConfigReader trigger = reader.sections("triggers").getFirst();
+
+        assertThat(trigger.text("type", "")).isEqualTo("hit");
+        assertThat(trigger.integer("chance", 100)).isEqualTo(100);
+        assertThat(trigger.unreadKeys()).containsExactly("triggers[0].chance.");
+        assertThat(reader.unreadKeys()).isEmpty();
+        assertThat(warnings).isEmpty();
+        assertThat(reader.problems()).isEmpty();
+    }
+
+    @Test
+    void sectionsListsTheKeysLeftOutAfterTheUnreadLeavesInFileOrder() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - a.: 1
+                b: 2
+                "": 3
+                c: 4
+                d.: 5
+            """).sections("rewards").getFirst();
+
+        assertThat(reward.unreadKeys()).containsExactly(
+            "rewards[0].b", "rewards[0].c", "rewards[0].a.", "rewards[0].\"\"", "rewards[0].d.");
+    }
+
+    @Test
+    void theReaderOfEachEntryListsOnlyTheKeysItsOwnEntryLeftOut() throws Exception {
+        List<ConfigReader> rewards = reader("""
+            rewards:
+              - chance.: 20
+              - type: money
+              - "": 1
+            """).sections("rewards");
+
+        assertThat(rewards).extracting(ConfigReader::unreadKeys).containsExactly(
+            List.of("rewards[0].chance."), List.of("rewards[1].type"), List.of("rewards[2].\"\""));
+    }
+
+    @Test
+    void sectionsListsTheKeysLeftOutAtTheTopAndInsideAGroupInFileOrder() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - a.: 1
+                g:
+                  x.: 1
+                b.: 2
+            """).sections("rewards").getFirst();
+
+        assertThat(reward.unreadKeys()).containsExactly("rewards[0].a.", "rewards[0].g.x.", "rewards[0].b.");
+    }
+
+    @Test
+    void sectionsListsAKeyLeftOutInsideAGroupOfAnEntryUnderThePathOfTheGroup() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - costs:
+                  limit.: 3
+                  "": 1
+                  amount: 2
+                deep.er:
+                  x.: 1
+            """).sections("rewards").getFirst();
+
+        assertThat(reward.unreadKeys()).containsExactly("rewards[0].costs.amount", "rewards[0].costs.limit.",
+            "rewards[0].costs.\"\"", "rewards[0].deep.er.x.");
+    }
+
+    @Test
+    void theReaderOfAListInsideAnEntryListsTheKeysItsOwnEntriesLeftOut() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - costs:
+                  - x.: 1
+                    amount: 2
+            """).sections("rewards").getFirst();
+
+        ConfigReader cost = reward.sections("costs").getFirst();
+
+        assertThat(reward.unreadKeys()).isEmpty();
+        assertThat(cost.unreadKeys()).containsExactly("rewards[0].costs[0].amount", "rewards[0].costs[0].x.");
+    }
+
+    @Test
+    void sectionsListsAKeyLeftOutWhateverWasRead() throws Exception {
+        ConfigReader trigger = reader("""
+            triggers:
+              - chance.: 20
+            """).sections("triggers").getFirst();
+
+        assertThat(trigger.integer("chance.", 7)).isEqualTo(7);
+        assertThat(trigger.value("chance.")).isNull();
+
+        assertThat(trigger.readPaths()).contains("triggers[0].chance.");
+        assertThat(trigger.unreadKeys()).containsExactly("triggers[0].chance.");
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void sectionsCountsTheFullPathOfAKeyLeftOut() {
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(Map.of("g", Map.of("x".repeat(16_777_212) + ".", 1))));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(Map.of("g", Map.of("x".repeat(16_777_213) + ".", 1))));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.unreadKeys()).singleElement()
+                .isEqualTo("rewards[0].g." + "x".repeat(16_777_212) + "."));
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsTheFullPathOfAKeyLeftOutAtTheTopOfItsEntry() {
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(Map.of("x".repeat(16_777_215) + ".", 1)));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(Map.of("x".repeat(16_777_216) + ".", 1)));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).hasSize(1);
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsAnEmptyKeyLeftOutAsItIsListed() {
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(Map.of("g".repeat(8_388_606), Map.of("", 1))));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(Map.of("g".repeat(8_388_607), Map.of("", 1))));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.unreadKeys()).singleElement().asString().endsWith("g.\"\""));
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsCountsAListKeyLeftOutAsItIsListed() {
+        Map<Object, Object> inner = new LinkedHashMap<>();
+        inner.put(List.of("a"), 1);
+        MemoryConfiguration fits = new MemoryConfiguration();
+        fits.set("rewards", List.of(Map.of("g".repeat(8_388_606), inner)));
+        MemoryConfiguration over = new MemoryConfiguration();
+        over.set("rewards", List.of(Map.of("g".repeat(8_388_607), inner)));
+
+        assertThat(new ConfigReader(fits, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.unreadKeys()).singleElement().asString().endsWith("g.[a]"));
+        assertThat(new ConfigReader(over, warnings::add).sections("rewards")).isEmpty();
+        assertThat(warnings).containsExactly(
+            "rewards[0] takes the paths of the keys read from this configuration past 16777216 characters, so it"
+                + " and the entries after it are skipped.");
+    }
+
+    @Test
+    void sectionsListsAKeyLeftOutAtItsPathInTheEntryWhenAnotherKeyHoldsASection() {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("k", new MemoryConfiguration());
+        entry.put("k.g", Map.of("x.", 1));
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(entry));
+
+        assertThat(new ConfigReader(config, warnings::add).sections("rewards")).singleElement()
+            .satisfies(reader -> assertThat(reader.unreadKeys()).contains("rewards[0].k.g.x.")
+                .doesNotContain("rewards[0].g.x."));
+    }
+
+    @Test
+    void sectionsListsAKeyLeftOutBeneathAKeyWithEmptyPartsAtThePathBukkitStoresItAt() throws Exception {
+        ConfigReader reward = reader("""
+            rewards:
+              - ".a..b":
+                  x.: 1
+            """).sections("rewards").getFirst();
+
+        assertThat(reward.unreadKeys()).containsExactly("rewards[0].a.b.x.");
+    }
+
+    @Test
+    void anEntryThatIsAlreadyASectionListsOnlyItsUnreadLeaves() {
+        MemoryConfiguration given = new MemoryConfiguration();
+        given.set("type", "money");
+        given.set("amount", 5);
+        MemoryConfiguration config = new MemoryConfiguration();
+        config.set("rewards", List.of(given));
+
+        ConfigReader reward = new ConfigReader(config, warnings::add).sections("rewards").getFirst();
+        reward.text("type", "");
+
+        assertThat(reward.unreadKeys()).containsExactly("rewards[0].amount");
     }
 
     @Test
@@ -1987,7 +2253,7 @@ final class ConfigReaderTest {
             "windows[0].span.days has [x], which is not a single value, so it is skipped.",
             "windows[0].name should hold keys beneath it, so its value is ignored.",
             "windows[0].costs[1].amount is \"none\"; expected a whole number, so 0 is used.");
-        assertThat(window.unreadKeys()).isEmpty();
+        assertThat(window.unreadKeys()).containsExactly("windows[0].\"\"", "windows[0].trailing.");
     }
 
     @Test

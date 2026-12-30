@@ -439,22 +439,196 @@ final class ConditionTreeReaderTest {
     }
 
     @Test
-    void aConditionWhoseMapHoldsItselfLeavesThatKeyOut() {
+    void aConditionWhoseMapHoldsItselfLeavesThatKeyOutAndListsItAsUnread() {
         Map<String, Object> condition = new LinkedHashMap<>();
         condition.put("type", "pass");
         condition.put("again", condition);
         List<String> keys = new ArrayList<>();
+        List<String> unread = new ArrayList<>();
         YamlConfiguration file = new YamlConfiguration();
         file.set("conditions", List.of(condition));
         reader = new ConfigReader(file, warnings::add);
 
         ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
             keys.addAll(entry.root().getKeys(true));
+            entry.text("type", "");
+            unread.addAll(entry.unreadKeys());
             return value -> PASS;
         });
 
         assertThat(tree).isNotNull();
         assertThat(keys).containsExactly("type");
+        assertThat(unread).containsExactly("conditions[0].again");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void theLeavesCanReportAKeyThatIsAListThroughTheReaderOfTheirEntry() throws Exception {
+        YamlConfiguration file = new YamlConfiguration();
+        file.loadFromString("conditions:\n  - type: pass\n    ? [a, b]\n    : 1\n");
+        reader = new ConfigReader(file, warnings::add);
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            entry.text("type", "");
+            entry.unreadKeys().forEach(key -> entry.error(key + " is not a key of this condition."));
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNull();
+        assertThat(errors()).containsExactly("conditions[0].[a, b] is not a key of this condition.");
+    }
+
+    @Test
+    void theLeavesSeeAGroupKeyAndABinaryKeyAmongTheUnreadKeysOfTheirEntry() throws Exception {
+        YamlConfiguration file = new YamlConfiguration();
+        file.loadFromString("conditions:\n  - type: pass\n    ? {a: 1}\n    : 1\n    ? !!binary aGk=\n    : 2\n");
+        reader = new ConfigReader(file, warnings::add);
+        List<String> unread = new ArrayList<>();
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            entry.text("type", "");
+            unread.addAll(entry.unreadKeys());
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNotNull();
+        assertThat(unread).containsExactly("conditions[0].{a=1}", "conditions[0].[104, 105]");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void aKeyBuiltFromAnArrayWhoseElementsHoldADotIsAnErrorTheLeavesNeverSee() {
+        Map<Object, Object> entry = new LinkedHashMap<>();
+        entry.put("type", "pass");
+        entry.put(new double[] {1.5}, 1);
+        YamlConfiguration file = new YamlConfiguration();
+        file.set("conditions", List.of(entry));
+        reader = new ConfigReader(file, warnings::add);
+        List<String> called = new ArrayList<>();
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", leaf -> {
+            called.add(leaf.text("type", ""));
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNull();
+        assertThat(called).isEmpty();
+        assertThat(errors()).containsExactly(
+            "conditions[0] holds the key \"[1.5]\"; a key of a condition cannot be empty or hold a dot.");
+    }
+
+    @Test
+    void theLeavesSeeAKeyBuiltFromAnArrayOfObjectsAsTheListOfItsElements() {
+        Map<Object, Object> entry = new LinkedHashMap<>();
+        entry.put("type", "pass");
+        entry.put(new String[] {"a", "b"}, 1);
+        YamlConfiguration file = new YamlConfiguration();
+        file.set("conditions", List.of(entry));
+        reader = new ConfigReader(file, warnings::add);
+        List<String> unread = new ArrayList<>();
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", leaf -> {
+            leaf.text("type", "");
+            unread.addAll(leaf.unreadKeys());
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNotNull();
+        assertThat(unread).containsExactly("conditions[0].[a, b]");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void theLeafUnderANotListsAKeyThatIsAListAmongItsUnreadKeys() throws Exception {
+        YamlConfiguration file = new YamlConfiguration();
+        file.loadFromString("conditions:\n  - not:\n      type: pass\n      ? [a, b]\n      : 1\n");
+        reader = new ConfigReader(file, warnings::add);
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            entry.text("type", "");
+            entry.unreadKeys().forEach(key -> entry.error(key + " is not a key of this condition."));
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNull();
+        assertThat(errors()).containsExactly("conditions[0].not.[a, b] is not a key of this condition.");
+    }
+
+    @Test
+    void theLeafUnderANotInsideANotListsAKeyThatIsAListAtItsFullPath() throws Exception {
+        YamlConfiguration file = new YamlConfiguration();
+        file.loadFromString("conditions:\n  - not:\n      not:\n        type: pass\n        ? [a, b]\n        : 1\n");
+        reader = new ConfigReader(file, warnings::add);
+        List<String> unread = new ArrayList<>();
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            entry.text("type", "");
+            unread.addAll(entry.unreadKeys());
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNotNull();
+        assertThat(unread).containsExactly("conditions[0].not.not.[a, b]");
+    }
+
+    @Test
+    void theLeafUnderANotListsNoKeyLeftOutBesideTheNot() throws Exception {
+        YamlConfiguration file = new YamlConfiguration();
+        file.loadFromString("conditions:\n  - not:\n      type: pass\n    ? [a]\n    : 1\n");
+        reader = new ConfigReader(file, warnings::add);
+        List<String> unread = new ArrayList<>();
+        List<String> called = new ArrayList<>();
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            called.add(entry.text("type", ""));
+            unread.addAll(entry.unreadKeys());
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNull();
+        assertThat(called).containsExactly("pass");
+        assertThat(unread).isEmpty();
+        assertThat(errors()).containsExactly("conditions[0].[a] cannot stand beside not.");
+    }
+
+    @Test
+    void aKeyThatIsAListWhoseTextHoldsADotIsAnErrorTheLeavesNeverSee() throws Exception {
+        YamlConfiguration file = new YamlConfiguration();
+        file.loadFromString("conditions:\n  - type: pass\n    ? [a.b]\n    : 1\n"
+            + "  - type: pass\n    group:\n      ? [c.d]\n      : 1\n");
+        reader = new ConfigReader(file, warnings::add);
+        List<String> called = new ArrayList<>();
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            called.add(entry.text("type", ""));
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNull();
+        assertThat(called).isEmpty();
+        assertThat(errors()).containsExactly(
+            "conditions[0] holds the key \"[a.b]\"; a key of a condition cannot be empty or hold a dot.",
+            "conditions[1] holds the key \"[c.d]\"; a key of a condition cannot be empty or hold a dot.");
+    }
+
+    @Test
+    void theLeafUnderANotListsAKeyWhoseMapHoldsItAmongItsUnreadKeys() {
+        Map<String, Object> negated = new LinkedHashMap<>();
+        negated.put("type", "pass");
+        negated.put("again", negated);
+        List<String> unread = new ArrayList<>();
+        YamlConfiguration file = new YamlConfiguration();
+        file.set("conditions", List.of(Map.of("not", negated)));
+        reader = new ConfigReader(file, warnings::add);
+
+        ConditionTree<Object> tree = ConditionTreeReader.read(reader, "conditions", entry -> {
+            entry.text("type", "");
+            unread.addAll(entry.unreadKeys());
+            return value -> PASS;
+        });
+
+        assertThat(tree).isNotNull();
+        assertThat(unread).containsExactly("conditions[0].not.again");
         assertThat(errors()).isEmpty();
     }
 

@@ -3,6 +3,31 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [0.6.4] - Unreleased
+
+### Changed
+- The reader of an entry of `ConfigReader.sections` lists among its `unreadKeys()` each key the copy of the entry left
+  out, where it left the key out without a trace: a key ending with a dot, such as `chance.: 20`, as written, a key
+  written `""` as `""`, a key that is a list, a group of keys or an array, which YAML builds from `!!binary`, as
+  `describe` writes it, and a key whose value is a map it sits inside. They come after the unread leaves of the entry,
+  at their path in the entry, as in `triggers[0].chance.`, whatever was read. A plugin that reports the keys it does not
+  know now reports such a key, where it read the fallback of `chance` with no warning. The reader of a leaf that
+  `ConditionTreeReader` passes to the plugin's `Leaves`, under a `not` too, lists a key that is a list, a group of keys
+  or an array and a key whose value is a map it sits inside the same way; a key written `""` or holding a dot, a list,
+  group or array key whose text holds one included, is an error of `read` before the leaves see it. A key left out
+  counts the characters of its full path in the entry, such as `chance.` or `costs.""`, toward the limit of 16777216
+  path characters, as a key that is copied does.
+- `ConfigReader.describe` writes an array, such as the bytes YAML builds from a `!!binary` value, as the list of its
+  elements, such as `[104, 105]`, inside a list or map too, where it wrote the text `String.valueOf` gives, such as
+  `[B@6d06d69c`, which changes from one load to the next. Every warning and error that names a value through `describe`,
+  as those of `ConfigReader`, `ItemSpecReader` and `ConditionTreeReader` do, follows it, and so does the text of such a
+  key inside a list entry or a condition entry. `ConditionTreeReader.read` checks a key built in code from an array in
+  that text: in the entry of a leaf, it is an error when the text holds a dot, as `[1.5]` for `new double[] {1.5}` does,
+  and is otherwise listed among the unread keys of the entry, as `[a, b]` for `new String[] {"a", "b"}`. In 0.6.3 its
+  text was the one `String.valueOf` gives, such as `[Ljava.lang.String;@1b6d3586`, so such a key in the entry of a leaf
+  was an error when that text held a dot and was left out otherwise. Beside `all`, `any`, `at_least` or `not` it is an
+  error, as any other key there is.
+
 ## [0.6.3] - 2026-12-29
 
 0.5.7 to 0.6.2 were tagged but never published: their changes reach plugins with this release, and a plugin moves
