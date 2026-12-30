@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [0.6.4] - Unreleased
+## [0.6.4] - 2026-12-30
 
 ### Changed
 - The reader of an entry of `ConfigReader.sections` lists among its `unreadKeys()` each key the copy of the entry left
