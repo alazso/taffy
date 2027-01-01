@@ -3,7 +3,7 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.6.5] - 2027-01-01
 
 ### Added
 - `PasteService` uploads a plugin's support text to mclo.gs, or to a self-hosted mclogs 2.1.0 or later, and gives back
