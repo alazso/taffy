@@ -3,6 +3,52 @@
 All notable changes to Taffy are documented here. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- `PasteService` uploads a plugin's support text to mclo.gs, or to a self-hosted mclogs 2.1.0 or later, and gives back
+  its link, for a server owner to paste into a support request in place of a file. `PasteService.mclogs(plugin, errors)`
+  sends to `https://api.mclo.gs`, and `PasteService.builder` sets another endpoint, the time a call may take (30 seconds
+  by default) and the limits of a paste (1 MiB and 25000 lines by default, at most 10 MiB). A paste is public, so a
+  plugin uploads only when an operator ran a command for it and confirmed. `prepare(document, scheduler)` writes the
+  text of a `PasteDocument` on an async thread and gives a `PreparedPaste`: the exact text and metadata
+  `upload(prepared)` sends, its bytes and lines, and whether it was cut. A text over a limit keeps its first whole lines
+  and ends with a line that names the limit. `PreparedPaste.write` saves the text to `diagnostics/paste-<time>.txt` in
+  the data folder, keeping the newest 10 apart from the diagnostics files, for the owner to read before confirming.
+  `upload` gives a `PasteResult` with the paste's id, link, raw link, expiry and delete token, whose `link(name)` is a
+  MiniMessage tag that opens and inserts the link, and `delete(paste)` deletes it. One upload runs at a time, and
+  cancelling the future of a call neither stops the request nor frees the upload for the next one. A failure is a
+  `PasteException` with its `Kind`, such as `BUSY`, `RATE_LIMITED`, `TIMEOUT` or `SERVICE_ERROR`, a one-line reason that
+  quotes no part of the service's answer but its error field, cleaned to one line, with long hex runs such as a delete
+  token redacted and passed through `Redaction.hide`, the status of the answer and, after a rate limit, the wait, which
+  holds every later upload and delete until it has passed, timed apart from the system clock. A network failure keeps
+  the class and stack of the client's exception, not its message. The service reads at most 1 MiB of an answer, logs
+  nothing, and reports to `ErrorReports` only an exception it did not expect, as a copy without its message. `close`
+  stops its HTTP client and belongs beside `DiscordWebhook.close` in the disable order.
+- `PasteDocument` holds what a plugin shares: a `DiagnosticReport`, config files of the plugin's data folder, titled
+  text parts, a `RecentLog` and up to 100 metadata entries, written as a `DiagnosticFile` writes its file. Each config
+  file, text part and log entry is hidden whole with `Redaction.hide`, as in a `DiagnosticFile`, so the items of a
+  YAML token list and the lines of a password block scalar are hidden, and so is each metadata value, whichever line
+  breaks they use; the report's lines are taken as the report holds them. A player name, a code or an amount in a log
+  entry stays as written, so a plugin adds its `RecentLog` only when its log lines hold none. A config file that lies
+  outside the data folder once its links and junctions are followed, or in its `diagnostics` folder, as written or,
+  for a file that exists, also through a link or under another case of the folder's name, fails the preparation with
+  `REFUSED_FILE`, and a file that does not exist is never opened, so a `DiagnosticFile`, which is the owner's own
+  copy, never becomes part of a paste through `config`.
+
+### Fixed
+- A `DiagnosticFile` reads a lone carriage return, U+0085, U+2028 and U+2029 outside a quoted value as a line break of a
+  config file or a log entry, as well as `\n` and `\r\n`, where it ends a line that holds only spaces and tabs or
+  where a YAML line can start after it: before the end of the text, a `#`, a list item or a key, or before indented
+  text below a key with no value or a block scalar header, with only blank and comment lines between. A quoted value
+  opens with `"` or `'` where a YAML value can start, at the start of a line's text, past `:`, `=` or `=>`, past the
+  `-` of a list item, or past `[`, `{` or `,` in a flow collection, and closes before the next `\n` or `\r\n`. The
+  items of a token list, a block scalar and a section below a secret key are hidden there as in a file with `\n` line
+  ends, and a value that holds one of those four characters in quotes or before other text is still hidden whole. A
+  lone carriage return that is not read as a line break is written as U+2028. The cut at 256 KiB falls after the last
+  line break read. The blank and comment lines at the end of what a cut file keeps are left out also when the file
+  starts with a byte order mark.
+
 ## [0.6.4] - 2026-12-30
 
 ### Changed

@@ -4,10 +4,8 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -26,10 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -48,37 +43,50 @@ import java.util.stream.Stream;
  * <p>The file is {@code diagnostics/diagnostics-<yyyy-MM-dd-HH-mm-ss>.txt} in the plugin's data folder, named for
  * the server's local time when it is written. When an entry of that name, or of the temporary name below, exists,
  * {@code -2} is added before {@code .txt}, or {@code -3} and so on, the first number for which neither exists. A
- * write also takes a number above that of each earlier write to the folder in the same second, the name without a
- * number counting as 1, so no two writes take the same name, also when the retention below has deleted the file of
- * an earlier one. The folder is created when it is missing. The file is UTF-8 with a {@code \n} after each line,
- * and holds, in this order:
+ * write also takes a number above that of each earlier diagnostics file written to the folder in the same second,
+ * the name without a number counting as 1, so no two writes take the same name, also when the retention below has
+ * deleted the file of an earlier one. The folder is created when it is missing. The file is UTF-8 with a
+ * {@code \n} after each line, and holds, in this order:
  * <ol>
  *   <li>the line {@code Diagnostics of <plugin> <version> at <yyyy-MM-dd HH:mm:ss> <offset>}, with the name of the
  *       plugin, the version of its {@link Plugin#getPluginMeta()} and the server's local time and its offset from
  *       UTC, such as {@code +01:00};</li>
  *   <li>the lines of {@link DiagnosticReport#plainText()};</li>
  *   <li>for each config file, in the order it was added, the line {@code Config <path>} and the file's text as
- *       {@link Redaction#hide} returns it, which reads the whole text at once, so the items of a YAML list, the text
- *       of a block scalar and the keys of a section below a secret key are hidden with it. Each line of the text
- *       follows behind two spaces, and an empty line stays empty. The path is the file's path inside the plugin's
- *       data folder, with {@code /} between its names, such as {@code lang/en.yml}, and the file's name alone for a
- *       file outside it, so the {@code Config} lines hold no absolute path. A file of more than
- *       {@value #MAX_CONFIG_BYTES} bytes is cut after the last {@code \n} among its first
- *       {@value #MAX_CONFIG_BYTES} bytes, so the line the cut falls in is left out whole, as is all of a file with
- *       no {@code \n} there. The blank lines and the lines that hold only a {@code #} comment at the end of what is
- *       kept are left out too, since {@link Redaction#hide} hides such lines below a secret key only with the block
- *       that follows them. The text is followed by the line {@code cut after the first 256 KiB} behind two
- *       spaces. A byte order mark at the start of the file is left out. A file that cannot be read, or whose bytes
- *       before the cut are not UTF-8, has the one line {@code could not be read: <exception class>} behind two
- *       spaces instead of its text. The bytes from the cut on are not checked;</li>
+ *       {@link Redaction#hide} returns it, which reads the whole text at once. Each {@code \n} and {@code \r\n} is read
+ *       as a line break there, and each lone {@code \r}, U+0085, U+2028 and U+2029 outside a quoted value is read as
+ *       one where it ends a line that holds only spaces and tabs or where a line of YAML can start after it: before the
+ *       end of the text, a {@code #}, a list item or a key, past spaces, tabs and line breaks, or before indented text
+ *       below a key with no value or a block scalar header, with only blank and comment lines between. A quoted value
+ *       opens with {@code "} or {@code '} where a YAML value can start, at the start of a line's text, past {@code :},
+ *       {@code =} or {@code =>}, past the {@code -} of a list item, or past {@code [}, <code>&#123;</code> or {@code ,}
+ *       in a flow collection, and closes before the next {@code \n} or {@code \r\n}. A quote that does not close is
+ *       read as other text, except one that runs to the cut of a cut file. So the items of a YAML list, the text of a
+ *       block scalar and the keys of a section below a secret key are hidden with it, whichever line breaks the file
+ *       uses, and a value that holds one of those four characters in quotes or before other text is hidden whole. A
+ *       lone {@code \r} that is not read as a line break is written as U+2028, which {@link Redaction#hide}, as U+0085
+ *       and U+2029, reads as part of a value. Each line of the text follows behind two spaces, and an empty line stays
+ *       empty. The path is the file's path inside the plugin's data folder, with {@code /} between its names, such as
+ *       {@code lang/en.yml}, and the file's name alone for a file outside it, so the {@code Config} lines hold no
+ *       absolute path. A file of more than {@value #MAX_CONFIG_BYTES} bytes is cut after the last line break read among
+ *       its first {@value #MAX_CONFIG_BYTES} bytes, so the line the cut falls in is left out whole, as is all of a file
+ *       with no line break there. Since what follows the last {@code \n}, {@code \r}, U+0085, U+2028 or U+2029 among
+ *       those bytes is not read, a lone {@code \r}, U+0085, U+2028 or U+2029 that only spaces, tabs and line breaks
+ *       follow there is read as a line break only where it ends a line that holds only spaces and tabs. The blank lines
+ *       and the lines that hold only a {@code #} comment at the end of what is kept are left out too, since
+ *       {@link Redaction#hide} hides such lines below a secret key only with the block that follows them. The text is
+ *       followed by the line {@code cut after the first 256 KiB} behind two spaces. A byte order mark at the start of
+ *       the file is left out. A file that cannot be read, or whose bytes before the cut are not UTF-8, has the one line
+ *       {@code could not be read: <exception class>} behind two spaces instead of its text. The bytes from the cut on
+ *       are not checked;</li>
  *   <li>when a {@link RecentLog} was given, the line {@code Recent log} and each of its entries, the oldest first,
- *       or the line {@code none} behind two spaces when it holds none. The first line of an entry follows behind
- *       two spaces and each further line behind four, and an empty line stays empty. Each entry is passed whole
- *       through {@link Redaction#hide}, except the date, time and level at its start, which stay as they are, so
- *       the message starts its line for the rules of {@link Redaction#hide} that read a key at the start of a line,
- *       and the time is not read as an IPv6 address. Of a level name that holds a space, the part before that space
- *       stays. The date and time of an entry carry no offset from UTC and can have been taken at another offset
- *       than the one on the first line, such as before a change to or from daylight saving time.</li>
+ *       or the line {@code none} behind two spaces when it holds none. The first line of an entry follows behind two
+ *       spaces and each further line behind four, and an empty line stays empty. Each entry is passed whole through
+ *       {@link Redaction#hide}, its line breaks read as in a config file, except the date, time and level at its start,
+ *       which stay as they are, so the message starts its line for the rules of {@link Redaction#hide} that read a key
+ *       at the start of a line, and the time is not read as an IPv6 address. Of a level name that holds a space, the
+ *       part before that space stays. The date and time of an entry carry no offset from UTC and can have been taken at
+ *       another offset than the one on the first line, such as before a change to or from daylight saving time.</li>
  * </ol>
  *
  * <p>The file is written to a new temporary file in the same folder, whose name is the file's name followed by
@@ -92,7 +100,9 @@ import java.util.stream.Stream;
  * names, writes, moves and prunes its file before the next begins to.
  *
  * <p>{@link Redaction#hide} is no proof that nothing personal is left in the file: a player name in a log line or a
- * value under a key that holds no secret word stays. The server owner reads the file before sharing it.
+ * value under a key that holds no secret word stays. The file is the server owner's own copy, which the owner reads
+ * before sharing it. The text a plugin uploads to a paste site is a {@link PasteDocument}, which holds only the
+ * parts the plugin adds to it for sharing.
  *
  * <p>Nothing is logged, and nothing is reported to {@link ErrorReports}: the returned future carries the outcome.
  */
@@ -105,26 +115,20 @@ public final class DiagnosticFile {
     public static final int KEPT_FILES = 10;
 
     /** The most bytes of a config file the file holds. */
-    public static final int MAX_CONFIG_BYTES = 256 * 1024;
+    public static final int MAX_CONFIG_BYTES = SupportText.MAX_PART_BYTES;
 
     private static final String PREFIX = "diagnostics-";
 
     private static final String SUFFIX = ".txt";
 
-    private static final String INDENT = "  ";
-
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss", Locale.ROOT);
-
-    private static final DateTimeFormatter HEADER_TIME =
-        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx", Locale.ROOT);
-
-    /** The date, time and level at the start of a {@link RecentLog} entry, up to the space after the level. */
-    private static final Pattern ENTRY_HEAD =
-        Pattern.compile("\\+?\\d{4,}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} [^ \\n]+ ");
 
     private static final Object WRITING = new Object();
 
-    /** The stamp and number of the last name a write took in each folder. Guarded by {@link #WRITING}. */
+    /**
+     * The stamp and number of the last name a write took in each folder for each prefix, keyed by
+     * {@code folder.resolve(prefix)}. Guarded by {@link #WRITING}.
+     */
     private static final Map<Path, Taken> TAKEN = new HashMap<>();
 
     private final Plugin plugin;
@@ -262,10 +266,21 @@ public final class DiagnosticFile {
         ZonedDateTime now = ZonedDateTime.now(clock);
         Path dataFolder = plugin.getDataFolder().toPath();
         byte[] content = (String.join("\n", lines(now, dataFolder)) + "\n").getBytes(StandardCharsets.UTF_8);
+        return store(dataFolder, PREFIX, now, content);
+    }
+
+    /**
+     * Writes {@code content} to a new file of {@link #FOLDER} in {@code dataFolder} named {@code prefix}, the stamp
+     * of {@code now} and {@code .txt}, as the class description states for a diagnostics file, and keeps the newest
+     * {@value #KEPT_FILES} files of {@code prefix} there.
+     *
+     * @return the absolute path of the file
+     */
+    static Path store(Path dataFolder, String prefix, ZonedDateTime now, byte[] content) throws IOException {
         Path folder = dataFolder.toAbsolutePath().resolve(FOLDER);
         Files.createDirectories(folder);
         synchronized (WRITING) {
-            Path target = free(folder, STAMP.format(now));
+            Path target = free(folder, prefix, STAMP.format(now));
             Path temporary = temporary(target);
             FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             try {
@@ -287,7 +302,7 @@ public final class DiagnosticFile {
                 discard(temporary, failure);
                 throw failure;
             }
-            prune(folder, target);
+            prune(folder, prefix, target);
             return target;
         }
     }
@@ -302,48 +317,15 @@ public final class DiagnosticFile {
 
     private List<String> lines(ZonedDateTime now, Path dataFolder) {
         List<String> lines = new ArrayList<>();
-        lines.add("Diagnostics of " + plugin.getName() + " " + plugin.getPluginMeta().getVersion() + " at "
-            + HEADER_TIME.format(now));
+        lines.add(SupportText.header(plugin, now));
         lines.addAll(report.plainText());
         for (Path config : configs) {
-            lines.add("Config " + shown(config, dataFolder));
-            try {
-                Text text = read(config);
-                indent(lines, Redaction.hide(text.text()), INDENT, INDENT);
-                if (text.cut()) {
-                    lines.add(INDENT + "cut after the first 256 KiB");
-                }
-            } catch (IOException | RuntimeException failure) {
-                lines.add(INDENT + "could not be read: " + failure.getClass().getName());
-            }
+            SupportText.config(lines, config, shown(config, dataFolder));
         }
         if (log != null) {
-            lines.add("Recent log");
-            List<String> entries = log.entries();
-            if (entries.isEmpty()) {
-                lines.add(INDENT + "none");
-            }
-            for (String entry : entries) {
-                indent(lines, hidden(entry), INDENT, INDENT + INDENT);
-            }
+            SupportText.log(lines, log);
         }
         return lines;
-    }
-
-    /** Adds each line of {@code text}, the first behind {@code first} and the others behind {@code rest}. */
-    private static void indent(List<String> lines, String text, String first, String rest) {
-        String indent = first;
-        for (String line : text.lines().toList()) {
-            lines.add(line.isEmpty() ? "" : indent + line);
-            indent = rest;
-        }
-    }
-
-    /** {@code entry} as {@link Redaction#hide} returns it, with the date, time and level at its start kept. */
-    private static String hidden(String entry) {
-        Matcher head = ENTRY_HEAD.matcher(entry);
-        int start = head.lookingAt() ? head.end() : 0;
-        return entry.substring(0, start) + Redaction.hide(entry.substring(start));
     }
 
     /**
@@ -351,97 +333,34 @@ public final class DiagnosticFile {
      * {@code file} alone when it is outside.
      */
     static String shown(Path file, Path dataFolder) {
-        Path absolute = file.toAbsolutePath().normalize();
-        Path base = dataFolder.toAbsolutePath().normalize();
-        if (absolute.startsWith(base) && !absolute.equals(base)) {
-            StringJoiner relative = new StringJoiner("/");
-            base.relativize(absolute).forEach(name -> relative.add(name.toString()));
-            return relative.toString();
-        }
-        Path name = absolute.getFileName();
-        return name == null ? "" : name.toString();
-    }
-
-    private record Text(String text, boolean cut) {
-    }
-
-    /**
-     * The text of {@code file}, cut after the last {@code \n} among its first {@value #MAX_CONFIG_BYTES} bytes when
-     * it is longer, without the blank lines and lines that hold only a {@code #} comment before that cut, and
-     * without a byte order mark.
-     */
-    private static Text read(Path file) throws IOException {
-        byte[] bytes;
-        try (InputStream in = Files.newInputStream(file)) {
-            bytes = in.readNBytes(MAX_CONFIG_BYTES + 1);
-        }
-        boolean cut = bytes.length > MAX_CONFIG_BYTES;
-        int kept = Math.min(bytes.length, MAX_CONFIG_BYTES);
-        if (cut) {
-            // The bytes of a line break, a space, a tab and a # are never part of a longer UTF-8 character.
-            while (kept > 0 && bytes[kept - 1] != '\n') {
-                kept--;
-            }
-            while (kept > 0 && blankOrComment(bytes, lineStart(bytes, kept - 1), kept - 1)) {
-                kept = lineStart(bytes, kept - 1);
-            }
-        }
-        String decoded = StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes, 0, kept))
-            .toString();
-        return new Text(decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded, cut);
-    }
-
-    /** The index of the first byte of the line whose line break is at {@code end}. */
-    private static int lineStart(byte[] bytes, int end) {
-        int start = end;
-        while (start > 0 && bytes[start - 1] != '\n') {
-            start--;
-        }
-        return start;
-    }
-
-    /**
-     * Whether the bytes from {@code start} to {@code end} hold only spaces, tabs and carriage returns, or a
-     * {@code #} after spaces and tabs.
-     */
-    private static boolean blankOrComment(byte[] bytes, int start, int end) {
-        for (int i = start; i < end; i++) {
-            if (bytes[i] == '#') {
-                return true;
-            }
-            if (bytes[i] != ' ' && bytes[i] != '\t' && bytes[i] != '\r') {
-                return false;
-            }
-        }
-        return true;
+        return SupportText.shown(file, dataFolder);
     }
 
     private record Taken(String stamp, int number) {
     }
 
     /**
-     * Takes the first name of the pattern for {@code stamp} above the last one taken in {@code folder} for it, for
-     * which no entry in {@code folder} has the name or its temporary name. Called while holding {@link #WRITING}.
+     * Takes the first name of the pattern for {@code prefix} and {@code stamp} above the last one taken in
+     * {@code folder} for them, for which no entry in {@code folder} has the name or its temporary name. Called while
+     * holding {@link #WRITING}.
      */
-    private static Path free(Path folder, String stamp) {
-        Taken last = TAKEN.get(folder);
+    private static Path free(Path folder, String prefix, String stamp) {
+        Path key = folder.resolve(prefix);
+        Taken last = TAKEN.get(key);
         int number = last != null && last.stamp().equals(stamp) ? last.number() + 1 : 1;
-        Path target = name(folder, stamp, number);
+        Path target = name(folder, prefix, stamp, number);
         while (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
             || Files.exists(temporary(target), LinkOption.NOFOLLOW_LINKS)) {
             number++;
-            target = name(folder, stamp, number);
+            target = name(folder, prefix, stamp, number);
         }
-        TAKEN.put(folder, new Taken(stamp, number));
+        TAKEN.put(key, new Taken(stamp, number));
         return target;
     }
 
     /** The name of the pattern for {@code stamp} with {@code number}, which has no number when it is 1. */
-    private static Path name(Path folder, String stamp, int number) {
-        return folder.resolve(PREFIX + stamp + (number == 1 ? "" : "-" + number) + SUFFIX);
+    private static Path name(Path folder, String prefix, String stamp, int number) {
+        return folder.resolve(prefix + stamp + (number == 1 ? "" : "-" + number) + SUFFIX);
     }
 
     private static Path temporary(Path target) {
@@ -452,11 +371,11 @@ public final class DiagnosticFile {
     }
 
     /** Deletes the files of the name pattern in {@code folder} beyond the newest ones, keeping {@code written}. */
-    private static void prune(Path folder, Path written) {
+    private static void prune(Path folder, String prefix, Path written) {
         List<Kept> files;
         try (Stream<Path> listed = Files.list(folder)) {
             files = listed
-                .filter(path -> !path.equals(written) && ours(path))
+                .filter(path -> !path.equals(written) && ours(path, prefix))
                 .map(path -> new Kept(path, modified(path)))
                 .sorted(Comparator.comparingLong(Kept::modified).thenComparing(Kept::path).reversed())
                 .toList();
@@ -472,9 +391,9 @@ public final class DiagnosticFile {
         }
     }
 
-    private static boolean ours(Path path) {
+    private static boolean ours(Path path, String prefix) {
         String name = path.getFileName().toString();
-        return name.startsWith(PREFIX) && name.endsWith(SUFFIX)
+        return name.startsWith(prefix) && name.endsWith(SUFFIX)
             && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
     }
 

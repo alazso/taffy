@@ -267,7 +267,7 @@ public final class UpdateCheck {
     }
 
     /** A text as one {@code User-Agent} product token of at most 64 characters. */
-    private static String token(String text) {
+    static String token(String text) {
         String cut = text.length() > 64 ? text.substring(0, 64) : text;
         String token = cut.replaceAll("[^A-Za-z0-9._+-]", "_");
         return token.isEmpty() ? "_" : token;

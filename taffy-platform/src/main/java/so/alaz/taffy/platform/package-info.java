@@ -2,8 +2,8 @@
  * The classes every other Taffy module builds on: scheduling, shutdown and a stack of the steps of a disable, text,
  * items and a guard that keeps a plugin's own items out of vanilla recipes, time, cooldowns and counts that run out,
  * amounts of money, a leaderboard fed after commit, logging, a diagnostics report and its file form with recent log
- * lines, command helpers, the shape of an import from another plugin, an update check, a Discord webhook, weighted
- * random picks and world-name patterns.
+ * lines, a paste link for a support text, command helpers, the shape of an import from another plugin, an update
+ * check, a Discord webhook, weighted random picks and world-name patterns.
  *
  * <p>The shutdown classes assume one order while the owning plugin disables, with each step run through
  * {@link so.alaz.taffy.platform.Shutdown#closeQuietly} so that a failing step does not stop the next:
@@ -24,7 +24,8 @@
  *       started;</li>
  *   <li>the close of whatever the settlements write to, such as storage;</li>
  *   <li>{@link so.alaz.taffy.platform.DiscordWebhook#close()}, which waits up to 5 seconds for the posts still in
- *       flight;</li>
+ *       flight, and {@link so.alaz.taffy.platform.PasteService#close()}, which waits up to 5 seconds for the uploads
+ *       and deletes still in flight to end and their futures to complete;</li>
  *   <li>the shutdown of the plugin's metrics, {@code Metrics.shutdown} of {@code taffy-metrics}, which stops
  *       reporting and makes the final send, so the reports raised by the steps before it are sent.</li>
  * </ol>

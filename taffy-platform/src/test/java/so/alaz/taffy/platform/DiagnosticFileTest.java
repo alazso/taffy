@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import so.alaz.taffy.platform.DiagnosticReport.Line;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -254,6 +256,79 @@ final class DiagnosticFileTest {
     }
 
     @Test
+    void aConfigOrALogEntryWhoseLinesEndWithALoneCarriageReturnIsHiddenAsWithLineFeeds() throws Exception {
+        String text = "discord:\n  tokens:\n    - abc123def\n    - ghi456jkl\n  channel: general\njwt:\n"
+            + "  private-key: |\n\n    MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n    line2line2\ndatabase:\n  token:\n"
+            + "    value: s3cr3tvalue\n  port: 3306\n";
+        List<String> expected = null;
+        for (String lineEnd : List.of("\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029")) {
+            Path config = config("discord.yml", text.replace("\n", lineEnd));
+            RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
+            String entry = "tokens:\n  - logtoken1\nsecret:\n  value: logvalue2";
+            logger.log(record(Level.INFO, entry.replace("\n", lineEnd), 0));
+
+            Path file = write(builder().config(config).log(log));
+
+            List<String> added = added(file);
+            assertThat(String.join("\n", added)).doesNotContain("abc123def", "ghi456jkl", "MIIEvQ", "line2line2",
+                "s3cr3tvalue", "logtoken1", "logvalue2").contains("    channel: general", "    port: 3306");
+            if (expected == null) {
+                expected = added;
+            }
+            assertThat(added).containsExactlyElementsOf(expected);
+            log.close();
+        }
+    }
+
+    @Test
+    void aValueThatHoldsALoneLineBreakCharacterIsHiddenWholeInAConfigAndALogEntry() throws Exception {
+        String text = "password: \"left1\u2028right1\"\nsecret: 'left2\rright2'\napi-token=left3\u2028right3\n"
+            + "token: left4\u0085right4\ndb-password: my left5\u2029right5\nmysql:\u2028  password: left6\u2028"
+            + "  port: 3306\na: 1\u2028password: left7\npassword:\u2028\u2028left8\n"
+            + "discord-token: left9\rright9\napi-key=left0\rright0\nsecret:\u2028# the secret\u2028  leftx\n"
+            + "storage:\r  password:\r  # none\r    lefty\n"
+            + "motd: Welcome, 'tis the season\rdiscord:\r  token:\r    leftz\n"
+            + "pool:\u2028  size: 10\u2028  database-cluster-connection-pool-authentication-credentials-password:\u2028"
+            + "    leftw\nmode: fast\n";
+        Path config = config("values.yml", text);
+        RecentLog log = new RecentLog(logger, 10, ZoneOffset.UTC);
+        logger.log(record(Level.INFO, text.strip(), 0));
+
+        String added = String.join("\n", added(write(builder().config(config).log(log))));
+
+        assertThat(added).doesNotContain("left1", "right1", "left2", "right2", "left3", "right3", "left4", "right4",
+            "left5", "right5", "left6", "left7", "left8", "left9", "right9", "left0", "right0", "leftx", "lefty",
+            "leftz", "leftw")
+            .contains("  port: 3306", "  mode: fast");
+        assertThat(Redaction.hide(text)).doesNotContain("left1", "right1", "left2", "right2", "left3", "right3",
+            "left4", "right4", "left5", "right5");
+        log.close();
+    }
+
+    @Test
+    void aConfigFileOverTheLimitIsCutAfterTheLastLineBreakOfAnyKind() throws Exception {
+        int limit = DiagnosticFile.MAX_CONFIG_BYTES;
+        for (String lineEnd : List.of("\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029")) {
+            String line = "key: value" + lineEnd;
+            int length = line.getBytes(StandardCharsets.UTF_8).length;
+            Path config = config("big.yml", line.repeat(limit / length + 2));
+            List<String> expected = new ArrayList<>();
+            expected.add("Config big.yml");
+            boolean hard = lineEnd.endsWith("\n");
+            expected.addAll(Collections.nCopies(limit / length - (hard ? 0 : 1), "  key: value"));
+            expected.add("  cut after the first 256 KiB");
+
+            assertThat(added(write(builder().config(config)))).as(lineEnd).containsExactlyElementsOf(expected);
+        }
+        String key = "tokens:\r#    - old789xyz\r\r  \t# retired\r\n";
+        String filler = "x".repeat(limit - 1 - key.length() - 5);
+        Path mixed = config("mixed.yml", filler + "\n" + key + "    - abc123def\n");
+
+        assertThat(added(write(builder().config(mixed)))).containsExactly(
+            "Config mixed.yml", "  " + filler, "  tokens:", "  cut after the first 256 KiB");
+    }
+
+    @Test
     void anEmptySecretKeyHidesNothingOnTheLineBelowIt() throws Exception {
         String text = String.join("\n",
             "mysql:",
@@ -318,6 +393,43 @@ final class DiagnosticFileTest {
             "    - secret:",
             "        [redacted]",
             "      name: main");
+    }
+
+    @Test
+    void aConfigFileOverTheLimitIsCheckedAsUtf8OnlyInTheLinesItKeeps() throws Exception {
+        byte[] filler = "y".repeat(DiagnosticFile.MAX_CONFIG_BYTES).getBytes(StandardCharsets.UTF_8);
+        DiagnosticFile.Builder builder = builder();
+        List<String> expected = new ArrayList<>();
+        for (String lineEnd : List.of("\n", "\r")) {
+            String name = lineEnd.equals("\n") ? "lf" : "cr";
+            builder.config(config("partial-" + name + ".yml", bytes("a: 1" + lineEnd + "k: caf", 0xE9, " x\u2028",
+                filler)));
+            builder.config(config("comment-" + name + ".yml", bytes("a: 1" + lineEnd + "# caf", 0xE9, lineEnd,
+                filler)));
+            for (String kind : List.of("partial-", "comment-")) {
+                expected.addAll(List.of("Config " + kind + name + ".yml", "  a: 1", "  cut after the first 256 KiB"));
+            }
+        }
+        builder.config(config("kept.yml", bytes("k: caf", 0xE9, "\na: 1\n", filler)));
+        expected.addAll(List.of("Config kept.yml", "  could not be read: " + MalformedInputException.class.getName()));
+        builder.config(config("bom.yml", bytes(0xEF, 0xBB, 0xBF, "# Shop config\n", filler)));
+        expected.addAll(List.of("Config bom.yml", "  cut after the first 256 KiB"));
+
+        assertThat(added(write(builder))).containsExactlyElementsOf(expected);
+    }
+
+    /** The UTF-8 bytes of each string, each int as one byte and each byte array as it is, in order. */
+    private static byte[] bytes(Object... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (Object part : parts) {
+            switch (part) {
+                case String text -> out.writeBytes(text.getBytes(StandardCharsets.UTF_8));
+                case Integer value -> out.write(value);
+                case byte[] array -> out.writeBytes(array);
+                default -> throw new IllegalArgumentException(part.toString());
+            }
+        }
+        return out.toByteArray();
     }
 
     @Test
